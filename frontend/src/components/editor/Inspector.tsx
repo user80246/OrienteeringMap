@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { ImagePlus, Loader2, Trash2 } from "lucide-react";
+import { ImagePlus, Loader2, Move, RotateCcw, Trash2 } from "lucide-react";
 import DescriptionSheet from "@/components/DescriptionSheet";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,48 +8,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { controlNumbers, courseLengthMeters, formatDistance } from "@/lib/course";
-import { DESC_C, DESC_D, DESC_E, DESC_G, DESC_H, SCALES, SYMBOLS, SYMBOL_BY_CODE } from "@/lib/symbols";
-import type { Control, MapDoc } from "@/lib/types";
+import { controlNumbers, courseLengthMeters, formatDistance, U_PER_MM } from "@/lib/course";
+import { SCALES, SYMBOLS, SYMBOL_BY_CODE } from "@/lib/symbols";
+import DescSymbolField from "./DescSymbolField";
+import { IDENTITY_BASE_TRANSFORM, type Control, type MapDoc } from "@/lib/types";
 
 export type Sel = { type: "feature" | "control"; id: string };
 type Apply = (fn: (d: MapDoc) => MapDoc, record?: boolean) => void;
 
-const NONE = "__none";
 const KIND_LABEL = { start: "起点", control: "检查点", finish: "终点" } as const;
-
-function OptionSelect({
-  label,
-  value,
-  options,
-  onChange,
-  testId,
-}: {
-  label: string;
-  value: string;
-  options: string[];
-  onChange: (v: string) => void;
-  testId: string;
-}) {
-  return (
-    <div className="space-y-1">
-      <Label className="text-xs text-slate-500">{label}</Label>
-      <Select value={value || NONE} onValueChange={(v) => onChange(v === NONE ? "" : v)}>
-        <SelectTrigger size="sm" className="w-full" data-testid={testId}>
-          <SelectValue>{(v) => (v === NONE ? "—" : String(v))}</SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NONE}>—</SelectItem>
-          {options.map((o) => (
-            <SelectItem key={o} value={o}>
-              {o}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
 
 interface Props {
   doc: MapDoc;
@@ -63,6 +30,8 @@ interface Props {
   onUploadBase: (f: File) => void;
   onRemoveBase: () => void;
   baseBusy: boolean;
+  baseAdjust: boolean;
+  onBaseAdjustChange: (v: boolean) => void;
 }
 
 export default function Inspector({
@@ -77,11 +46,15 @@ export default function Inspector({
   onUploadBase,
   onRemoveBase,
   baseBusy,
+  baseAdjust,
+  onBaseAdjustChange,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const feature = selected?.type === "feature" ? doc.features.find((f) => f.id === selected.id) : undefined;
   const control = selected?.type === "control" ? doc.controls.find((c) => c.id === selected.id) : undefined;
   const nums = controlNumbers(doc.controls);
+  // Defensive: docs served by an older backend may lack base_transform.
+  const bt = doc.base_transform ?? IDENTITY_BASE_TRANSFORM;
 
   const setControl = (patch: Partial<Control>) =>
     control && apply((d) => ({ ...d, controls: d.controls.map((c) => (c.id === control.id ? { ...c, ...patch } : c)) }));
@@ -170,15 +143,15 @@ export default function Inspector({
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <OptionSelect label="C 哪一个" value={control.c} options={DESC_C} onChange={(v) => setControl({ c: v })} testId="control-desc-c" />
-                    <OptionSelect label="D 特征物" value={control.d} options={DESC_D} onChange={(v) => setControl({ d: v })} testId="control-desc-d" />
-                    <OptionSelect label="E 外形" value={control.e} options={DESC_E} onChange={(v) => setControl({ e: v })} testId="control-desc-e" />
+                    <DescSymbolField label="C 哪一个" col="c" control={control} onChange={setControl} testId="control-desc-c" />
+                    <DescSymbolField label="D 特征物" col="d" control={control} onChange={setControl} testId="control-desc-d" />
+                    <DescSymbolField label="E 外形" col="e" control={control} onChange={setControl} testId="control-desc-e" />
                     <div className="space-y-1">
                       <Label className="text-xs text-slate-500">F 尺寸</Label>
                       <Input value={control.f} maxLength={12} placeholder="如 2m" className="h-7" data-testid="control-desc-f" onChange={(e) => setControl({ f: e.target.value })} />
                     </div>
-                    <OptionSelect label="G 位置" value={control.g} options={DESC_G} onChange={(v) => setControl({ g: v })} testId="control-desc-g" />
-                    <OptionSelect label="H 其他" value={control.h} options={DESC_H} onChange={(v) => setControl({ h: v })} testId="control-desc-h" />
+                    <DescSymbolField label="G 位置" col="g" control={control} onChange={setControl} testId="control-desc-g" />
+                    <DescSymbolField label="H 其他" col="h" control={control} onChange={setControl} testId="control-desc-h" />
                   </div>
                 </>
               )}
@@ -254,7 +227,7 @@ export default function Inspector({
           <div>
             <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Base layer</p>
             <h3 className="font-heading text-lg font-semibold">底图描绘</h3>
-            <p className="mt-1 text-xs text-slate-500">上传扫描图、卫星影像或旧地图（JPG/PNG），将铺满图纸，降低透明度后在上方描绘。</p>
+            <p className="mt-1 text-xs text-slate-500">上传扫描图、卫星影像或旧地图（JPG/PNG），默认铺满图纸；可调整透明度、位置与大小，对齐后在上方描绘。</p>
           </div>
           <input
             ref={fileRef}
@@ -294,6 +267,60 @@ export default function Inspector({
                 />
                 显示底图
               </label>
+              <div className="space-y-3 border-t border-slate-100 pt-3">
+                <div className="flex items-center justify-between">
+                  <Label className="text-slate-500">位置与大小</Label>
+                  <span className="font-mono text-xs text-slate-500" data-testid="base-transform-offset">
+                    偏移 {(bt.dx / U_PER_MM).toFixed(1)} / {(bt.dy / U_PER_MM).toFixed(1)} mm
+                  </span>
+                </div>
+                <Button
+                  variant={baseAdjust ? "default" : "outline"}
+                  className="w-full"
+                  onClick={() => onBaseAdjustChange(!baseAdjust)}
+                  data-testid="base-adjust-toggle"
+                >
+                  <Move className="size-4" /> {baseAdjust ? "完成调整" : "调整位置（拖动底图）"}
+                </Button>
+                {baseAdjust && (
+                  <p className="text-xs leading-relaxed text-slate-500">调整模式已开启：在画布上按住拖动即可移动底图，描绘与选择暂时暂停；点「完成调整」或按 Esc 退出。</p>
+                )}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <Label className="text-slate-500">缩放（绕图纸中心）</Label>
+                    <span className="font-mono" data-testid="base-scale-value">{Math.round(bt.scale * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={300}
+                    step={1}
+                    value={Math.round(bt.scale * 100)}
+                    onChange={(e) =>
+                      apply(
+                        (d) => ({
+                          ...d,
+                          base_transform: { ...(d.base_transform ?? IDENTITY_BASE_TRANSFORM), scale: Number(e.target.value) / 100 },
+                        }),
+                        false,
+                      )
+                    }
+                    className="w-full accent-[#BE185D]"
+                    data-testid="base-scale-slider"
+                  />
+                </div>
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => {
+                    onBaseAdjustChange(false);
+                    apply((d) => ({ ...d, base_transform: { ...IDENTITY_BASE_TRANSFORM } }), false);
+                  }}
+                  data-testid="base-transform-reset"
+                >
+                  <RotateCcw className="size-4" /> 重置（铺满图纸）
+                </Button>
+              </div>
               <div className="flex gap-2">
                 <Button variant="outline" className="flex-1" disabled={baseBusy} onClick={() => fileRef.current?.click()} data-testid="base-image-replace-button">
                   更换

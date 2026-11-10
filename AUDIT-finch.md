@@ -1,0 +1,138 @@
+# OrienteeringMap 仓库审计（Finch，2026-11-09）
+
+对象：`user80246/OrienteeringMap`（main 分支，Emergent 导出源码），本地副本即本目录。
+方法：逐文件读源码，与此前对线上预览版的亲手实测逐项对照。GitHub 全程只读，未推送任何内容。
+
+## 一、结构与技术栈
+
+- **前端** `frontend/`：Vite 8 + React 19 + TypeScript + Tailwind 4 + shadcn/ui（@base-ui），react-router 7，TanStack Query。`lucide-react`/`recharts` 被 vite.config 的 alias 换成本地垫片（Emergent 沙箱惯例）。页面：Landing / Longin（登录）/ Register / Dashboard / Editor。
+- **后端** `backend/`：FastAPI + MongoDB（Motor 异步驱动），httpOnly 会话 Cookie 鉴权（passlib+bcrypt），地图 CRUD + 复制 + 底图上传接口齐全，带 pytest 骨架与 seed.py（演示账号 + 示例图）。依赖文件名为 `repuirements.txt`（拼写错误，见「意外发现」）。
+- **数据模型**：Map{ 名称、描述、比例尺、纸宽高、**contour_interval**、base_image、base_opacity、base_visible、features[]、controls[] }；Feature{ symbol、points[]、text }；Control{ kind、x、y、code、c–h }。
+- tests/ 是 Playwright E2E 骨架（只有 fixtures/helpers.ts，无实际用例）；根目录 README.md、TEMPLATE.md 是 Emergent 模板文档，不是本应用的说明。
+
+## 二、逐项审计
+
+| 功能 | 判定 | 代码依据与说明 |
+|---|---|---|
+| 符号库 | **与宣传不符** | `frontend/src/lib/symbols.ts`：SYMBOLS 共 26 条，但含 1 条「文字注记」，**真正的 ISOM 地图符号是 25 个**（101/102/103/112/116、201/204/208/210、301/303/305/308、401/403/406/408/410、501/502/505/506/511/516/521），与实测一致。着陆页两处写「26 个 ISOM 符号」（Landing.tsx），是把注记算了进去。 |
+| 符号画法 | **半成品（简化近似）** | `MapSheet.tsx` 的 SVG 渲染：点符号是近似字形（小丘=棕点、石块=黑点、石块群=实心三角、水坑=蓝色三角）；陡崖 201 只有粗黑线、**没有下坡齿线**；电力线只在节点处画圆点当杆塔；围栏用点线模拟齿。面符号较好：沼泽、石质地用了真 SVG 图案填充。等高线等线/面走 Catmull-Rom 平滑（pathD），所以「平滑」是渲染层自动做的、无开关。颜色是自调的简化色板（文件头注释自称 Simplified ISOM），路线紫用 #D9148C 偏品红。**能用、像样，但不是规范级符号。** |
+| 路线设计 | **完整** | `lib/course.ts`：起→点→终顺序、线段按符号半径自动断开、距离实时计算、`nextControlCode` = max(30,…)+1（首码 31、自动续号，与实测 31→36 一致）；B 列代码可在 Inspector 手改（31–999）。**全程无爬升字段**（模型、界面、计算都没有）。 |
+| 说明表 | **完整（文字版）** | `DescriptionSheet.tsx` + Inspector 下拉：A–H 八列齐全，表头含图名/路线长度/点数，末行导航至终点距离，行可点选、可上下移调序。词库在 symbols.ts：C 列 11 项、**D 列 32 项、E 列 8 项、G 列 13 项**、H 列 4 项，F 列为自由文本（填尺寸）。注意：表内是**中文文字**而非 IOF 图形符号，是简化实现。线上实测时 G 列菜单与仓库这 13 项不完全一样（线上更偏方位词），说明**线上部署版与仓库代码已有细微出入**。 |
+| SVG 导出 | **完整（真矢量）** | `lib/exportlmage.ts`：把图纸 SVG DOM 序列化导出，导出的就是矢量本体；导出用的是隐藏的静态图纸（printSvgRef），不是编辑画布截图，这点做得对。 |
+| PNG 导出 | **完整** | 同文件：SVG 栅格化，2 px/单位 ≈ 254 dpi，白底。 |
+| PDF 导出 | **缺失** | 导出菜单只有 PNG / SVG（Editor.tsx），无 PDF 代码。 |
+| 打印 | **半成品** | 有专门的打印区（静态图 + 说明表分页，编辑界面 print:hidden）并调 `window.print()`；但 `index.css` 里**没有任何 @page / @media print 规则**，纸张大小、边距全靠浏览器默认——这解释了实测时打印体验的异常。 |
+| 自动保存 | **完整** | Editor.tsx：改动后 1.2 秒防抖 PUT 全量保存到后端，四态指示（已保存/待保存/保存中/失败）+ 未保存时关页警告。与实测一致。 |
+| 底图描绘 | **半成品** | 上传链完整：前端压成最长边 2400px 的 JPEG data URL 存进 Mongo（上限 12MB 校验）。Inspector 底图页有**真透明度滑杆**（0–100%）和显示开关（实测时没注意到，是因为滑杆要上传后才出现）。但底图在渲染时**永远铺满整张图纸**（MapSheet 的 image 拉满 width/height），**没有位置/大小/配准校准**——着陆页与底图页文案说的「调整位置与大小」做不到，这是与宣传不符的一条。 |
+| 等高距 | **半成品（藏得深）** | 字段在数据模型和后端都在（默认 5，后端 MapCreate.contour_interval=5）；图纸标题栏会显示它；**编辑器「地图设置」里其实有等高距数字输入框**（Inspector，0–50 米）——实测时没找到是因为它藏在未选中任何对象时的设置面板里。但**新建地图对话框没有这个字段**，新建的图一律默认 5 米。 |
+| 两张示例图不一致 | **与宣传不符（已定位根源）** | 仓库里有**两份示例数据**：前端 `lib/sample.ts`（等高距 2.5，喂着陆页大图，所以着陆页写 2.5 m）与后端 `lib/sample_map.py`（走默认 5 m，seed 进演示账号，所以编辑器里是 5 m）。同一张「镜湖公园」两个等高距，是数据源重复且漂移。 |
+| 纸外绘图 | **缺失校验** | Editor.tsx 里坐标没有任何钳制（clamp 只用于缩放），点可以放到图纸外且无提示，与实测一致。 |
+| 图层 / 吸附 | **缺失** | 无图层面板；地物只有 z 序（符号定义里的固定层级）。吸附没有。顶点拖动编辑有（选中后可拖节点）。 |
+| 演示账号 | **完整** | seed.py + 登录页「体验演示账号」一键填充。注意：仓库里是 **demo@omap.cn / demo1234**，线上预览自动填的是 demo@orimap.app——部署实例与仓库又有一处出入。 |
+
+## 三、差距清单（按用户可见影响排序）
+
+1. **三处导入路径对不上文件名，本机（大小写敏感系统）根本构建不了**：`App.tsx` 引 `@/pages/Login`、`@/components/RequireAuth`，实文件是 `Longin.tsx`、`RepuireAuth.tsx`；`Editor.tsx`（及 Register.tsx 经 Login）引 `@/lib/exportImage`，实文件是 `exportlmage.ts`。Emergent 环境能跑说明其构建对大小写不敏感，但源码一离平台就断。**这是接手后第一件要修的事**（改文件名或改导入，二选一）。
+2. **底图不能配准**：只能铺满全图 + 调透明度；描图时底图与图纸对不齐就全盘皆错。需要位置/缩放（至少两点配准或拖拽缩放）才算把「底图描绘」做完。
+3. **打印无版式控制**：缺 @page 规则（纸张、边距、横竖），打印出来什么样全看浏览器默认。
+4. **导出缺 PDF**，且导出时不能选比例/纸张/DPI（PNG 固定 ≈254 dpi）。
+5. **新建地图缺等高距字段**（后端和模型都支持，只差对话框一个输入框）；顺手把两份示例数据合一，消除 2.5/5 m 漂移。
+6. **符号规范度**：陡崖齿线、石块群点阵等仍是近似画法；符号数 25 个常用符号之外，ISOM 常用集还缺一批（如 104 地界线类、118 特殊地物、土坑 111、道路交叉的画法等）——是否补到着陆页文案的口径，需要定一个目标数。
+7. **纸外绘图无提示/无钳制**；**无爬升统计**（定向说明表惯例有爬升量，现模型里没有高程概念，要加需先定义每个点的爬升口径，属于新功能而非补完）。
+8. **说明表是文字版而非 IOF 图形符号版**——若目标是对标正式说明表，这是最大的一块规范差距；若定位是中文教学/训练图，现状可用，应在文案里说清。
+
+## 四、构建验证
+
+- **未完成验证**：`npm install` 先被权限确认拦住，获批后实际跑了一次并**失败**——npm（10.9.4）自身崩在依赖解析阶段（`Cannot read properties of null (reading 'edgesOut')`，INSTALL_EXIT=1），依赖没装上，`npm run build` 随之以 `tsc: not found` 退出。该项目是按 yarn 备的（仓库只有 yarn.lock，且 package.json 带 yarn 风格的 `resolutions` 字段，npm 会忽略它）——**离平台复现应先用 yarn**；本机无 yarn，故构建仍记为未验证，且多了一条实测：npm 路线在此环境直接走不通。
+- **静态预判**：即使依赖装上，按第 1 条的三处路径错误，Vite/tsc 在本机（Linux、大小写敏感）解析 `@/pages/Login` 等导入时会直接报模块找不到——与 Emergent 线上能运行并不矛盾（其平台构建不敏感）。修掉第 1 条后应重跑 install + build 复核。
+- 后端未启动验证（按约定不拉 MongoDB）；其入口为 `backend/server.py`（FastAPI，`uvicorn server:app`），依赖见 `backend/repuirements.txt`，运行需 `.env` 提供 MONGO_URL / DB_NAME（仓库无 .env，属预期）。
+
+## 五、意外发现
+
+- **搭建代理的拼写错误四连**：`Longin.tsx`（Login）、`RepuireAuth.tsx`（RequireAuth）、`exportlmage.ts`（exportImage）、`repuirements.txt`（requirements）——后者若按标准 `pip install -r requirements.txt` 部署会直接找不到文件。
+- **后端依赖注水**：repuirements.txt 里有 boto3、pandas、openpyxl、jq、emergentintegrations 等与本应用无关的模板包袱，代码里未见引用。
+- **模板文件未清理**：根目录 TEMPLATE.md（20 KB）、README.md 是 Emergent 模板原文；`frontend/public/` 的 favicon 等文件只有 35–47 字节，是占位空壳。
+- **代码里没有 TODO/FIXME**：未完成的部分没有任何注释标记，全是「静默缺失」——这解释了为什么额度断掉时没人看得出做到哪了；差距只能靠这种逐项审计找。
+- 底图存的是整张 JPEG data URL 进 Mongo 文档（单图上限 12 MB 字符）——小规模自用没问题，图一多 Mongo 文档膨胀会先出问题，属于知道即可的隐患。
+- 磁北线画的是蓝色竖线、间距 30 mm（MapSheet 硬编码）——与 ISOM 惯例方向一致，顺带记录。
+
+## 六、本地副本说明
+
+- 位置：`~/workspace/OrienteeringMap-repo/`，81 个文件，路径与仓库一致。
+- 跳过未取：`frontend/yarn.lock`（176 KB 锁文件，审计不需要）、`frontend/public/` 下 .png/.ico 图标（35–47 字节占位文件）；`tests/yarn.lock` 很小（1.3 KB）已一并取回。仓库本身没有 node_modules / dist，无其他大文件。
+
+## 附：Phase A 修复记录（2026-11-10，本地，未推送）
+
+差距清单第 1 条已在本地副本修复，构建已离平台跑通：
+
+- **重命名 4 个文件**（文件内导出名原本就正确，全树引用均已是正确拼写，故无内容改动）：`frontend/src/pages/Longin.tsx` → `Login.tsx`；`frontend/src/components/RepuireAuth.tsx` → `RequireAuth.tsx`；`frontend/src/lib/exportlmage.ts` → `exportImage.ts`；`backend/repuirements.txt` → `requirements.txt`。脚本化复查全部 import 路径大小写：修复前 4 处 NOT-FOUND（即此 3 个前端文件），修复后 0 处。
+- **工具链**：`frontend/yarn.lock` 已从 GitHub 补取回（176,284 字节，lockfile v1，SHA 与仓库一致）。本机 yarn 缺失，以 `npm i -g yarn@1.22.22` 装入。
+- **环境坑（如实记录）**：本 VM 的 yarn 1 在 Node 24 下无法经出口代理完成 tarball 抓取（TLS 反复 aborted；curl 与 Node fetch 同代理均正常，属 yarn 1 与新 Node 的网络层不兼容）。改走离线路线：按 yarn.lock 的 resolved URL 用 curl 全量下载 539 个 tarball 至仓库外镜像目录（~/yarn-mirror），逐个按 lockfile 的 sha512/sha1 校验全过；注意 /tmp 是 512 MB tmpfs，镜像须放 home 目录。scoped 包在离线镜像中需另存 `@scope-文件名` 别名（177 个）。临时 `.yarnrc` 指向镜像完成 `yarn install --offline --frozen-lockfile`（43.8 s 成功），装后已删除 .yarnrc，仓库树未留构建辅助文件。node_modules/ 与 dist/ 由 .gitignore 覆盖。
+- **构建结果：通过。** `yarn build`（= `tsc -b && vite build`）一次通过，tsc 零类型错误，vite 6452 模块打包成功（5.88 s）。唯一警告：主 JS chunk 636.92 kB 超过 500 kB 的代码分割建议线 —— 性能建议、既有状态，与本次修复无关。未发现与 phase A 无关的既有类型错误。
+- **冒烟测试：通过。** vite dev server（端口 5199）根页面返回 HTTP 200 完整 HTML，测后已关闭。
+- 结论：差距清单第 1 条可关闭；第 5 条（新建地图等高距字段 + 两份示例数据合一）代码位置明确（Inspector 已有 contour_interval 输入、新建对话框缺字段、前端 lib/sample.ts 与后端 lib/sample_map.py 两份示例），可直接进入 phase B。以上改动尚未推送 GitHub，等审批走分支 → PR。
+
+## 附：Phase B 修复记录（2026-11-10，本地，未推送）
+
+差距清单第 5 条已在本地副本完成，构建保持绿：
+
+- **新建地图对话框补等高距字段**（`frontend/src/pages/Dashboard.tsx`，唯一改动文件）：新增 `contourInterval` 状态（默认 "5"）；对话框名称行改为「名称 + 等高距（米）」两列，等高距为 number 输入（min 0.5 / max 50 / step 0.5，与 Inspector 的地图设置输入完全一致，`data-testid="create-map-contour-input"`）；`submitCreate` 把 `contour_interval` 传入创建请求（越界或为空时回退 5）。前端 `MapCreate` 类型与后端 `MapCreate.contour_interval`（default 5，gt=0，le=50）原本就支持此字段，无需改类型与后端。
+- **两份示例数据合一**（`frontend/src/lib/sample.ts` 单侧对齐后端，后端为唯一真源）：逐字段比对共发现 3 处漂移，前端全部向后端看齐——① 等高距 2.5 → **5**；② 图名「镜湖公园短距离」→「示例 · 镜湖公园短距离」（与 `routers/maps.py` 的 `create_sample_map()` 默认名一致，该函数在注册与 seed 时都会给每个新用户建这张示例图）；③ 33 号控制点缺 F 列尺寸：前端 `ctl()` 助手补 `f` 参数，该点补上 `f="1.5m"`（后端原本就有，与此前编辑器实测的说明表一致）。文件头注释已改写，注明真源在后端（几何 `backend/lib/sample_map.py` + `create_sample_map()` 的名称/比例尺/纸张/等高距），须保持同步。
+- **等高距取 5 的依据**：后端模型默认、seed/注册建图、线上编辑器图纸标题栏均为 5 m；示例的等高线只是示意曲线（无高程标注、无任何按 2.5 m 绘制的证据），2.5 仅存在于前端 sample.ts 一处，判定为漂移副本。SAMPLE_MAP 的其他消费者（Landing 大图与说明表、AuthShell 登录页预览）都直接读该文件，一并自动对齐。
+- **核对结果**：脚本逐项解析两份数据比对——28 个地物（符号/点列/文字）与 7 个控制点（kind/坐标/代码/c–h 八列）现已全等；共用几何算得路线长 2699 m = 2.70 km、检查点 5 个、终点导航段 242 m，与着陆页和演示账号显示值一致。全树 grep 无 `contour_interval: 2.5`、「等高距 2.5」等残留。
+- **构建结果：通过。** `yarn build`（tsc -b && vite build）一次通过，tsc 零错误；唯一警告仍是 Phase A 记录过的主 chunk 636.92 kB 代码分割建议（既有状态）。
+- 结论：差距清单第 5 条可关闭。本 phase 改动文件共 2 个（Dashboard.tsx、sample.ts），未推送 GitHub，连同 Phase A 一并等额度恢复后走分支 → PR。
+
+## Phase C（2026-11-10，差距清单第 3、4、7 条，本地完成，未推送）
+
+- **第 3 条 · 打印版式**（`frontend/src/index.css` + `Editor.tsx` 打印区）：index.css 新增 `@media print` 段——html/body 零边距、`print-color-adjust: exact` 全局保色、打印区 svg 满宽、`.print-sheet-page` / `.print-desc-page` 防断页（说明表另有 break-before）。@page 尺寸不写死在 CSS 里，由 Editor.tsx 在打印区旁注入 `<style>` 按本地图生成 `@page { size: {width/5}mm {height/5}mm; margin: 0 }`（纸张即该图的 A4/A3 尺寸与方向），图纸以 100% 宽度印出即真实比例。产物已核对：构建后的 CSS/JS 中可见 print 规则与 `@page { size:` 注入代码。
+- **第 4 条 · PDF 导出**（新增 `frontend/src/lib/pdf.ts`；`exportImage.ts` 加 `exportPdf`；`Editor.tsx` 导出菜单加「PDF 文档（打印版）」，`data-testid="export-pdf-btn"`）。路线选择（如实记录）：离线镜像中**没有** jspdf/svg2pdf.js（镜像只含 lockfile 内 539 个包），无法离线加依赖——走手写 PDF 路线。且矢量路线对本应用有硬伤：jsPDF 标准字体无中文字形，图名与边注的中文会丢；浏览器光栅化用真实字体，中文保真。故实现为 **300 dpi 光栅 PDF**：第 1 页 = 图纸 SVG 光栅化为 JPEG、按真实纸面尺寸满页嵌入；第 2 页 = 说明表按 DescriptionSheet 同内容同版式用 Canvas 绘制（A–H 八列、起点三角、终点导航行，数据源与屏幕版共用 course.ts）后同纸嵌入。`pdf.ts` 是无 DOM 依赖的手写 PDF 1.4 写入器（JPEG/DCTDecode 直嵌、MediaBox 按 mm 精确换算 pt、xref 偏移实测构建）。**验证**：Node 直跑 buildPdf 生成 2 页样例 PDF（70,750 字节），pdfinfo 确认 Pages=2、Page size=595.28×841.89 pt（精确 A4），pdftoppm 渲染两页目检图像位置/尺寸正确。浏览器内的光栅化与 Canvas 说明表绘制未在本机实跑（无 headless 浏览器可用），靠 tsc 构建绿 + 与既有 PNG 导出共用 serialize/Image/Canvas 路径推定；PNG/SVG 导出代码未动。代价：PDF 为光栅而非矢量，放大看有像素感（300 dpi 下 A4 约 2480×3508，打印足够）；要矢量请走打印路径（第 3 条）或 SVG 导出。
+- **第 7 条 · 纸外钳制**（仅 `Editor.tsx`）：新增 `clampPt()`。落点入口全覆盖——`addControl`（含已有起/终点的重定位）、`addFeature`（点/文字/成品地物统一在此钳制，`finishDraft` 的成品也经此路）、逐点绘制的落点、自由绘制的追加点、顶点拖动（`clampPt` 目标点）、整体拖动（按对象包围盒钳制增量，拖到边停住不变形，`last` 只按实际生效的增量推进）。**存量越界数据的选择：渲染不动**——MapLayers 本就有 clipPath 按纸面裁剪，打开旧图不会崩、也不会被静默改写；只有当用户拖动该对象时才会被包围盒钳制带回纸内。Inspector 无坐标数字输入，无需改。
+- **构建结果：通过。** `yarn build`（tsc -b && vite build）一次通过，tsc 零错误；唯一警告仍是主 chunk 大小代码分割建议（既有状态，本次后 643.34 kB）。
+- 结论：差距清单第 3、4、7 条可关闭。改动文件：`src/index.css`、`src/pages/Editor.tsx`、`src/lib/exportImage.ts`，新增 `src/lib/pdf.ts`。至此差距清单仅剩第 2 条（底图配准）、第 6 条（符号规范化）、第 8 条（说明表图形化）未动。
+
+## Phase D（2026-11-10，差距清单第 2 条 · 底图配准，本地完成，未推送）
+
+- **数据模型**：新增 `BaseTransform { dx, dy, scale }`（图纸坐标单位）。后端 `backend/models/maps.py`：`MapCreate` / `MapUpdate` / `MapOut` 三处均带 `Field(default_factory=BaseTransform)` 恒等默认——旧 Mongo 文档（无此字段）经 `MapOut(**doc)` 自动补恒等、旧客户端不传此字段也不受影响；`_new_doc` 经 `body.model_dump()` 自动带上，无需改路由。`scale` 约束 `gt=0, le=20`。前端 `frontend/src/lib/types.ts` 同步镜像（`BaseTransform` + `IDENTITY_BASE_TRANSFORM`；`MapDoc`/`MapUpdate` 必填、`SheetData` 可选）。
+- **变换语义（锚点定版）**：底图先保持原有全图 meet 铺满（scale=1、dx=dy=0 时与旧渲染逐像素一致，`baseImageTransform` 恒等时不输出 transform 属性），再施加 **T(dx, dy) ∘ S(绕图纸中心缩放)**（`MapSheet.tsx` 的 `baseImageTransform()`，变换加在 `<image>` 外层 `<g>` 上）。平移是最外层 ⇒ 指针在图纸坐标的增量恒等于 dx/dy 增量，编辑器拖拽与渲染共用同一公式。变换位于 `MapLayers` 内，编辑画布、打印区、PNG/SVG/PDF 导出自动一致生效。
+- **UI**（`pages/Editor.tsx` + `components/editor/Inspector.tsx`）：Inspector 底图页在透明度/显示开关下新增「位置与大小」区——① 「调整位置（拖动底图）」开关按钮（`base-adjust-toggle`）：开启后 Editor 进入 baseAdjust 模式，左键拖拽画布直接移动底图（新增 `Act` 模式 `base`，经 `apply(..., false)` 走同一防抖自动保存路径，与透明度同级、不进撤销栈），描绘/选择暂停，中键/空格平移仍可用，Esc 或再点按钮退出，光标变 `move`，底部提示条切换为调整模式文案，画布上叠加底图实际渲染矩形的虚线框 + 四角柄 + 「底图（拖动移动）」标签（帧矩形由底图自然尺寸算 meet 拟合后施加同一变换得到，与渲染严格一致）；② 缩放滑杆 20%–300% 带百分比读数（`base-scale-slider`）；③ 偏移读数以 mm 显示（dx/dy ÷ U_PER_MM）；④ 「重置（铺满图纸）」按钮恢复恒等并退出调整模式。更换底图时自动把旧图配准重置为恒等，避免串图。底图页首段文案已改为与实际功能一致（「可调整透明度、位置与大小」）。
+- **验证**：`yarn build`（tsc -b && vite build）一次通过，tsc 零错误；唯一警告仍是主 chunk 大小建议（既有状态，本次后 647.34 kB）。后端全部 py 文件 `py_compile` 通过；另以临时 venv（pydantic 2.14.3）直构模型实测六项全过：默认值恒等、旧文档缺字段加载为恒等、旧客户端 PUT 缺字段得恒等、带值 update→doc→MapOut 往返无损、MapCreate 默认恒等、scale=0 被拒。**未实跑**：无 Mongo/FastAPI 活服务、无浏览器，拖拽与滑杆的真机交互未验（靠公式与渲染共用同一变换 + tsc 保证）；底图自然尺寸未加载完成前调整框不显示（图片本身照常渲染）。
+- **保真边界（如实）**：只支持平移 + 等比缩放，**无旋转、无两点/多点配准**——扫描图若有倾斜或非均匀变形仍对不齐，需要逐点配准时属下一档功能；缩放锚点固定为图纸中心，不能改锚。
+- 改动文件：`backend/models/maps.py`、`frontend/src/lib/types.ts`、`frontend/src/components/MapSheet.tsx`、`frontend/src/pages/Editor.tsx`、`frontend/src/components/editor/Inspector.tsx`。结论：差距清单第 2 条可关闭；仅剩第 6 条（符号规范化）、第 8 条（说明表图形化）未动。
+
+## Phase E（2026-11-10，差距清单第 8 条 · 说明表图形化，本地完成，未推送）
+
+- **数据接入**：共用包 `~/workspace/orienteering-map/shared/iof-description-symbols/symbols.json`（201 符号，Purple Pen 数据）生成裁剪版 `frontend/src/lib/iof-symbols.ts`（170 KB；只留 en + name_zh_cn、去 texts[]/replacement_id）——不用 JSON 而用 .ts 数据模块：文件头可写完整 BSD 署名与来源/再生成说明（JSON 写不了注释），且工具脚本可直接导入。坐标原样保留（200 盒、y-up）。
+- **渲染**：新增 `lib/iofGeometry.ts`（纯函数，笔画→SVG 路径：disc/circle 圆弧、polyline/polygon、polybezier 按 GDI+ 1+3k 点列转 C 曲线；y 在此翻转）+ `components/IofSymbol.tsx`（按 id 渲染内联 SVG，viewBox 缩放，打印清晰）。实测抓到并修了一个真 bug：圆弧曾用大写 A 传相对增量，首版验证图里圆点成缺口怪形、终点行大弧溢出——改绝对端点半圆弧后与共用包已验证预览逐项一致。
+- **词表映射**：新增 `lib/iofVocab.ts`（纯数据）+ `lib/iofDesc.ts`（按 id 索引、重复 id 取 2018 版：1.10 土丘、11.7 弯处；查不到不静默）。覆盖率（选项数）：C 11/11、D 28/32、E 8/8、G 8/13、H 4/4，合计 59/68。文字回退（无图形对应、图形模式下原样显示文字、绝不空格）：D 的山顶/小路尽头/围栏转角/墙角；G 的内角/外角/尖端/中部/尽头（IOF 的角/端/尖符号必带方向，无方向的泛称无对应符号）。判断性映射已在 iofVocab.ts 注释中逐条说明（土丘→1.10、小丘→1.9、石块与巨石同→2.4、空地→4.1、道路交叉→10.1、电线杆→5.6）。
+- **表格**：`DescriptionSheet.tsx` 加图形/文字开关（`lib/descMode.ts` 模块级 store，检查面板、着陆页预览、隐藏打印区共用同一状态，默认图形；开关本身 print:hidden）。图形模式：A 序号、B 代码不变，C–H 显示居中符号，F 恒文字尺寸，起点行 A 格用 start 三角符号，终点行用 14.1 指示行 + 文字距离；表格下加一行 BSD 署名小字。文字模式渲染与改前一致。**PDF 导出第 2 页保留文字模式**（exportImage.ts 的 Canvas 镜像表未画图形符号，已在 descriptionJpeg 上方加注释明示；浏览器打印走组件本身、跟随开关）。
+- **验证**：`yarn build`（tsc -b && vite build）通过，tsc 零错误（主 chunk 警告为既有状态，本次后 730.06 kB，增量即符号数据）。可视化验证脚本 `frontend/scripts/prove-desc-table.mts`（node 直跑，复用真实 symbols/iofVocab/iofGeometry/sample/course 代码）：覆盖率与全部样本断言通过（1·31 土丘→1.10〔2018 版〕/北侧→11.1N；2·32 →1.10/11.11 顶部；3·33 巨石→2.4、F 文字 1.5m、东侧→11.1E；4·34 →2.4/11.1W；5·35 水坑→3.3、G 空）；产物 /tmp/sample-desc-pictorial.svg 经 cairosvg 光栅化为 PNG 后逐格目检：符号居中、方向正确（N 圆点在上、E 在右、W 在左）、终点 14.1 指示线完整、无错格无空缺。未实跑浏览器内交互（本机无 headless 浏览器），靠 tsc + 同数据同代码的离线渲染推定。
+- 改动文件：`frontend/src/components/DescriptionSheet.tsx`、`frontend/src/lib/exportImage.ts`（仅注释）；新增 `frontend/src/lib/iof-symbols.ts`、`frontend/src/lib/iofVocab.ts`、`frontend/src/lib/iofDesc.ts`、`frontend/src/lib/iofGeometry.ts`、`frontend/src/lib/descMode.ts`、`frontend/src/components/IofSymbol.tsx`、`frontend/scripts/prove-desc-table.mts`。结论：差距清单第 8 条可关闭；仅剩第 6 条（地图符号规范化，与说明表符号是两回事）未动。
+
+## Phase F（2026-11-10，差距清单第 6 条 · 地图符号规范化，本地完成，未推送）
+
+25 个 ISOM **地图**符号（symbols.ts / MapSheet.tsx 渲染，与 Phase E 的说明表图形符号是两套东西）的几何按 ISOM 2017-2 量级规范化（图面单位 5 = 1 mm）。符号清单、数据模型、配色未动（仅建筑填充由 #3A3A3A 改为规范的纯黑实心）。
+
+- **新增沿线齿线引擎** `ticksPathD(pts, spacing, len)`（MapSheet.tsx 导出）：按弧长等距布齿、首齿在半间距处、齿向行进方向右侧（制图员按需画线向使齿落下坡/内侧，ISOM 惯例）；`nextAt` 单调推进，结构上不可能出现齿往回喷的老 bug。带单测断言（东行 100 单位线恰 10 齿、齿尖坐标、北行侧向、退化输入）。
+- **201 陡崖**：主线 0.38→0.30 mm，新增下坡齿（长 0.6 mm、距 1.0 mm、宽 0.16 mm）——此前完全无齿。
+- **516 围栏**：删去「粗点线模拟齿」的凑数画法，改真倒刺（长 0.5 mm、距 1.5 mm、线 0.14 mm）。
+- **511 电力线**：线宽 0.10→0.14 mm（此前细到几乎看不见，只剩节点圆点），杆塔圆点（Ø 0.72 mm，节点处）保留。
+- **点符号**：112 小丘改棕色实心椭圆（≈0.95×0.8 mm，此前棕圆点）；116 小凹地改 0.14 mm 棕色碗形弧、宽 ≈1.05 mm（此前 0.22 mm 粗弧偏大）；204 石块定为 Ø 0.8 mm 黑圆；208 石块群由单个 1.44 mm 大三角改为 5 个 ≈0.65 mm 小三角多向簇（跨 ≈1.8 mm）；303 水坑蓝三角定型 ≈1.0 mm 宽。
+- **线宽/虚线层级校准**：103 辅助等高线虚线 1.5/0.25 mm；505 车行道虚线 3.0/0.4 mm、宽 0.32 mm；506 小径虚线 1.2/0.3 mm、宽 0.25 mm，与 505 的层级拉开；305 小溪 0.18 mm；101/102 等高线 0.14/0.25 mm 原已合规，未动；502 公路黑边+棕黄填心的双线画法保留。
+- **面符号**：301 湖泊黑轮廓 0.18→0.14 mm；308 沼泽蓝横线间距 1.0→0.7 mm、线 0.14 mm；210 石质地点阵改 Ø 0.3 mm 点、交错网格 ≈1.3 mm（此前点偏大偏稀）；401/403/406/408/410 植被分级填充与 501 铺装面原已合规，未动；521 建筑改纯黑实心填充（ISOM 规范形）。
+- **验证**：`yarn build` 绿（tsc 零错误）。新增 `scripts/prove-symbols.test.tsx` + `scripts/proof.vitest.config.mts`：经应用自身 MapStatic 渲染含全部 25 符号的证明图（proof-symbols.svg/png），逐格目检——陡崖齿均匀单侧无喷齿、围栏倒刺、电力线连续、点符号形态、虚线层级、点阵/沼泽纹理均符合预期。
+- **诚实保留**：齿/倒刺一律落在行进方向右侧，下坡侧靠画线方向决定（数据模型无下坡信息，与 OCAD 同理）；208 石块群是「点位簇字形」而非按面积铺三角阵（该符号在本应用是 point 类，要改面积铺阵需先改数据模型，属扩符号决策范围）；面符号的闭合平滑外鼓是既有 Catmull-Rom 行为，非本条范围。
+- 改动文件：`frontend/src/components/MapSheet.tsx`、`frontend/src/lib/symbols.ts`（仅文件头注释）；新增 `frontend/scripts/prove-symbols.test.tsx`、`frontend/scripts/proof.vitest.config.mts`、`frontend/scripts/proof-symbols.svg`、`frontend/scripts/proof-symbols.png`。结论：差距清单第 6 条可关闭——**差距清单八条全部处理完毕**。未推送 GitHub，等额度恢复后连同 A–E 走分支 → PR。
+
+## Phase G（2026-11-10，紫笔式符号选择器 · 说明表点格选符号，本地完成，未推送）
+
+Lijian 实拍 Purple Pen 提出：建立检查点说明要「点单元格 → 弹该栏符号盘 → 点选符号」，而非只在文字下拉里选词。本阶段把编辑入口从词表下拉换成符号选择器，符号全集直接来自 Phase E 已接入的 IOF 符号数据（iof-symbols.ts），标准按 2018/2024（重复编号取 2018 版，与既有渲染规则一致）。
+
+- **数据模型**：Control 新增五个可选字段（后端 `backend/models/maps.py`：`c_sym/d_sym/e_sym/g_sym/h_sym: Optional[str] = None`；前端 `lib/types.ts` 同名镜像、可选）。None = 按词表文字推导（旧行为），旧 Mongo 文档、旧客户端、示例数据全不受影响；F 栏是自由文本尺寸，无符号字段。自动保存走整图 PUT，字段随 controls 原样往返——后端模型实测 9 项全过（默认值、带值往返无损、MapUpdate 接受、MapOut 回吐、旧文档缺字段回 None、清除序列化为 null）。
+- **渲染优先级（全局统一）**：`lib/iofDesc.ts` 新增 `cellSymbolId()` / `cellTextValue()`——图形模式：显式符号 id ＞ 词表映射 ＞ 文字（显式 id 失效时回落到词表映射，绝不空格）；文字模式：词表文字，无词表文字但有符号 id 时显示该符号的中文名（数据自带 name_zh_cn）。DescriptionSheet（检查面板、着陆页预览、打印区共用）与 PDF 第 2 页文字表（exportImage 的 Canvas 镜像，改走同一解析函数）全部接入。
+- **选择器 UI**：新增 `components/editor/DescSymbolField.tsx`，Inspector 中选中检查点后的 C/D/E/G/H 五个 OptionSelect 下拉全部替换（OptionSelect 组件随之删除；testId 沿用 control-desc-c/d/e/g/h）。字段按钮显示当前符号图 + 名称；点开是锚定该字段的 Popover 符号盘：8 列滚动网格，每格 = 图形 + 中文名（悬停看编号），当前选中高亮，首行有「清除（空）」。F 栏保留文本输入（紫笔同样是填尺寸）。
+- **写回规则**：选符号同时写两处——符号 id 必写；词表文字写「双胞胎」词（该符号在词表映射中的对应词，如 2.4→巨石〔与石块共用 2.4，取映射表首个〕、8.2→浅）；无双胞胎时词表文字写符号中文名（如 2.10→壕沟）。这样文字模式与 PDF 文字页永远与图形一致，不会出现图形有、文字空的假数据。
+- **符号盘构成（数据实测后定版）**：C = kind C 11 格；D = kind D 73 格（74 条目中 1.10 有 2004/2018 两版，只出 2018 一格）；E = 两组——「外形」kind E 11 格（8.x 外形词：低矮/浅/深/长满植被/开阔/石质/沼泽/沙质/针叶/阔叶/倒塌，它本来就是独立小集）+「第二特征」整套 kind D 73 格（IOF 惯例 E 栏可放第二个特征物，紫笔同）；G = kind G 72 格（平铺滚动）；H = kind H 仅 4 格（12.1–12.4，与 Lijian 照片里紫笔 H 盘的急救十字/补给杯/驻守人员一一对应）。**kind @ 的 6 个符号不进 H 盘**——实测其内容是 all_controls/course_length/number_controls/basic_combo（和）等表头与组合标注，是表格家具而非「其他特征」；kind A 的 start 与 14.x 导航符号同样不进任何盘。
+- **验证**：`npm run build`（tsc -b && vite build，本机 yarn 本体缺失、用 npm 跑同一脚本）通过、tsc 零错误（chunk 大小警告为既有状态，本次后 744.04 kB）。新增 `scripts/prove-desc-picker.test.tsx`（vitest，与 Phase F 同 harness）14 项全过：符号盘构成逐栏断言、写回双胞胎规则、样本路线全格回归（无 sym 字段时解析结果与 Phase E 逐格一致）、优先级（d_sym=2.10 压过词表 巨石→2.4；仅存符号时文字回落中文名；失效 id 回落词表）、以及**真实组件**渲染断言（DescriptionSheet 图形模式第 3 行 D 格含 iof-symbol-2.10 且不含 2.4、文字模式第 3 行含「巨石」第 4 行含「壕沟」；DescSymbolField 按钮面显示 2.10 图形 + 壕沟）。旧 `prove-desc-table.mts` 复跑全过。证明图 /tmp/sample-desc-picker.{svg,png}（样本表图形+文字双版：第 3、4 行 D 格均为壕沟形 2.10，其余行与 Phase E 一致，终点 14.1 行完整）与 /tmp/palette-d.{svg,png}（D 盘 73 格，2.10 高亮）已逐格目检。
+- **诚实边界**：① 离线 cairosvg 无中文字体，证明 PNG 里中文名呈豆腐块——文字内容已由组件断言逐字验证，浏览器用真实字体不受影响；② 符号盘的弹出交互（Popover 开合/点选）未在真浏览器实跑（本机无 headless 浏览器），靠 tsc + SSR 渲染 + 同数据证明图推定；③ G 盘的 11.7 弯处：数据里它有 kind G 的 2004 条目与 kind F 的 2018 条目两份，盘面与渲染统一经 getIofSymbol 取 2018 几何，与词表路径一致；④ 选择器只替换了 Inspector 的逐点编辑入口，DescriptionSheet 本身仍是点行选中 → 到属性页编辑（与紫笔点格直编的差别在交互层级，未在本阶段改动）。
+- 改动文件：`backend/models/maps.py`、`frontend/src/lib/types.ts`、`frontend/src/lib/iofDesc.ts`、`frontend/src/lib/exportImage.ts`、`frontend/src/components/DescriptionSheet.tsx`、`frontend/src/components/editor/Inspector.tsx`；新增 `frontend/src/components/editor/DescSymbolField.tsx`、`frontend/scripts/prove-desc-picker.test.tsx`。词表（symbols.ts 的 DESC_* 与 iofVocab.ts）保留为写回双胞胎与旧数据解析的依据，未删。至此差距清单八条 + Phase G 全部本地完成，未推送 GitHub（等审批卡）。

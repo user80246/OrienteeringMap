@@ -1,6 +1,10 @@
 import type { Control, Feature, Pt, SheetData } from "@/lib/types";
 
-// Mirror of backend/lib/sample_map.py — used for the landing-page preview only.
+// Mirror of the backend sample map — used for the landing-page preview only.
+// Single source of truth is the backend: geometry in backend/lib/sample_map.py,
+// name/scale/paper/contour interval as seeded by backend/routers/maps.py
+// create_sample_map() (scale 5000, A4 portrait, contour_interval 5).
+// Keep every value below in sync with the backend copies.
 let n = 0;
 const f = (symbol: string, points: Pt[], text: string | null = null): Feature => ({
   id: `s${n++}`,
@@ -8,7 +12,7 @@ const f = (symbol: string, points: Pt[], text: string | null = null): Feature =>
   points,
   text,
 });
-const ctl = (kind: Control["kind"], x: number, y: number, code: number | null = null, d = "", g = ""): Control => ({
+const ctl = (kind: Control["kind"], x: number, y: number, code: number | null = null, d = "", g = "", f = ""): Control => ({
   id: `c${n++}`,
   kind,
   x,
@@ -17,17 +21,17 @@ const ctl = (kind: Control["kind"], x: number, y: number, code: number | null = 
   c: "",
   d,
   e: "",
-  f: "",
+  f,
   g,
   h: "",
 });
 
 export const SAMPLE_MAP: SheetData = {
-  name: "镜湖公园短距离",
+  name: "示例 · 镜湖公园短距离",
   scale: 5000,
   width: 1050,
   height: 1485,
-  contour_interval: 2.5,
+  contour_interval: 5,
   features: [
     f("open_land", [[90, 230], [420, 170], [540, 360], [330, 540], [110, 470]]),
     f("rough_open", [[560, 1080], [760, 1040], [820, 1180], [620, 1220]]),
@@ -62,7 +66,7 @@ export const SAMPLE_MAP: SheetData = {
     ctl("start", 520, 1300),
     ctl("control", 260, 470, 31, "土丘", "北侧"),
     ctl("control", 640, 330, 32, "土丘", "顶部"),
-    ctl("control", 880, 880, 33, "巨石", "东侧"),
+    ctl("control", 880, 880, 33, "巨石", "东侧", "1.5m"),
     ctl("control", 470, 1000, 34, "巨石", "西侧"),
     ctl("control", 510, 1150, 35, "水坑"),
     ctl("finish", 700, 1300),

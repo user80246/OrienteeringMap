@@ -30,7 +30,34 @@ export interface Control {
   f: string;
   g: string;
   h: string;
+  /**
+   * Explicit IOF pictorial symbol id per column (Phase G, symbol
+   * picker). Optional/null = derive from the vocab text above (legacy
+   * behaviour); when set, the symbol wins over the vocab mapping.
+   * Column F is a free-text dimension and has no symbol field.
+   */
+  c_sym?: string | null;
+  d_sym?: string | null;
+  e_sym?: string | null;
+  g_sym?: string | null;
+  h_sym?: string | null;
 }
+
+/**
+ * Base-map calibration (gap #2), in sheet coordinate units.
+ * The underlay image is first fitted to the full sheet as before (SVG meet
+ * fit); the rendered placement is T(dx, dy) ∘ S(scale about the sheet
+ * centre) applied to that fit. Identity {dx: 0, dy: 0, scale: 1} is the
+ * legacy behaviour and the default for maps saved before this field
+ * existed.
+ */
+export interface BaseTransform {
+  dx: number;
+  dy: number;
+  scale: number;
+}
+
+export const IDENTITY_BASE_TRANSFORM: BaseTransform = { dx: 0, dy: 0, scale: 1 };
 
 export interface MapCreate {
   name: string;
@@ -48,6 +75,7 @@ export interface MapUpdate {
   contour_interval: number;
   base_opacity: number;
   base_visible: boolean;
+  base_transform: BaseTransform;
   features: Feature[];
   controls: Control[];
 }
@@ -63,6 +91,7 @@ export interface MapDoc {
   base_image: string | null;
   base_opacity: number;
   base_visible: boolean;
+  base_transform: BaseTransform;
   features: Feature[];
   controls: Control[];
   created_at: string;
@@ -93,6 +122,7 @@ export interface SheetData {
   base_image?: string | null;
   base_opacity?: number;
   base_visible?: boolean;
+  base_transform?: BaseTransform;
   features: Feature[];
   controls: Control[];
 }

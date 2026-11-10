@@ -29,6 +29,7 @@ export default function Dashboard() {
   const [name, setName] = useState("");
   const [scale, setScale] = useState("10000");
   const [paper, setPaper] = useState("a4p");
+  const [contourInterval, setContourInterval] = useState("5");
   const [toDelete, setToDelete] = useState<MapSummary | null>(null);
 
   const create = useMutation({
@@ -58,7 +59,14 @@ export default function Dashboard() {
   const submitCreate = (e: FormEvent) => {
     e.preventDefault();
     const p = PAPERS.find((x) => x.key === paper) ?? PAPERS[0];
-    create.mutate({ name: name.trim() || "未命名地图", scale: Number(scale), width: p.width, height: p.height });
+    const ci = Number(contourInterval);
+    create.mutate({
+      name: name.trim() || "未命名地图",
+      scale: Number(scale),
+      width: p.width,
+      height: p.height,
+      contour_interval: ci > 0 && ci <= 50 ? ci : 5,
+    });
   };
 
   const list = maps.isError ? [] : (maps.data ?? []);
@@ -181,9 +189,24 @@ export default function Dashboard() {
               <DialogTitle className="font-heading">新建地图</DialogTitle>
               <DialogDescription>选择比例尺和纸张，创建后可在编辑器中上传底图。</DialogDescription>
             </DialogHeader>
-            <div className="space-y-2">
-              <Label htmlFor="map-name">地图名称</Label>
-              <Input id="map-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="例如：森林公园中距离" data-testid="create-map-name-input" />
+            <div className="grid grid-cols-[1fr_7rem] gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="map-name">地图名称</Label>
+                <Input id="map-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="例如：森林公园中距离" data-testid="create-map-name-input" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="map-contour">等高距（米）</Label>
+                <Input
+                  id="map-contour"
+                  type="number"
+                  min={0.5}
+                  max={50}
+                  step={0.5}
+                  value={contourInterval}
+                  onChange={(e) => setContourInterval(e.target.value)}
+                  data-testid="create-map-contour-input"
+                />
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
