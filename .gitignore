@@ -126,3 +126,5 @@ android-sdk/
 *.sqlite3
 *.db
 
+backend/.venv311/
+backend/requirements-local.txt
