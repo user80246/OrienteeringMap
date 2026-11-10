@@ -1,6 +1,10 @@
-// ISOM 2017-2 symbol set (25 map symbols + text note). Sheet units: 5 units
-// = 1 mm on paper; rendering geometry/line weights in MapSheet.tsx follow
-// ISOM 2017-2 magnitudes.
+// ISOM 2017-2 symbol set (31 map symbols + text note; the last six map
+// symbols — wall / tower / cairn / prominent man-made feature / spring /
+// vegetation boundary — were added in Phase H after a field-survey
+// coverage audit: they are the features a surveyor most often has to add
+// by hand and the original 25 had no glyph for them). Sheet units:
+// 5 units = 1 mm on paper; rendering geometry/line weights in
+// MapSheet.tsx follow ISOM 2017-2 magnitudes.
 export type SymbolKind = "point" | "line" | "area" | "text";
 export type CategoryKey = "landform" | "rock" | "water" | "vegetation" | "manmade" | "text";
 
@@ -60,9 +64,46 @@ export const SYMBOLS: SymbolDef[] = [
   { code: "track", isom: "505", name: "车行小道", kind: "line", category: "manmade", z: 55 },
   { code: "footpath", isom: "506", name: "小径", kind: "line", category: "manmade", z: 55 },
   { code: "powerline", isom: "511", name: "电力线", kind: "line", category: "manmade", z: 58 },
+  { code: "wall", isom: "513", name: "石墙", kind: "line", category: "manmade", z: 58 },
   { code: "fence", isom: "516", name: "围栏", kind: "line", category: "manmade", z: 58 },
   { code: "building", isom: "521", name: "建筑物", kind: "area", category: "manmade", z: 60 },
+  { code: "cairn", isom: "526", name: "石标（纪念碑）", kind: "point", category: "manmade", z: 70 },
+  { code: "monument", isom: "530", name: "人工标志物", kind: "point", category: "manmade", z: 70 },
+  { code: "tower", isom: "535", name: "高塔", kind: "point", category: "manmade", z: 70 },
+  { code: "spring", isom: "309", name: "泉/水井", kind: "point", category: "water", z: 70 },
+  { code: "vegetation_boundary", isom: "416", name: "植被边界", kind: "line", category: "vegetation", z: 35 },
   { code: "label", isom: "—", name: "文字注记", kind: "text", category: "text", z: 90 },
+];
+
+/**
+ * Field-survey palette groups (Phase H, station 2 实勘修图). The surveyor
+ * thinks in "what did I find out there" — paths / man-made / water /
+ * terrain & vegetation / notes — not in ISOM chapter order, so the survey
+ * palette groups by task. Every symbol appears in exactly one group
+ * (asserted by scripts/prove-phase-h.test.tsx). The ISOM-chapter
+ * CATEGORIES above stay the canonical classification (Inspector's
+ * same-kind symbol switcher and z-order do not depend on grouping).
+ */
+export const SURVEY_GROUPS: { key: string; name: string; color: string; codes: string[] }[] = [
+  { key: "paths", name: "路径类", color: ISOM.black, codes: ["road", "track", "footpath"] },
+  {
+    key: "manmade",
+    name: "人工物类",
+    color: ISOM.black,
+    codes: ["building", "paved_area", "fence", "wall", "powerline", "tower", "cairn", "monument"],
+  },
+  { key: "water", name: "水体类", color: ISOM.blue, codes: ["lake", "stream", "water_hole", "spring", "marsh"] },
+  {
+    key: "terrain",
+    name: "植被地貌类",
+    color: ISOM.brown,
+    codes: [
+      "contour", "index_contour", "form_line", "knoll", "depression", "cliff", "boulder",
+      "boulder_field", "stony_ground", "vegetation_boundary", "open_land", "rough_open",
+      "forest_slow", "forest_difficult", "vegetation_impassable",
+    ],
+  },
+  { key: "notes", name: "注记", color: ISOM.black, codes: ["label"] },
 ];
 
 export const SYMBOL_BY_CODE: Record<string, SymbolDef> = Object.fromEntries(

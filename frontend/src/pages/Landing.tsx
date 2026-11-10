@@ -9,7 +9,7 @@ import { useMe } from "@/lib/useMe";
 import { cn } from "@/lib/utils";
 
 const FEATURES = [
-  { icon: PenTool, title: "ISOM 符号绘制", text: "等高线、植被、水系、道路……26 个常用符号，点击或自由手绘，平滑曲线自动生成。", color: "text-[#C85A17]" },
+  { icon: PenTool, title: "ISOM 符号绘制", text: "等高线、植被、水系、道路……31 个 ISOM 常用符号，点击逐点或自由手绘，平滑曲线自动生成。", color: "text-[#C85A17]" },
   { icon: Layers, title: "底图描绘", text: "上传扫描图、卫星影像或旧地图，调整透明度，在上面一层一层描出新地图。", color: "text-[#0088CE]" },
   { icon: Flag, title: "路线设计", text: "起点三角、检查点圆圈、终点双圆，自动编号、连线并计算路线长度。", color: "text-[#D9148C]" },
   { icon: FileDown, title: "说明表与导出", text: "按 IOF 规范自动生成检查点说明表，一键导出 PNG / SVG 或直接打印。", color: "text-slate-900" },
@@ -78,7 +78,7 @@ export default function Landing() {
             </div>
             <dl className="mt-12 grid max-w-md grid-cols-3 gap-6 border-t border-slate-200 pt-6">
               {[
-                ["26", "ISOM 符号"],
+                ["31", "ISOM 符号"],
                 ["1:4000+", "多种比例尺"],
                 ["A4/A3", "打印版面"],
               ].map(([v, l]) => (

@@ -1,4 +1,4 @@
-import type { Control } from "@/lib/types";
+import type { Control, Pt } from "@/lib/types";
 
 export const U_PER_MM = 5;
 export const COURSE_RADIUS = { start: 20, control: 15, finish: 17.5 } as const;
@@ -70,4 +70,25 @@ export function nextControlCode(controls: Control[]): number {
 
 export function formatDistance(m: number): string {
   return m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`;
+}
+
+/* ---- Draft drawing helpers (Editor) ---------------------------------------
+   Shared by every line/area symbol, click-by-click and freehand alike:
+   the finish step drops points that sit within `tol` sheet units of the
+   previous kept point (this also absorbs the duplicate point a
+   double-click adds on its second click), and an area needs at least 3
+   surviving points to close into a polygon (a line needs 2). Extracted
+   as pure functions so scripts/prove-phase-h.test.tsx can pin the
+   behaviour for every area symbol. */
+export function cleanDraftPoints(pts: Pt[], tol: number): Pt[] {
+  const clean: Pt[] = [];
+  for (const p of pts) {
+    const last = clean[clean.length - 1];
+    if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > tol) clean.push(p);
+  }
+  return clean;
+}
+
+export function draftMinPoints(kind: "point" | "line" | "area" | "text"): number {
+  return kind === "area" ? 3 : 2;
 }

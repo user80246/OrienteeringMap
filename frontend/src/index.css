@@ -129,6 +129,43 @@
     }
 }
 
+/* ---- Pipeline stepper (Phase H) -------------------------------------------
+   The station connectors carry a slow dash flow toward the next station
+   (the "assembly line" feel), and the current station's node breathes a
+   soft magenta halo. Both are pure decoration; reduced-motion users get
+   a static track. */
+@keyframes station-dash-flow {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+.station-flow-line {
+  animation: station-dash-flow 1.2s linear infinite;
+}
+@keyframes station-node-pulse {
+  0% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+.station-node-pulse {
+  animation: station-node-pulse 2.2s ease-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .station-flow-line,
+  .station-node-pulse {
+    animation: none;
+  }
+}
+
 /* ---- Print (gap #3) -------------------------------------------------------
    The editor UI carries `print:hidden` and the dedicated print area carries
    `hidden print:block`, so only the print area reaches paper. The @page size

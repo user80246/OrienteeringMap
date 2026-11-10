@@ -29,7 +29,7 @@ function PictorialCell({ control, col, compact }: { control: Control; col: DescC
   if (id) {
     return (
       <span className="inline-flex items-center justify-center" title={text || undefined}>
-        <IofSymbol id={id} height={compact ? 19 : 25} />
+        <IofSymbol id={id} height={compact ? 14 : 25} />
       </span>
     );
   }
@@ -46,7 +46,13 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
   const lastBeforeFinish = finish ? seq[seq.length - 2] : undefined;
   const finishLeg =
     finish && lastBeforeFinish ? unitsToMeters(Math.hypot(finish.x - lastBeforeFinish.x, finish.y - lastBeforeFinish.y), scale) : null;
-  const cell = cn("border border-slate-900 text-center align-middle", compact ? "h-7 px-0.5 text-[11px]" : "h-9 px-1 text-sm");
+  // Compact density (Phase H): ~19px rows so the course-design station's
+  // right column shows more controls without scrolling; the full-size
+  // (print) variant keeps its 36px rows.
+  const cell = cn(
+    "border border-slate-900 text-center align-middle",
+    compact ? "h-[19px] px-0.5 text-[10px] leading-none" : "h-9 px-1 text-sm",
+  );
   const mids = seq.filter((c) => c.kind === "control");
 
   return (
@@ -126,7 +132,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
                   <>
                     <td className={cell}>
                       <span className="inline-flex justify-center">
-                        {pictorial ? <IofSymbol id="start" height={compact ? 18 : 24} /> : <CourseSwatch kind="start" />}
+                        {pictorial ? <IofSymbol id="start" height={compact ? 13 : 24} /> : <CourseSwatch kind="start" />}
                       </span>
                     </td>
                     <td colSpan={7} className={cn(cell, "text-left font-medium")}>
@@ -184,7 +190,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
               <td colSpan={8} className={cn(cell, "font-medium")}>
                 {pictorial ? (
                   <span className="inline-flex items-center gap-2">
-                    <IofSymbol id="14.1" height={compact ? 12 : 15} />
+                    <IofSymbol id="14.1" height={compact ? 9 : 15} />
                     导航至终点 {finishLeg !== null ? `${Math.round(finishLeg)} m` : ""}
                   </span>
                 ) : (
