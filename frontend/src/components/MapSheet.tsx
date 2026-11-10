@@ -1,7 +1,9 @@
 import { useId, type Ref } from "react";
-import { IDENTITY_BASE_TRANSFORM, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
+import { IDENTITY_BASE_TRANSFORM, layoutOf, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
 import { ISOM, SYMBOL_BY_CODE } from "@/lib/symbols";
-import { controlNumbers, COURSE_RADIUS, courseLegs, courseSequence } from "@/lib/course";
+import { controlNumbers, COURSE_RADIUS, courseLegs, courseLengthMeters, courseSequence, formatDistance, unitsToMeters } from "@/lib/course";
+import { cellSymbolId, cellTextValue, getIofSymbol } from "@/lib/iofDesc";
+import IofSymbol from "@/components/IofSymbol";
 
 const SMOOTH = new Set([
   "contour", "index_contour", "form_line", "stream", "track", "footpath", "road", "lake", "marsh",
@@ -91,6 +93,12 @@ const LINE_STYLE: Record<string, { stroke: string; w: number; dash?: string }> =
   footpath: { stroke: ISOM.black, w: 1.25, dash: "6 1.5" },
   powerline: { stroke: ISOM.black, w: 0.7 },
   fence: { stroke: ISOM.black, w: 0.7 },
+  // Phase H survey additions: wall (513) is a plain 0.18 mm black line —
+  // the fence's barbs are what tell the two apart. Vegetation boundary
+  // (416) is a row of green dots: a zero-length dash with round caps
+  // renders as dots of the line width (Ø 0.36 mm), spaced 1 mm.
+  wall: { stroke: ISOM.black, w: 0.9 },
+  vegetation_boundary: { stroke: ISOM.green3, w: 1.8, dash: "0.1 5" },
 };
 
 // Teeth/barbs for the two tagged line symbols (ISOM magnitudes, sheet units).
@@ -187,6 +195,50 @@ export function FeatureShape({ f, uid, hit }: ShapeProps) {
       case "water_hole":
         // ISOM waterhole: solid blue downward triangle, ~1.0 mm wide.
         shape = <path d={`M${x - 2.5} ${y - 1.8} L${x + 2.5} ${y - 1.8} L${x} ${y + 2.6} Z`} fill={ISOM.blue} />;
+        break;
+      case "spring":
+        // ISOM spring (309): open blue ring with a short downward spout.
+        // Doubles as the well glyph for survey purposes (approximation —
+        // ISOM has no separate well point symbol in this set).
+        shape = (
+          <g fill="none" stroke={ISOM.blue} strokeWidth={0.8}>
+            <circle cx={x} cy={y} r={2.3} fill="#fff" />
+            <path d={`M${x} ${y + 2.3} L${x} ${y + 4.8}`} strokeLinecap="round" />
+          </g>
+        );
+        break;
+      case "cairn":
+        // ISOM cairn (526), the surveyor's stone marker / memorial stone:
+        // open triangle ≈1.2 mm wide with a centre dot (approximation in
+        // the ISOM style — the standard glyph is a plain open triangle;
+        // the dot keeps it distinct from the tower at small sizes).
+        shape = (
+          <g>
+            <path d={`M${x} ${y - 3.4} L${x + 3} ${y + 2.8} L${x - 3} ${y + 2.8} Z`} fill="#fff" stroke={ISOM.black} strokeWidth={0.7} strokeLinejoin="round" />
+            <circle cx={x} cy={y + 0.8} r={0.7} fill={ISOM.black} />
+          </g>
+        );
+        break;
+      case "tower":
+        // ISOM high tower (535): taller open triangle with a crossbar —
+        // reads as a pylon/tower silhouette at map scale (approximation).
+        shape = (
+          <g stroke={ISOM.black} strokeWidth={0.7}>
+            <path d={`M${x} ${y - 4.4} L${x + 3.4} ${y + 3.6} L${x - 3.4} ${y + 3.6} Z`} fill="#fff" strokeLinejoin="round" />
+            <path d={`M${x - 2.1} ${y + 1.4} L${x + 2.1} ${y + 1.4}`} fill="none" />
+          </g>
+        );
+        break;
+      case "monument":
+        // ISOM prominent man-made feature (530): a plain × ≈1.6 mm.
+        shape = (
+          <path
+            d={`M${x - 2.8} ${y - 2.8} L${x + 2.8} ${y + 2.8} M${x + 2.8} ${y - 2.8} L${x - 2.8} ${y + 2.8}`}
+            stroke={ISOM.black}
+            strokeWidth={0.9}
+            strokeLinecap="round"
+          />
+        );
         break;
       default:
         shape = <circle cx={x} cy={y} r={2} fill={ISOM.black} />;
@@ -302,6 +354,335 @@ export function CourseLayer({ controls, interactive }: CourseProps) {
   );
 }
 
+/* ---- Finished-sheet layout (Phase H, station 4 版面设计) ------------------
+   When a map's layout is configured (lib/types hasLayoutContent), the
+   printed sheet is composed instead of the plain marginalia: event name
+   across the top, the pictorial description table in a right-hand
+   column, optional event-info block under it, scale bar bottom-left and
+   the organizer / sponsor credit row along the bottom edge — the
+   arrangement Lijian approved on the mockups （图四样张）. The table is
+   drawn natively in SVG (not the HTML DescriptionSheet) so it lives
+   inside the sheet for print/PNG/SVG/PDF alike, reusing the exact same
+   cell resolution (Phase G precedence) as the screen table. */
+
+const LAYOUT_MARGIN = 26;
+const DESC_COL_W = [24, 30, 24, 30, 20, 30, 26, 20]; // A..H, sheet units
+export const DESC_TABLE_W = DESC_COL_W.reduce((a, b) => a + b, 0); // 204
+const DESC_ROW = { title: 32, info: 24, head: 20, body: 23, finish: 22 };
+const SHEET_INK = "#0f172a";
+
+/** Height of the on-sheet description table for a control set. */
+export function descTableHeight(controls: Control[]): number {
+  const seq = courseSequence(controls);
+  const body = seq.filter((c) => c.kind !== "finish").length;
+  const empty = seq.length === 0 ? 1 : 0;
+  const fin = seq.some((c) => c.kind === "finish") ? 1 : 0;
+  return DESC_ROW.title + DESC_ROW.info + DESC_ROW.head + (body + empty) * DESC_ROW.body + fin * DESC_ROW.finish;
+}
+
+/** Hard-wrap text to lines of at most `per` characters (CJK-safe: the
+ *  sheet fonts render CJK at ~1 em per character, so character count is
+ *  a fair width estimate for the info-block column). */
+function wrapChars(text: string, per: number): string[] {
+  const out: string[] = [];
+  for (const para of text.split("\n")) {
+    if (para.length === 0) {
+      out.push("");
+      continue;
+    }
+    for (let i = 0; i < para.length; i += per) out.push(para.slice(i, i + per));
+  }
+  return out;
+}
+
+function DescTableSvg({ map, x, y }: { map: SheetData; x: number; y: number }) {
+  const layout = layoutOf(map);
+  const controls = map.controls;
+  const seq = courseSequence(controls);
+  const nums = controlNumbers(controls);
+  const length = courseLengthMeters(controls, map.scale);
+  const finish = seq.find((c) => c.kind === "finish");
+  const lastBeforeFinish = finish ? seq[seq.length - 2] : undefined;
+  const finishLeg =
+    finish && lastBeforeFinish
+      ? unitsToMeters(Math.hypot(finish.x - lastBeforeFinish.x, finish.y - lastBeforeFinish.y), map.scale)
+      : null;
+  const mids = seq.filter((c) => c.kind === "control");
+  const title = layout.event_name.trim() || map.name;
+
+  const colX: number[] = [x];
+  DESC_COL_W.forEach((w) => colX.push(colX[colX.length - 1] + w));
+  const right = colX[8];
+  const nodes: React.ReactNode[] = [];
+  let ry = y;
+  let key = 0;
+  const rect = (i0: number, i1: number, h: number, fill = "#fff") => {
+    nodes.push(
+      <rect key={key++} x={colX[i0]} y={ry} width={colX[i1] - colX[i0]} height={h} fill={fill} stroke={SHEET_INK} strokeWidth={0.8} />,
+    );
+  };
+  const gridRow = (h: number, fill = "#fff") => {
+    for (let i = 0; i < 8; i++) rect(i, i + 1, h, fill);
+  };
+  const text = (
+    tx: number,
+    t: string,
+    size: number,
+    weight: number,
+    anchor: "middle" | "start" = "middle",
+    mono = false,
+  ) => {
+    nodes.push(
+      <text
+        key={key++}
+        x={tx}
+        y={ry + DESC_ROW.body / 2}
+        fontSize={size}
+        fontWeight={weight}
+        textAnchor={anchor}
+        dominantBaseline="central"
+        fill={SHEET_INK}
+        fontFamily={mono ? "'Geist Mono Variable', monospace" : "'Geist Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif"}
+      >
+        {t}
+      </text>,
+    );
+  };
+  /** One pictorial cell: symbol if one resolves (Phase G precedence),
+   *  else the vocab text — never a silently blank cell with data. */
+  const symCell = (c: Control, colIdx: number, col: "c" | "d" | "e" | "f" | "g" | "h", rowH: number) => {
+    const cx = (colX[colIdx] + colX[colIdx + 1]) / 2;
+    const cy = ry + rowH / 2;
+    if (col !== "f") {
+      const id = cellSymbolId(c, col);
+      if (id) {
+        const sym = getIofSymbol(id);
+        const h = 16;
+        const w = sym ? (h * sym.box.width) / sym.box.height : h;
+        nodes.push(
+          <g key={key++} transform={`translate(${cx - w / 2} ${cy - h / 2})`} color={SHEET_INK}>
+            <IofSymbol id={id} height={h} />
+          </g>,
+        );
+        return;
+      }
+    }
+    const t = cellTextValue(c, col);
+    if (t) {
+      nodes.push(
+        <text key={key++} x={cx} y={cy} fontSize={11.5} textAnchor="middle" dominantBaseline="central" fill={SHEET_INK}>
+          {t}
+        </text>,
+      );
+    }
+  };
+
+  // Title row (event name) + course summary row + A–H header row.
+  rect(0, 8, DESC_ROW.title);
+  nodes.push(
+    <text key={key++} x={(x + right) / 2} y={ry + DESC_ROW.title / 2} fontSize={16} fontWeight={700} textAnchor="middle" dominantBaseline="central" fill={SHEET_INK} fontFamily="'Geist Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+      {title}
+    </text>,
+  );
+  ry += DESC_ROW.title;
+  rect(0, 3, DESC_ROW.info);
+  rect(3, 6, DESC_ROW.info);
+  rect(6, 8, DESC_ROW.info);
+  nodes.push(
+    <text key={key++} x={(colX[0] + colX[3]) / 2} y={ry + DESC_ROW.info / 2} fontSize={12.5} fontWeight={600} textAnchor="middle" dominantBaseline="central" fill={SHEET_INK}>
+      路线 A
+    </text>,
+    <text key={key++} x={(colX[3] + colX[6]) / 2} y={ry + DESC_ROW.info / 2} fontSize={12.5} fontWeight={600} textAnchor="middle" dominantBaseline="central" fill={SHEET_INK} fontFamily="'Geist Mono Variable', monospace">
+      {formatDistance(length)}
+    </text>,
+    <text key={key++} x={(colX[6] + colX[8]) / 2} y={ry + DESC_ROW.info / 2} fontSize={12.5} textAnchor="middle" dominantBaseline="central" fill={SHEET_INK} fontFamily="'Geist Mono Variable', monospace">
+      {mids.length} 点
+    </text>,
+  );
+  ry += DESC_ROW.info;
+  gridRow(DESC_ROW.head, "#f1f5f9");
+  ["A", "B", "C", "D", "E", "F", "G", "H"].forEach((t, i) => {
+    nodes.push(
+      <text key={key++} x={(colX[i] + colX[i + 1]) / 2} y={ry + DESC_ROW.head / 2} fontSize={11.5} fontWeight={600} textAnchor="middle" dominantBaseline="central" fill={SHEET_INK}>
+        {t}
+      </text>,
+    );
+  });
+  ry += DESC_ROW.head;
+
+  if (seq.length === 0) {
+    rect(0, 8, DESC_ROW.body);
+    nodes.push(
+      <text key={key++} x={(x + right) / 2} y={ry + DESC_ROW.body / 2} fontSize={11.5} textAnchor="middle" dominantBaseline="central" fill="#64748b">
+        在画布上放置起点、检查点和终点后自动生成
+      </text>,
+    );
+    ry += DESC_ROW.body;
+  }
+  for (const c of seq) {
+    if (c.kind === "finish") continue;
+    gridRow(DESC_ROW.body);
+    if (c.kind === "start") {
+      const cx = (colX[0] + colX[1]) / 2;
+      const cy = ry + DESC_ROW.body / 2;
+      const sym = getIofSymbol("start");
+      const h = 15;
+      const w = sym ? (h * sym.box.width) / sym.box.height : h;
+      nodes.push(
+        <g key={key++} transform={`translate(${cx - w / 2} ${cy - h / 2})`} color={SHEET_INK}>
+          <IofSymbol id="start" height={h} />
+        </g>,
+        <text key={key++} x={colX[1] + 8} y={cy} fontSize={12.5} fontWeight={500} dominantBaseline="central" fill={SHEET_INK}>
+          起点
+        </text>,
+      );
+    } else {
+      text((colX[0] + colX[1]) / 2, String(nums[c.id] ?? ""), 13, 700);
+      text((colX[1] + colX[2]) / 2, c.code != null ? String(c.code) : "", 12.5, 400, "middle", true);
+      (["c", "d", "e", "f", "g", "h"] as const).forEach((col, i) => symCell(c, i + 2, col, DESC_ROW.body));
+    }
+    ry += DESC_ROW.body;
+  }
+  if (finish) {
+    rect(0, 8, DESC_ROW.finish);
+    const cy = ry + DESC_ROW.finish / 2;
+    const sym = getIofSymbol("14.1");
+    const h = 10;
+    const w = sym ? (h * sym.box.width) / sym.box.height : 60;
+    nodes.push(
+      <g key={key++} transform={`translate(${x + 10} ${cy - h / 2})`} color={SHEET_INK}>
+        <IofSymbol id="14.1" height={h} />
+      </g>,
+      <text key={key++} x={x + 18 + w} y={cy} fontSize={12} fontWeight={500} dominantBaseline="central" fill={SHEET_INK}>
+        {`导航至终点${finishLeg !== null ? ` ${Math.round(finishLeg)} m` : ""}`}
+      </text>,
+    );
+    ry += DESC_ROW.finish;
+  }
+
+  return <g data-testid="layout-desc-table">{nodes}</g>;
+}
+
+/** The composed finished sheet: layout furniture replacing Marginalia. */
+export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData; hideSponsorLogos?: boolean }) {
+  const layout = layoutOf(map);
+  const W = map.width;
+  const H = map.height;
+  const title = layout.event_name.trim() || map.name;
+  const barMeters = Math.round(map.scale / 25);
+  const descX = W - LAYOUT_MARGIN - DESC_TABLE_W;
+  const descY = 116;
+  const ei = layout.event_info;
+  const infoLines: string[] = [];
+  if (ei.show) {
+    const per = Math.max(8, Math.floor(DESC_TABLE_W / 12.5));
+    const fields: [string, string][] = [
+      ["集合点", ei.meeting_point],
+      ["出发间隔", ei.start_interval],
+      ["关门时间", ei.closing_time],
+      ["安全提示", ei.safety],
+    ];
+    for (const [label, v] of fields) {
+      if (v.trim()) infoLines.push(...wrapChars(`${label}：${v.trim()}`, per));
+    }
+  }
+  const infoY = descY + (layout.show_desc ? descTableHeight(map.controls) : 0) + 18;
+  const logoSponsors = hideSponsorLogos ? [] : layout.sponsors.filter((s) => s.logo);
+  const nameSponsors = layout.sponsors.filter((s) => !s.logo && s.name.trim());
+  const font = "'Geist Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif";
+
+  return (
+    <g pointerEvents="none" data-testid="layout-layer" fontFamily={font}>
+      {/* Title band: event name + scale/standards line, north arrow at the
+          top-right corner inside the sheet. */}
+      <text
+        x={W / 2}
+        y={58}
+        fontSize={31}
+        fontWeight={700}
+        textAnchor="middle"
+        fill={ISOM.black}
+        style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 4 }}
+      >
+        {title}
+      </text>
+      <text x={W / 2} y={88} fontSize={13.5} textAnchor="middle" fill="#444" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
+        {`比例尺 1:${map.scale.toLocaleString()} · 等高距 ${map.contour_interval ?? 5} m · 制图标准 ISOM 2017 · 说明标准 IOF 2018/2024`}
+      </text>
+      <g transform={`translate(${W - 56} 44)`}>
+        <circle r={23} fill="#fff" fillOpacity={0.88} />
+        <path d="M0 -17 L6.5 7.5 L0 2.8 L-6.5 7.5 Z" fill={ISOM.black} />
+        <text y={20} fontSize={10} fontWeight={700} textAnchor="middle" fill={ISOM.black}>
+          N
+        </text>
+      </g>
+
+      {layout.show_desc && <DescTableSvg map={map} x={descX} y={descY} />}
+
+      {infoLines.length > 0 && (
+        <g data-testid="layout-event-info">
+          <text x={descX} y={infoY} fontSize={13.5} fontWeight={700} fill={ISOM.black} style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
+            赛事信息
+          </text>
+          {infoLines.map((line, i) => (
+            <text key={i} x={descX} y={infoY + 20 + i * 17} fontSize={12.5} fill="#333" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
+              {line}
+            </text>
+          ))}
+        </g>
+      )}
+
+      {/* Freely placed sponsor logos (station 4 drags these). */}
+      {logoSponsors.map((s) => {
+        const h = 0.055 * H * s.scale;
+        const w = h * s.aspect;
+        const cx = s.x * W;
+        const cy = s.y * H;
+        return (
+          <g key={s.id} data-testid={`layout-sponsor-${s.id}`}>
+            <image href={s.logo as string} x={cx - w / 2} y={cy - h / 2} width={w} height={h} preserveAspectRatio="xMidYMid meet" />
+            {s.name.trim() && (
+              <text x={cx} y={cy + h / 2 + 15} fontSize={11} textAnchor="middle" fill="#333" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
+                {s.name}
+              </text>
+            )}
+          </g>
+        );
+      })}
+
+      {/* Scale bar, bottom-left above the credit row. */}
+      <g transform={`translate(28 ${H - 92})`}>
+        <rect x={-6} y={-20} width={226} height={44} fill="#fff" fillOpacity={0.88} />
+        {[0, 1, 2, 3].map((i) => (
+          <rect key={i} x={i * 50} y={0} width={50} height={6} fill={i % 2 ? "#fff" : ISOM.black} stroke={ISOM.black} strokeWidth={0.6} />
+        ))}
+        <text x={0} y={-6} fontSize={10} fill={ISOM.black}>
+          0
+        </text>
+        <text x={200} y={-6} fontSize={10} textAnchor="end" fill={ISOM.black}>
+          {`${barMeters} m`}
+        </text>
+        <text x={0} y={19} fontSize={9} fill="#555">
+          ISOM 2017-2 · 定向制图室
+        </text>
+      </g>
+
+      {/* Credit row along the bottom edge: organizer left, name-only
+          sponsors right. */}
+      {layout.organizer.trim() && (
+        <text x={LAYOUT_MARGIN} y={H - 16} fontSize={14} fontWeight={600} fill={ISOM.black} style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
+          {`主办单位：${layout.organizer.trim()}`}
+        </text>
+      )}
+      {nameSponsors.length > 0 && (
+        <text x={W - LAYOUT_MARGIN} y={H - 16} fontSize={13} textAnchor="end" fill="#333" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
+          {`赞助单位：${nameSponsors.map((s) => s.name.trim()).join(" · ")}`}
+        </text>
+      )}
+    </g>
+  );
+}
+
 function Marginalia({ map }: { map: SheetData }) {
   const barMeters = Math.round(map.scale / 25); // always 40 mm = 200 units
   const by = map.height - 52;
@@ -369,9 +750,15 @@ interface LayersProps {
   hit?: number;
   showCourse?: boolean;
   showMarginalia?: boolean;
+  /** Phase H: render the composed finished-sheet layout instead of the
+   *  plain marginalia (print/export/preview only — never the edit canvas). */
+  showLayout?: boolean;
+  /** Phase H preview only: the layout station draws sponsor logos as
+   *  draggable HTML overlays, so the SVG layer must skip them there. */
+  hideSponsorLogos?: boolean;
 }
 
-export function MapLayers({ map, uid, interactive, hit, showCourse = true, showMarginalia = true }: LayersProps) {
+export function MapLayers({ map, uid, interactive, hit, showCourse = true, showMarginalia = true, showLayout = false, hideSponsorLogos = false }: LayersProps) {
   const sorted = [...map.features].sort(
     (a, b) => (SYMBOL_BY_CODE[a.symbol]?.z ?? 50) - (SYMBOL_BY_CODE[b.symbol]?.z ?? 50),
   );
@@ -407,7 +794,7 @@ export function MapLayers({ map, uid, interactive, hit, showCourse = true, showM
         ))}
         {showCourse && <CourseLayer controls={map.controls} interactive={interactive} />}
       </g>
-      {showMarginalia && <Marginalia map={map} />}
+      {showLayout ? <LayoutLayer map={map} hideSponsorLogos={hideSponsorLogos} /> : showMarginalia && <Marginalia map={map} />}
       <rect width={map.width} height={map.height} fill="none" stroke="#1A1A1A" strokeWidth={1} pointerEvents="none" />
     </g>
   );
@@ -418,10 +805,12 @@ interface StaticProps {
   className?: string;
   svgRef?: Ref<SVGSVGElement>;
   showMarginalia?: boolean;
+  showLayout?: boolean;
+  hideSponsorLogos?: boolean;
   testId?: string;
 }
 
-export function MapStatic({ map, className, svgRef, showMarginalia = true, testId }: StaticProps) {
+export function MapStatic({ map, className, svgRef, showMarginalia = true, showLayout = false, hideSponsorLogos = false, testId }: StaticProps) {
   const uid = `m${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   return (
     <svg
@@ -432,7 +821,7 @@ export function MapStatic({ map, className, svgRef, showMarginalia = true, testI
       xmlns="http://www.w3.org/2000/svg"
     >
       <MapDefs uid={uid} />
-      <MapLayers map={map} uid={uid} showMarginalia={showMarginalia} />
+      <MapLayers map={map} uid={uid} showMarginalia={showMarginalia} showLayout={showLayout} hideSponsorLogos={hideSponsorLogos} />
     </svg>
   );
 }

@@ -2,7 +2,7 @@ import { buildPdf } from "@/lib/pdf";
 import { controlNumbers, courseLengthMeters, courseSequence, formatDistance, unitsToMeters, U_PER_MM } from "@/lib/course";
 import { cellTextValue as descText } from "@/lib/iofDesc";
 import { ISOM } from "@/lib/symbols";
-import type { MapDoc } from "@/lib/types";
+import { hasLayoutContent, layoutOf, type MapDoc } from "@/lib/types";
 
 function download(url: string, filename: string) {
   const a = document.createElement("a");
@@ -276,28 +276,42 @@ async function descriptionJpeg(
  * paper size, page 2 is the description table on the same paper. Raster
  * route at 300 dpi — see lib/pdf.ts for the rationale. The browser print
  * path (gap #3) remains the vector alternative.
+ *
+ * Phase H: when the map's finished-sheet layout is configured and puts
+ * the description table on the sheet itself, the PDF is the single
+ * finished-sheet page — the rasterised sheet SVG already contains the
+ * pictorial on-sheet table, so a text-mode page 2 would only duplicate
+ * it (and in the wrong mode). Unconfigured layouts keep the two pages.
  */
 export async function exportPdf(svg: SVGSVGElement, doc: MapDoc, filename: string): Promise<void> {
   const DPI = 300;
   const pageWmm = doc.width / U_PER_MM;
   const pageHmm = doc.height / U_PER_MM;
   const sheet = await rasterizeJpeg(svg, DPI / (U_PER_MM * 25.4));
+  const layout = layoutOf(doc);
+  const sheetPage = {
+    pageWidthMm: pageWmm,
+    pageHeightMm: pageHmm,
+    jpeg: sheet.bytes,
+    imgWidthPx: sheet.w,
+    imgHeightPx: sheet.h,
+    xMm: 0,
+    yMm: 0,
+    widthMm: pageWmm,
+    heightMm: pageHmm,
+  };
+  if (hasLayoutContent(layout) && layout.show_desc) {
+    const url = URL.createObjectURL(buildPdf([sheetPage]));
+    download(url, filename);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return;
+  }
   const desc = await descriptionJpeg(doc, DPI);
   const pxMm = DPI / 25.4;
   const descWmm = desc.w / pxMm;
   const descHmm = desc.h / pxMm;
   const blob = buildPdf([
-    {
-      pageWidthMm: pageWmm,
-      pageHeightMm: pageHmm,
-      jpeg: sheet.bytes,
-      imgWidthPx: sheet.w,
-      imgHeightPx: sheet.h,
-      xMm: 0,
-      yMm: 0,
-      widthMm: pageWmm,
-      heightMm: pageHmm,
-    },
+    sheetPage,
     {
       pageWidthMm: pageWmm,
       pageHeightMm: pageHmm,

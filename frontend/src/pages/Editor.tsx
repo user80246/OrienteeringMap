@@ -9,13 +9,27 @@ import { MapDefs, MapLayers, MapStatic, FeatureShape, baseTransformOf, pathD } f
 import DescriptionSheet from "@/components/DescriptionSheet";
 import SymbolPalette, { type Tool } from "@/components/editor/SymbolPalette";
 import Inspector, { type Sel } from "@/components/editor/Inspector";
+import StationStepper, { type Station } from "@/components/editor/StationStepper";
+import LayoutPanel from "@/components/editor/LayoutPanel";
+import LayoutPreview from "@/components/editor/LayoutPreview";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { apiGet, apiPut } from "@/lib/api";
-import { nextControlCode, U_PER_MM } from "@/lib/course";
+import { cleanDraftPoints, draftMinPoints, nextControlCode, U_PER_MM } from "@/lib/course";
 import { exportPdf, exportPng, exportSvg, fileToDataUrl } from "@/lib/exportImage";
 import { SYMBOL_BY_CODE } from "@/lib/symbols";
-import { IDENTITY_BASE_TRANSFORM, type Control, type ControlKind, type Feature, type MapDoc, type MapUpdate, type Pt } from "@/lib/types";
+import {
+  DEFAULT_LAYOUT,
+  IDENTITY_BASE_TRANSFORM,
+  hasLayoutContent,
+  layoutOf,
+  type Control,
+  type ControlKind,
+  type Feature,
+  type MapDoc,
+  type MapUpdate,
+  type Pt,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Act =
@@ -53,6 +67,7 @@ const toUpdate = (d: MapDoc): MapUpdate => ({
   base_opacity: d.base_opacity,
   base_visible: d.base_visible,
   base_transform: d.base_transform ?? IDENTITY_BASE_TRANSFORM,
+  layout: layoutOf(d),
   features: d.features,
   controls: d.controls,
 });
@@ -93,7 +108,11 @@ export default function Editor() {
   const [draft, setDraftState] = useState<Pt[] | null>(null);
   const draftRef = useRef<Pt[] | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
-  const [tab, setTab] = useState("props");
+  // Pipeline station (Phase H): 1 制作地图 / 2 实勘修图 / 3 线路设计 /
+  // 4 版面设计. Session-level only; switching is free (no gating) and
+  // printing works from every station.
+  const [station, setStationState] = useState<Station>(1);
+  const [selSponsor, setSelSponsor] = useState<string | null>(null);
   // Base-map calibration mode (gap #2): while on, canvas drags move the
   // underlay instead of drawing/panning. Toggled from the Inspector 底图 tab.
   const [baseAdjust, setBaseAdjust] = useState(false);
@@ -264,7 +283,12 @@ export default function Editor() {
 
   const select = (s: Sel | null) => {
     setSelected(s);
-    if (s) setTab("props");
+  };
+
+  const setStation = (s: Station) => {
+    setDraft(null);
+    if (s !== 1) setBaseAdjust(false);
+    setStationState(s);
   };
 
   const addFeature = (symbol: string, points: Pt[], text: string | null = null) => {
@@ -330,13 +354,8 @@ export default function Editor() {
     if (!pts || !tool.startsWith("sym:")) return;
     const code = tool.slice(4);
     const def = SYMBOL_BY_CODE[code];
-    const tol = 2 / viewRef.current.k;
-    const clean: Pt[] = [];
-    for (const p of pts) {
-      const last = clean[clean.length - 1];
-      if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > tol) clean.push(p);
-    }
-    const min = def?.kind === "area" ? 3 : 2;
+    const clean = cleanDraftPoints(pts, 2 / viewRef.current.k);
+    const min = def ? draftMinPoints(def.kind) : 2;
     if (clean.length < min) {
       toast(`「${def?.name}」至少需要 ${min} 个节点`);
       return;
@@ -607,6 +626,8 @@ export default function Editor() {
   };
 
   // ---- render helpers --------------------------------------------------
+  const docLayout = doc ? layoutOf(doc) : DEFAULT_LAYOUT;
+  const layoutActive = hasLayoutContent(docLayout);
   const k = view.k;
   const selFeature = selected?.type === "feature" ? doc?.features.find((f) => f.id === selected.id) : undefined;
   const selControl = selected?.type === "control" ? doc?.controls.find((c) => c.id === selected.id) : undefined;
@@ -655,7 +676,7 @@ export default function Editor() {
             value={doc?.name ?? ""}
             onChange={(e) => apply((d) => ({ ...d, name: e.target.value.slice(0, 80) }), false)}
             placeholder="地图名称"
-            className="w-56 rounded-md bg-transparent px-2 py-1 font-heading text-[15px] font-semibold text-slate-900 transition-[background-color,box-shadow] duration-150 outline-none hover:bg-slate-100 focus:bg-white focus:ring-2 focus:ring-pink-200"
+            className="w-44 rounded-md bg-transparent px-2 py-1 font-heading text-[15px] font-semibold text-slate-900 transition-[background-color,box-shadow] duration-150 outline-none hover:bg-slate-100 focus:bg-white focus:ring-2 focus:ring-pink-200 xl:w-56"
             data-testid="editor-map-name-input"
           />
           {doc && (
@@ -676,6 +697,10 @@ export default function Editor() {
             {saveState === "saving" && <><Loader2 className="size-3.5 animate-spin" />保存中…</>}
             {saveState === "error" && <><CloudOff className="size-3.5" />保存失败</>}
           </span>
+
+          <div className="mx-auto shrink-0">
+            <StationStepper station={station} onStation={setStation} />
+          </div>
 
           <div className="ml-auto flex items-center gap-1">
             <Button variant="ghost" size="icon-sm" onClick={undo} disabled={past.current.length === 0} aria-label="撤销" data-testid="undo-button">
@@ -715,14 +740,18 @@ export default function Editor() {
               </DropdownMenuContent>
             </DropdownMenu>
             <Button size="sm" onClick={() => window.print()} disabled={!doc} data-testid="print-button">
-              <Printer className="size-4" /> 打印
+              <Printer className="size-4" /> 打印出图
             </Button>
           </div>
         </header>
 
         <div className="flex min-h-0 flex-1">
-          <SymbolPalette tool={tool} onTool={changeTool} />
+          {station === 2 && <SymbolPalette tool={tool} onTool={changeTool} variant="survey" />}
+          {station === 3 && <SymbolPalette tool={tool} onTool={changeTool} variant="course" />}
 
+          {station === 4 && doc ? (
+            <LayoutPreview doc={doc} apply={apply} onBeginDrag={() => pushHistory()} selSponsor={selSponsor} onSelSponsor={setSelSponsor} />
+          ) : (
           <div
             ref={wrapRef}
             className="relative min-w-0 flex-1 overflow-hidden bg-slate-200"
@@ -833,18 +862,19 @@ export default function Editor() {
 
             <div className="pointer-events-none absolute bottom-4 left-4 right-4 flex justify-start">
               <div className="rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md" data-testid="tool-hint">
-                {baseAdjust ? "底图调整中：在画布上拖动可移动底图 · 大小在右侧「底图」页调整 · Esc 退出" : toolHint(tool)}
+                {baseAdjust ? "底图调整中：在画布上拖动可移动底图 · 大小在右侧面板调整 · Esc 退出" : toolHint(tool)}
                 {draft && <span className="ml-2 font-mono text-sky-700">· {draft.length} 节点</span>}
               </div>
             </div>
           </div>
 
-          {doc && (
+          )}
+
+          {doc && station !== 4 && (
             <Inspector
               doc={doc}
+              station={station}
               selected={selected}
-              tab={tab}
-              onTab={setTab}
               apply={apply}
               onSelect={select}
               onDeleteSelected={deleteSelected}
@@ -856,6 +886,9 @@ export default function Editor() {
               onBaseAdjustChange={toggleBaseAdjust}
             />
           )}
+          {doc && station === 4 && (
+            <LayoutPanel doc={doc} apply={apply} selSponsor={selSponsor} onSelSponsor={setSelSponsor} />
+          )}
         </div>
       </div>
 
@@ -866,11 +899,18 @@ export default function Editor() {
               in index.css (@media print). */}
           <style>{`@page { size: ${doc.width / U_PER_MM}mm ${doc.height / U_PER_MM}mm; margin: 0; }`}</style>
           <div className="print-sheet-page">
-            <MapStatic map={doc} svgRef={printSvgRef} className="w-full" />
+            {/* Phase H: a configured layout composes the finished sheet
+                (event name / on-sheet descriptions / credits); without one
+                the sheet stays the legacy plain sheet. */}
+            <MapStatic map={doc} svgRef={printSvgRef} className="w-full" showLayout={layoutActive} />
           </div>
-          <div className="print-desc-page mx-auto mt-6 max-w-md break-before-page">
-            <DescriptionSheet name={doc.name} scale={doc.scale} controls={doc.controls} />
-          </div>
+          {/* The separate description page is skipped only when the
+              layout puts the table on the sheet itself. */}
+          {!(layoutActive && docLayout.show_desc) && (
+            <div className="print-desc-page mx-auto mt-6 max-w-md break-before-page">
+              <DescriptionSheet name={doc.name} scale={doc.scale} controls={doc.controls} />
+            </div>
+          )}
         </div>
       )}
     </>

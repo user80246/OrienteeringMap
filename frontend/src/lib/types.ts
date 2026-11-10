@@ -59,6 +59,70 @@ export interface BaseTransform {
 
 export const IDENTITY_BASE_TRANSFORM: BaseTransform = { dx: 0, dy: 0, scale: 1 };
 
+/**
+ * Finished-sheet layout (Phase H, station 4 版面设计) — mirrors
+ * backend/models/maps.py MapLayout. A sponsor is a name (bottom credit
+ * row), a freely placed logo image (data URL; x/y = centre as sheet
+ * fractions, scale multiplies the base logo height of 5.5% of the sheet
+ * height, aspect = width/height captured at upload), or both.
+ */
+export interface SponsorMark {
+  id: string;
+  name: string;
+  logo: string | null;
+  x: number;
+  y: number;
+  scale: number;
+  aspect: number;
+}
+
+export interface EventInfo {
+  show: boolean;
+  meeting_point: string;
+  start_interval: string;
+  closing_time: string;
+  safety: string;
+}
+
+export interface MapLayout {
+  event_name: string;
+  organizer: string;
+  sponsors: SponsorMark[];
+  show_desc: boolean;
+  event_info: EventInfo;
+}
+
+export const DEFAULT_LAYOUT: MapLayout = {
+  event_name: "",
+  organizer: "",
+  sponsors: [],
+  show_desc: true,
+  event_info: { show: true, meeting_point: "", start_interval: "", closing_time: "", safety: "" },
+};
+
+/** Defensive accessor: docs from an older backend may lack `layout`. */
+export function layoutOf(doc: { layout?: MapLayout | null }): MapLayout {
+  if (!doc.layout) return DEFAULT_LAYOUT;
+  return {
+    ...DEFAULT_LAYOUT,
+    ...doc.layout,
+    event_info: { ...DEFAULT_LAYOUT.event_info, ...(doc.layout.event_info ?? {}) },
+    sponsors: doc.layout.sponsors ?? [],
+  };
+}
+
+/** True once the layout carries any content; an all-default layout keeps
+ *  printing on the legacy path (plain sheet + separate description page). */
+export function hasLayoutContent(l: MapLayout): boolean {
+  const ei = l.event_info;
+  return Boolean(
+    l.event_name.trim() ||
+      l.organizer.trim() ||
+      l.sponsors.length > 0 ||
+      (ei.show && (ei.meeting_point.trim() || ei.start_interval.trim() || ei.closing_time.trim() || ei.safety.trim())),
+  );
+}
+
 export interface MapCreate {
   name: string;
   description?: string;
@@ -76,6 +140,7 @@ export interface MapUpdate {
   base_opacity: number;
   base_visible: boolean;
   base_transform: BaseTransform;
+  layout: MapLayout;
   features: Feature[];
   controls: Control[];
 }
@@ -92,6 +157,7 @@ export interface MapDoc {
   base_opacity: number;
   base_visible: boolean;
   base_transform: BaseTransform;
+  layout: MapLayout;
   features: Feature[];
   controls: Control[];
   created_at: string;
@@ -123,6 +189,7 @@ export interface SheetData {
   base_opacity?: number;
   base_visible?: boolean;
   base_transform?: BaseTransform;
+  layout?: MapLayout;
   features: Feature[];
   controls: Control[];
 }

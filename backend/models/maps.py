@@ -63,6 +63,53 @@ class BaseTransform(BaseModel):
     scale: float = Field(default=1, gt=0, le=20)
 
 
+class SponsorMark(BaseModel):
+    """One sponsor entry on the finished sheet (Phase H, layout station).
+
+    A sponsor may be a name only (rendered in the bottom credit row), a
+    logo image (data URL) placed freely on the sheet, or both (logo with
+    the name captioned under it). x/y are the mark's centre as fractions
+    of the sheet width/height (0..1); scale multiplies the base logo
+    height (5.5% of the sheet height). aspect is the logo's width/height
+    ratio captured at upload time so the renderer can size the image box
+    exactly. All fields defaulted: marks saved by older clients still
+    validate."""
+    id: str = Field(default_factory=new_id)
+    name: str = Field(default="", max_length=80)
+    logo: Optional[str] = Field(default=None, max_length=4_000_000)
+    x: float = Field(default=0.5, ge=0, le=1)
+    y: float = Field(default=0.93, ge=0, le=1)
+    scale: float = Field(default=1, gt=0, le=10)
+    aspect: float = Field(default=2, gt=0, le=20)
+
+
+class EventInfo(BaseModel):
+    """Optional event-day information block on the finished sheet."""
+    show: bool = True
+    meeting_point: str = Field(default="", max_length=120)
+    start_interval: str = Field(default="", max_length=120)
+    closing_time: str = Field(default="", max_length=120)
+    safety: str = Field(default="", max_length=400)
+
+
+class MapLayout(BaseModel):
+    """Finished-sheet layout (Phase H, station 4 版面设计).
+
+    Every field is defaulted exactly like BaseTransform: old Mongo
+    documents (which lack the field) load as the empty layout, and old
+    clients that never send it are unaffected. An all-default layout
+    means "not configured" — printing then follows the legacy behaviour
+    (plain sheet + separate description page); once event_name /
+    organizer / sponsors / event_info carry content, the print sheet is
+    composed with the layout (event name on top, description table in
+    the right column when show_desc, credit row along the bottom)."""
+    event_name: str = Field(default="", max_length=80)
+    organizer: str = Field(default="", max_length=120)
+    sponsors: list[SponsorMark] = Field(default_factory=list)
+    show_desc: bool = True
+    event_info: EventInfo = Field(default_factory=EventInfo)
+
+
 class MapCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     description: str = ""
@@ -71,6 +118,7 @@ class MapCreate(BaseModel):
     height: float = Field(default=1485, gt=0, le=5000)
     contour_interval: float = Field(default=5, gt=0, le=50)
     base_transform: BaseTransform = Field(default_factory=BaseTransform)
+    layout: MapLayout = Field(default_factory=MapLayout)
 
 
 class MapUpdate(BaseModel):
@@ -81,6 +129,7 @@ class MapUpdate(BaseModel):
     base_opacity: float = Field(ge=0, le=1)
     base_visible: bool
     base_transform: BaseTransform = Field(default_factory=BaseTransform)
+    layout: MapLayout = Field(default_factory=MapLayout)
     features: list[Feature]
     controls: list[Control]
 
@@ -101,6 +150,7 @@ class MapOut(BaseModel):
     base_opacity: float
     base_visible: bool
     base_transform: BaseTransform = Field(default_factory=BaseTransform)
+    layout: MapLayout = Field(default_factory=MapLayout)
     features: list[Feature]
     controls: list[Control]
     created_at: datetime
