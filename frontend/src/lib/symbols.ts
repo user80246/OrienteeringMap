@@ -1,0 +1,90 @@
+// Simplified ISOM 2017-2 symbol set. Sheet units: 5 units = 1 mm on paper.
+export type SymbolKind = "point" | "line" | "area" | "text";
+export type CategoryKey = "landform" | "rock" | "water" | "vegetation" | "manmade" | "text";
+
+export const ISOM = {
+  brown: "#C85A17",
+  black: "#1A1A1A",
+  blue: "#0088CE",
+  yellow: "#FFC233",
+  yellowLight: "#FFE6A1",
+  green1: "#C5E7B0",
+  green2: "#8BCB6E",
+  green3: "#3DA246",
+  paved: "#E8C9A0",
+  course: "#D9148C",
+} as const;
+
+export interface SymbolDef {
+  code: string;
+  isom: string;
+  name: string;
+  kind: SymbolKind;
+  category: CategoryKey;
+  /** draw order: lower first */
+  z: number;
+}
+
+export const CATEGORIES: { key: CategoryKey; name: string; color: string }[] = [
+  { key: "landform", name: "地貌 · 等高线", color: ISOM.brown },
+  { key: "rock", name: "岩石与石块", color: ISOM.black },
+  { key: "water", name: "水系与湿地", color: ISOM.blue },
+  { key: "vegetation", name: "植被与开阔地", color: ISOM.green3 },
+  { key: "manmade", name: "人工地物", color: ISOM.black },
+  { key: "text", name: "注记", color: ISOM.black },
+];
+
+export const SYMBOLS: SymbolDef[] = [
+  { code: "contour", isom: "101", name: "等高线", kind: "line", category: "landform", z: 40 },
+  { code: "index_contour", isom: "102", name: "计曲线", kind: "line", category: "landform", z: 40 },
+  { code: "form_line", isom: "103", name: "辅助等高线", kind: "line", category: "landform", z: 40 },
+  { code: "knoll", isom: "112", name: "小丘", kind: "point", category: "landform", z: 70 },
+  { code: "depression", isom: "116", name: "小凹地", kind: "point", category: "landform", z: 70 },
+  { code: "cliff", isom: "201", name: "陡崖", kind: "line", category: "rock", z: 50 },
+  { code: "boulder", isom: "204", name: "石块", kind: "point", category: "rock", z: 70 },
+  { code: "boulder_field", isom: "208", name: "石块群", kind: "point", category: "rock", z: 70 },
+  { code: "stony_ground", isom: "210", name: "石质地", kind: "area", category: "rock", z: 30 },
+  { code: "lake", isom: "301", name: "湖泊/池塘", kind: "area", category: "water", z: 25 },
+  { code: "water_hole", isom: "303", name: "水坑", kind: "point", category: "water", z: 70 },
+  { code: "stream", isom: "305", name: "小溪", kind: "line", category: "water", z: 45 },
+  { code: "marsh", isom: "308", name: "沼泽", kind: "area", category: "water", z: 28 },
+  { code: "open_land", isom: "401", name: "开阔地", kind: "area", category: "vegetation", z: 10 },
+  { code: "rough_open", isom: "403", name: "半开阔地", kind: "area", category: "vegetation", z: 10 },
+  { code: "forest_slow", isom: "406", name: "跑动较慢林", kind: "area", category: "vegetation", z: 12 },
+  { code: "forest_difficult", isom: "408", name: "难跑林", kind: "area", category: "vegetation", z: 13 },
+  { code: "vegetation_impassable", isom: "410", name: "不可通行植被", kind: "area", category: "vegetation", z: 14 },
+  { code: "paved_area", isom: "501", name: "铺装地面", kind: "area", category: "manmade", z: 20 },
+  { code: "road", isom: "502", name: "公路", kind: "line", category: "manmade", z: 55 },
+  { code: "track", isom: "505", name: "车行小道", kind: "line", category: "manmade", z: 55 },
+  { code: "footpath", isom: "506", name: "小径", kind: "line", category: "manmade", z: 55 },
+  { code: "powerline", isom: "511", name: "电力线", kind: "line", category: "manmade", z: 58 },
+  { code: "fence", isom: "516", name: "围栏", kind: "line", category: "manmade", z: 58 },
+  { code: "building", isom: "521", name: "建筑物", kind: "area", category: "manmade", z: 60 },
+  { code: "label", isom: "—", name: "文字注记", kind: "text", category: "text", z: 90 },
+];
+
+export const SYMBOL_BY_CODE: Record<string, SymbolDef> = Object.fromEntries(
+  SYMBOLS.map((s) => [s.code, s]),
+);
+
+// IOF control description options (columns C–H), Chinese labels.
+export const DESC_C = ["北", "东北", "东", "东南", "南", "西南", "西", "西北", "上", "中", "下"];
+export const DESC_D = [
+  "土丘", "小丘", "凹地", "小凹地", "冲沟", "鞍部", "山顶", "陡坎", "陡崖", "巨石", "石块",
+  "石群", "洞穴", "湖泊", "水坑", "小溪", "沼泽", "泉", "空地", "植被边界", "灌木丛", "独立树",
+  "道路交叉", "小径", "小路尽头", "围栏", "围栏转角", "建筑物", "墙角", "电线杆", "桥", "台阶",
+];
+export const DESC_E = ["浅", "深", "长满植被", "开阔", "石质", "沼泽", "沙质", "倒塌"];
+export const DESC_G = [
+  "北侧", "东侧", "南侧", "西侧", "顶部", "脚下", "内角", "外角", "尖端", "弯处", "中部", "之间", "尽头",
+];
+export const DESC_H = ["饮水站", "急救站", "无线电检查点", "人工检查站"];
+
+export const SCALES = [4000, 5000, 7500, 10000, 15000];
+
+export const PAPERS: { key: string; name: string; width: number; height: number }[] = [
+  { key: "a4p", name: "A4 竖版", width: 1050, height: 1485 },
+  { key: "a4l", name: "A4 横版", width: 1485, height: 1050 },
+  { key: "a3p", name: "A3 竖版", width: 1485, height: 2100 },
+  { key: "a3l", name: "A3 横版", width: 2100, height: 1485 },
+];

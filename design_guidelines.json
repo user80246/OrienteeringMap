@@ -1,0 +1,204 @@
+{
+  "theme_strategy": {
+    "default_mode": "light",
+    "rationale": "Orienteering maps (ISOM 2017-2 / ISSprOM 2019) are strictly standardized on white paper grounds (open yellow, white forest, green vegetation, brown contours, blue hydro, purple courses). Map drawing and tracing tools need high contrast, glare-free daylight fidelity and paper-accurate WYSIWYG export. The UI adopts a high-precision cartographic workstation theme with crisp borders and clean instrument panels.",
+    "toggle_available": true
+  },
+  "colors": {
+    "surfaces": [
+      {
+        "name": "page",
+        "kind": "solid",
+        "bg": "#F8FAFC",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569",
+        "roles": {
+          "link": "#0284C7",
+          "error": "#DC2626",
+          "success": "#16A34A"
+        }
+      },
+      {
+        "name": "panel",
+        "kind": "solid",
+        "bg": "#FFFFFF",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#64748B",
+        "roles": {
+          "link": "#0284C7",
+          "error": "#DC2626",
+          "success": "#16A34A"
+        }
+      },
+      {
+        "name": "canvas_workspace",
+        "kind": "solid",
+        "bg": "#E2E8F0",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569"
+      },
+      {
+        "name": "map_sheet",
+        "kind": "solid",
+        "bg": "#FFFFFF",
+        "on_bg": "#000000",
+        "on_bg_muted": "#555555"
+      },
+      {
+        "name": "sidebar_dark",
+        "kind": "solid",
+        "bg": "#0F172A",
+        "on_bg": "#F8FAFC",
+        "on_bg_muted": "#94A3B8",
+        "roles": {
+          "link": "#38BDF8",
+          "error": "#F87171",
+          "success": "#4ADE80"
+        }
+      },
+      {
+        "name": "inverse",
+        "kind": "solid",
+        "bg": "#0F172A",
+        "on_bg": "#F8FAFC",
+        "on_bg_muted": "#94A3B8"
+      },
+      {
+        "name": "course_overlay_badge",
+        "kind": "solid",
+        "bg": "#BE185D",
+        "on_bg": "#FFFFFF",
+        "on_bg_muted": "#FCE7F3"
+      },
+      {
+        "name": "isom_swatch_contour",
+        "kind": "solid",
+        "bg": "#C85A17",
+        "on_bg": "#FFFFFF",
+        "on_bg_muted": "#FFEDD5"
+      },
+      {
+        "name": "isom_swatch_water",
+        "kind": "solid",
+        "bg": "#0088CE",
+        "on_bg": "#FFFFFF",
+        "on_bg_muted": "#E0F2FE"
+      },
+      {
+        "name": "isom_swatch_vegetation",
+        "kind": "solid",
+        "bg": "#15803D",
+        "on_bg": "#FFFFFF",
+        "on_bg_muted": "#DCFCE7"
+      },
+      {
+        "name": "isom_swatch_openland",
+        "kind": "solid",
+        "bg": "#FDE047",
+        "on_bg": "#713F12",
+        "on_bg_muted": "#854D0E"
+      }
+    ],
+    "accent": "#BE185D",
+    "on_accent": "#FFFFFF",
+    "cartography_tokens": {
+      "course_magenta": "#D9148C",
+      "contour_brown": "#C85A17",
+      "water_blue": "#0088CE",
+      "manmade_black": "#0F172A",
+      "dense_forest_green": "#166534",
+      "open_land_yellow": "#FEF08A",
+      "paved_area_brown": "#E7CBA2"
+    }
+  },
+  "typography": {
+    "font_family_heading": "Space Grotesk, sans-serif",
+    "font_family_body": "Plus Jakarta Sans, sans-serif",
+    "font_family_mono": "Geist Mono, monospace",
+    "scale_px": {
+      "display": 48,
+      "h1": 36,
+      "h2": 28,
+      "h3": 20,
+      "body": 16,
+      "caption": 14
+    },
+    "letter_spacing": {
+      "heading": "tracking-tight",
+      "overline": "tracking-[0.15em] uppercase text-xs font-semibold",
+      "body": "tracking-normal"
+    }
+  },
+  "entry_surfaces": {
+    "/": "split hero — brand tagline + map template selector left, interactive live SVG orienteering sample preview right",
+    "/login": "split auth — brand cartographic illustration panel left, email/password form card right",
+    "/register": "split auth — feature highlights panel left, registration form card right",
+    "/dashboard": "workspace grid — top stats ribbon, project gallery grid with quick actions (new map, import base, duplicate, export)",
+    "/editor/:id": "studio layout — top toolbar (zoom, layers, undo/redo, export, print), left tool palette (ISOM symbols & Course markers), center interactive SVG canvas with trace overlay, right inspector (properties & IOF control description table)"
+  },
+  "layouts": {
+    "editor_studio": {
+      "header_height": "h-14",
+      "left_sidebar_width": "w-64",
+      "right_inspector_width": "w-80",
+      "canvas_viewport": "flex-1 relative overflow-hidden bg-slate-200 dark:bg-slate-900"
+    },
+    "dashboard_grid": "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 p-8"
+  },
+  "components": {
+    "canvas_engine": {
+      "type": "Custom Interactive SVG Vector Canvas",
+      "features": [
+        "Infinite Pan & Smooth Zoom with Wheel / Trackpad / Pinch",
+        "Base Image Layer (opacity slider 0-100%, lock, show/hide, position calibration)",
+        "ISOM Map Elements Layer (Contours, Waterbodies, Vegetation areas, Tracks/Roads, Boulders/Knolls)",
+        "Course Design Layer (Start triangle, Numbered Control Circles 30-50m IOF scale, Finish double circle, Auto connecting leg lines, Magenta overprint)",
+        "Snap to grid & Snap to controls",
+        "Control Description Table auto-generation (IOF Symbol matrix & Chinese description)"
+      ]
+    },
+    "symbol_palette_sections": [
+      {
+        "category": "路线设计 (Course Design)",
+        "items": ["起点 (Start Triangle)", "检查点 (Control Circle)", "终点 (Finish Double Circle)", "路线连线 (Course Leg Line)", "必经通道 (Mandatory Passage)"]
+      },
+      {
+        "category": "地貌等高线 (Brown - Landforms)",
+        "items": ["等高线 (Contour Line)", "计曲线 (Index Contour)", "土丘/小丘 (Earth Mound/Knoll)", "土坑 (Earth Pit)"]
+      },
+      {
+        "category": "岩石与石块 (Black - Rocks & Boulders)",
+        "items": ["悬崖 (Cliff)", "巨石 (Boulder)", "石堆 (Stony Ground)"]
+      },
+      {
+        "category": "水系与湿地 (Blue - Water)",
+        "items": ["湖泊/池塘 (Lake/Pond)", "水流/小溪 (Stream)", "水井/水坑 (Water Hole)"]
+      },
+      {
+        "category": "植被与开阔地 (Green/Yellow - Vegetation)",
+        "items": ["开阔地 (Open Land - Yellow)", "半开阔地 (Semi-open)", "易跑森林 (Run forest - White)", "中度浓密植被 (Medium green)", "极浓密不可穿行植被 (Dense Fight green)"]
+      },
+      {
+        "category": "人工地物 (Black/Brown - Man-made)",
+        "items": ["公路 (Paved Road)", "小路/林道 (Forest Track)", "小径 (Footpath)", "房屋建筑物 (Building)", "围栏/栅栏 (Fence)", "高压线/电塔 (Powerline)"]
+      }
+    ]
+  },
+  "export_and_print": {
+    "formats": ["PNG (High-res 300DPI raster)", "SVG (Raw Vector)", "IOF Control Description Sheet (PDF/Print)", "Full Printable Map (A4/A3 with Scale bar, North arrow, Course Table)"]
+  },
+  "accessibility_and_testing": {
+    "data_testid_convention": "All buttons, inputs, canvas nodes, control rows, tool buttons, modals, and export triggers MUST have distinct kebab-case data-testid attributes (e.g. data-testid=\"tool-course-control\", data-testid=\"canvas-zoom-in\", data-testid=\"export-png-btn\", data-testid=\"control-desc-table\", data-testid=\"base-image-opacity-slider\").",
+    "contrast_compliance": "All text and icons satisfy minimum 4.5:1 contrast against their defined surface backgrounds.",
+    "keyboard_shortcuts": "V: Select tool, C: Add Control, S: Start, F: Finish, Space+Drag: Pan, +/-: Zoom, Ctrl+Z: Undo, Delete: Remove selected symbol"
+  },
+  "instructions_to_main_agent": [
+    "Frontend is React 19 + Tailwind v4 + shadcn UI + Vite. Backend is FastAPI + Motor (MongoDB).",
+    "Implement auth with email/password login & registration with session cookies, managing user-isolated maps in MongoDB.",
+    "Implement the SVG-based Map Editor with rich vector manipulation: base image upload with opacity & calibration, vector shapes (points, polylines, polygons, text labels) with ISOM color codes, and course design mode with auto-numbered controls and connection lines.",
+    "Provide seed demo maps (e.g., '森林公园短距离定向赛', '大学校园定向寻宝', '野外丘陵中距离标准图') so immediate testing and visual delight are available.",
+    "Auto-calculate IOF Control Description Sheets with control numbers, feature codes, and descriptions.",
+    "Enable 1-click PNG/SVG map export (using HTML canvas / SVG serialization) and print-ready layout with compass arrow, scale bar, and legend.",
+    "Use Chinese (Simplified) for all UI text, tooltips, and map symbol names, adhering strictly to official orienteering conventions (中国定向运动协会 / IOF standard)."
+  ]
+}
