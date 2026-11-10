@@ -84,12 +84,25 @@ export interface EventInfo {
   safety: string;
 }
 
+export interface LayoutPos {
+  x: number;
+  y: number;
+}
+
 export interface MapLayout {
   event_name: string;
   organizer: string;
   sponsors: SponsorMark[];
   show_desc: boolean;
   event_info: EventInfo;
+  /** Drag-and-drop layout (Phase J): title block centre anchor,
+   *  description-table top-left corner and organizer block centre
+   *  anchor, as sheet fractions. null = the approved default
+   *  composition (organizer in the bottom credit row) — pre-existing
+   *  documents render exactly as in Phase H. */
+  title_pos: LayoutPos | null;
+  desc_pos: LayoutPos | null;
+  org_pos: LayoutPos | null;
 }
 
 export const DEFAULT_LAYOUT: MapLayout = {
@@ -98,6 +111,9 @@ export const DEFAULT_LAYOUT: MapLayout = {
   sponsors: [],
   show_desc: true,
   event_info: { show: true, meeting_point: "", start_interval: "", closing_time: "", safety: "" },
+  title_pos: null,
+  desc_pos: null,
+  org_pos: null,
 };
 
 /** Defensive accessor: docs from an older backend may lack `layout`. */
@@ -109,6 +125,27 @@ export function layoutOf(doc: { layout?: MapLayout | null }): MapLayout {
     event_info: { ...DEFAULT_LAYOUT.event_info, ...(doc.layout.event_info ?? {}) },
     sponsors: doc.layout.sponsors ?? [],
   };
+}
+
+/**
+ * Whiteout brush stroke (Phase I, layout station 版面设计) — mirrors
+ * backend/models/maps.py WhiteoutStroke. One stroke of the whiteout
+ * brush: a polyline in sheet coordinates plus the brush radius (sheet
+ * units). Strokes render after all map content and before the layout
+ * furniture, as white smooth paths with round caps/joins, so edges can
+ * be brushed white by hand (the whitened border of finished maps) and
+ * sponsor logos parked on the cleared area. An empty list — the state
+ * of every map saved before this field existed — means no whiteout.
+ */
+export interface WhiteoutStroke {
+  points: Pt[];
+  radius: number;
+}
+
+/** The document's whiteout strokes, [] when the field is absent (docs
+ *  from an older backend). Strokes with no points are dropped. */
+export function whiteoutStrokesOf(doc: { whiteout_strokes?: WhiteoutStroke[] }): WhiteoutStroke[] {
+  return (doc.whiteout_strokes ?? []).filter((s) => s && s.points && s.points.length >= 1 && s.radius > 0);
 }
 
 /** True once the layout carries any content; an all-default layout keeps
@@ -141,6 +178,7 @@ export interface MapUpdate {
   base_visible: boolean;
   base_transform: BaseTransform;
   layout: MapLayout;
+  whiteout_strokes: WhiteoutStroke[];
   features: Feature[];
   controls: Control[];
 }
@@ -158,6 +196,7 @@ export interface MapDoc {
   base_visible: boolean;
   base_transform: BaseTransform;
   layout: MapLayout;
+  whiteout_strokes: WhiteoutStroke[];
   features: Feature[];
   controls: Control[];
   created_at: string;
@@ -190,6 +229,7 @@ export interface SheetData {
   base_visible?: boolean;
   base_transform?: BaseTransform;
   layout?: MapLayout;
+  whiteout_strokes?: WhiteoutStroke[];
   features: Feature[];
   controls: Control[];
 }

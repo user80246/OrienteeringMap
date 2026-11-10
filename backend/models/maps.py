@@ -92,6 +92,14 @@ class EventInfo(BaseModel):
     safety: str = Field(default="", max_length=400)
 
 
+class LayoutPos(BaseModel):
+    """A freely placed layout block's anchor, as fractions of the
+    sheet (Phase J drag-and-drop layout)."""
+
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+
+
 class MapLayout(BaseModel):
     """Finished-sheet layout (Phase H, station 4 版面设计).
 
@@ -108,6 +116,30 @@ class MapLayout(BaseModel):
     sponsors: list[SponsorMark] = Field(default_factory=list)
     show_desc: bool = True
     event_info: EventInfo = Field(default_factory=EventInfo)
+    # Drag-and-drop layout (Phase J): anchors as sheet fractions —
+    # title_pos is the title block's centre anchor, desc_pos the
+    # description table's top-left corner, org_pos the organizer
+    # block's centre anchor. None = the approved default composition
+    # (organizer in the bottom credit row), so old documents render
+    # as in Phase H.
+    title_pos: Optional[LayoutPos] = None
+    desc_pos: Optional[LayoutPos] = None
+    org_pos: Optional[LayoutPos] = None
+
+
+
+class WhiteoutStroke(BaseModel):
+    """One whiteout brush stroke (Phase I, layout station 版面设计):
+    a polyline in sheet coordinates plus the brush radius (sheet
+    units). Rendered — after all map content, before the layout
+    furniture — as a white, round-capped/joined smooth path, so the
+    mapper can brush the map edges white by hand (the whitened border
+    of finished maps, e.g. GVOC Mount Seymour) and park sponsor logos
+    on the cleared area. Non-destructive: the strokes only paint over;
+    undo/clear restores the content underneath."""
+
+    points: list[tuple[float, float]]
+    radius: float = Field(default=26, gt=0, le=200)
 
 
 class MapCreate(BaseModel):
@@ -119,6 +151,7 @@ class MapCreate(BaseModel):
     contour_interval: float = Field(default=5, gt=0, le=50)
     base_transform: BaseTransform = Field(default_factory=BaseTransform)
     layout: MapLayout = Field(default_factory=MapLayout)
+    whiteout_strokes: list[WhiteoutStroke] = Field(default_factory=list)
 
 
 class MapUpdate(BaseModel):
@@ -130,6 +163,7 @@ class MapUpdate(BaseModel):
     base_visible: bool
     base_transform: BaseTransform = Field(default_factory=BaseTransform)
     layout: MapLayout = Field(default_factory=MapLayout)
+    whiteout_strokes: list[WhiteoutStroke] = Field(default_factory=list)
     features: list[Feature]
     controls: list[Control]
 
@@ -151,6 +185,7 @@ class MapOut(BaseModel):
     base_visible: bool
     base_transform: BaseTransform = Field(default_factory=BaseTransform)
     layout: MapLayout = Field(default_factory=MapLayout)
+    whiteout_strokes: list[WhiteoutStroke] = Field(default_factory=list)
     features: list[Feature]
     controls: list[Control]
     created_at: datetime
