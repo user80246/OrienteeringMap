@@ -68,6 +68,7 @@ const toUpdate = (d: MapDoc): MapUpdate => ({
   base_visible: d.base_visible,
   base_transform: d.base_transform ?? IDENTITY_BASE_TRANSFORM,
   layout: layoutOf(d),
+  whiteout_strokes: d.whiteout_strokes ?? [],
   features: d.features,
   controls: d.controls,
 });
@@ -113,6 +114,8 @@ export default function Editor() {
   // printing works from every station.
   const [station, setStationState] = useState<Station>(1);
   const [selSponsor, setSelSponsor] = useState<string | null>(null);
+  const [brushMode, setBrushMode] = useState(false);
+  const [brushRadius, setBrushRadius] = useState(26);
   // Base-map calibration mode (gap #2): while on, canvas drags move the
   // underlay instead of drawing/panning. Toggled from the Inspector 底图 tab.
   const [baseAdjust, setBaseAdjust] = useState(false);
@@ -288,6 +291,7 @@ export default function Editor() {
   const setStation = (s: Station) => {
     setDraft(null);
     if (s !== 1) setBaseAdjust(false);
+    if (s !== 4) setBrushMode(false);
     setStationState(s);
   };
 
@@ -750,7 +754,7 @@ export default function Editor() {
           {station === 3 && <SymbolPalette tool={tool} onTool={changeTool} variant="course" />}
 
           {station === 4 && doc ? (
-            <LayoutPreview doc={doc} apply={apply} onBeginDrag={() => pushHistory()} selSponsor={selSponsor} onSelSponsor={setSelSponsor} />
+            <LayoutPreview doc={doc} apply={apply} onBeginDrag={() => pushHistory()} selSponsor={selSponsor} onSelSponsor={setSelSponsor} brushMode={brushMode} onBrushModeChange={setBrushMode} brushRadius={brushRadius} />
           ) : (
           <div
             ref={wrapRef}
@@ -887,7 +891,7 @@ export default function Editor() {
             />
           )}
           {doc && station === 4 && (
-            <LayoutPanel doc={doc} apply={apply} selSponsor={selSponsor} onSelSponsor={setSelSponsor} />
+            <LayoutPanel doc={doc} apply={apply} selSponsor={selSponsor} onSelSponsor={setSelSponsor} brushMode={brushMode} onBrushModeChange={setBrushMode} brushRadius={brushRadius} onBrushRadiusChange={setBrushRadius} />
           )}
         </div>
       </div>

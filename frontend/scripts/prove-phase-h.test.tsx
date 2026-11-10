@@ -161,6 +161,9 @@ const TEST_LAYOUT: MapLayout = {
     closing_time: "出发后 60 分钟",
     safety: "校园内注意行人与车辆",
   },
+  title_pos: null,
+  desc_pos: null,
+  org_pos: null,
 };
 
 function layoutDoc(): MapDoc {
@@ -177,6 +180,7 @@ function layoutDoc(): MapDoc {
     base_visible: true,
     base_transform: { dx: 0, dy: 0, scale: 1 },
     layout: TEST_LAYOUT,
+    whiteout_strokes: [],
     features: SAMPLE_MAP.features,
     controls: SAMPLE_MAP.controls,
     created_at: "2026-11-10T00:00:00Z",

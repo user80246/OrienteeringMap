@@ -1,5 +1,5 @@
 import { useId, type Ref } from "react";
-import { IDENTITY_BASE_TRANSFORM, layoutOf, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
+import { IDENTITY_BASE_TRANSFORM, layoutOf, whiteoutStrokesOf, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
 import { ISOM, SYMBOL_BY_CODE } from "@/lib/symbols";
 import { controlNumbers, COURSE_RADIUS, courseLegs, courseLengthMeters, courseSequence, formatDistance, unitsToMeters } from "@/lib/course";
 import { cellSymbolId, cellTextValue, getIofSymbol } from "@/lib/iofDesc";
@@ -564,16 +564,51 @@ function DescTableSvg({ map, x, y }: { map: SheetData; x: number; y: number }) {
 }
 
 /** The composed finished sheet: layout furniture replacing Marginalia. */
-export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData; hideSponsorLogos?: boolean }) {
+/**
+ * Drag-and-drop layout geometry (Phase J) — the single source shared
+ * by LayoutLayer (which renders the finished sheet for screen, print
+ * and every export) and LayoutPreview (whose drag handles sit at
+ * exactly these coordinates), so what you drag is what prints.
+ * Positions are stored on the layout as sheet fractions; null falls
+ * back to the approved default composition （图四）.
+ */
+/** Title block centre anchor (event-name baseline), sheet units. */
+export function layoutTitleAnchor(map: SheetData): { x: number; y: number } {
   const layout = layoutOf(map);
-  const W = map.width;
-  const H = map.height;
-  const title = layout.event_name.trim() || map.name;
-  const barMeters = Math.round(map.scale / 25);
-  const descX = W - LAYOUT_MARGIN - DESC_TABLE_W;
-  const descY = 116;
-  const ei = layout.event_info;
-  const infoLines: string[] = [];
+  if (layout.title_pos)
+    return { x: Math.round(layout.title_pos.x * map.width * 10) / 10, y: Math.round(layout.title_pos.y * map.height * 10) / 10 };
+  return { x: map.width / 2, y: 58 };
+}
+
+/** Description-table top-left corner, sheet units. The event-info
+ *  block hangs below the table and follows it when dragged. */
+export function layoutDescOrigin(map: SheetData): { x: number; y: number } {
+  const layout = layoutOf(map);
+  if (layout.desc_pos)
+    return { x: Math.round(layout.desc_pos.x * map.width * 10) / 10, y: Math.round(layout.desc_pos.y * map.height * 10) / 10 };
+  return { x: map.width - LAYOUT_MARGIN - DESC_TABLE_W, y: 116 };
+}
+
+/** Organizer block centre anchor, sheet units. org_pos set → that
+ *  centre, and LayoutLayer renders the organizer as a standalone
+ *  block there. org_pos null → the centre of the organizer text in
+ *  the bottom credit row (where LayoutLayer still renders it), so
+ *  the station-4 drag handle overlays exactly what is on the sheet
+ *  and grabbing it pins org_pos on the first drag. */
+export function layoutOrgAnchor(map: SheetData): { x: number; y: number } {
+  const layout = layoutOf(map);
+  if (layout.org_pos)
+    return { x: Math.round(layout.org_pos.x * map.width * 10) / 10, y: Math.round(layout.org_pos.y * map.height * 10) / 10 };
+  const labelW = (`主办单位：${layout.organizer.trim()}`).length * 14; // credit row fontSize 14
+  return { x: LAYOUT_MARGIN + labelW / 2, y: map.height - 21 };
+}
+
+/** Wrapped event-info lines (shared by the renderer and the block
+ *  height the drag handle needs). Content comes from the station-4
+ *  panel inputs and re-renders live on every keystroke. */
+export function layoutInfoLines(map: SheetData): string[] {
+  const ei = layoutOf(map).event_info;
+  const lines: string[] = [];
   if (ei.show) {
     const per = Math.max(8, Math.floor(DESC_TABLE_W / 12.5));
     const fields: [string, string][] = [
@@ -583,9 +618,34 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
       ["安全提示", ei.safety],
     ];
     for (const [label, v] of fields) {
-      if (v.trim()) infoLines.push(...wrapChars(`${label}：${v.trim()}`, per));
+      if (v.trim()) lines.push(...wrapChars(`${label}：${v.trim()}`, per));
     }
   }
+  return lines;
+}
+
+/** Total height of the description block (table + following info). */
+export function layoutDescBlockH(map: SheetData): number {
+  const layout = layoutOf(map);
+  let h = layout.show_desc ? descTableHeight(map.controls) : 0;
+  const info = layoutInfoLines(map);
+  if (info.length) h += 18 + 20 + info.length * 17;
+  return h;
+}
+
+export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData; hideSponsorLogos?: boolean }) {
+  const layout = layoutOf(map);
+  const W = map.width;
+  const H = map.height;
+  const title = layout.event_name.trim() || map.name;
+  const barMeters = Math.round(map.scale / 25);
+  const ta = layoutTitleAnchor(map);
+  const descO = layoutDescOrigin(map);
+  const descX = descO.x;
+  const descY = descO.y;
+  const orgA = layoutOrgAnchor(map);
+  const orgFree = layout.org_pos != null && layout.organizer.trim() !== "";
+  const infoLines = layoutInfoLines(map);
   const infoY = descY + (layout.show_desc ? descTableHeight(map.controls) : 0) + 18;
   const logoSponsors = hideSponsorLogos ? [] : layout.sponsors.filter((s) => s.logo);
   const nameSponsors = layout.sponsors.filter((s) => !s.logo && s.name.trim());
@@ -593,22 +653,38 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
 
   return (
     <g pointerEvents="none" data-testid="layout-layer" fontFamily={font}>
-      {/* Title band: event name + scale/standards line, north arrow at the
-          top-right corner inside the sheet. */}
-      <text
-        x={W / 2}
-        y={58}
-        fontSize={31}
-        fontWeight={700}
-        textAnchor="middle"
-        fill={ISOM.black}
-        style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 4 }}
-      >
-        {title}
-      </text>
-      <text x={W / 2} y={88} fontSize={13.5} textAnchor="middle" fill="#444" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
-        {`比例尺 1:${map.scale.toLocaleString()} · 等高距 ${map.contour_interval ?? 5} m · 制图标准 ISOM 2017 · 说明标准 IOF 2018/2024`}
-      </text>
+      {/* Title band: event name + scale/standards line, anchored at
+          layoutTitleAnchor (draggable in station 4 via title_pos;
+          default = top centre). North arrow stays at the top-right
+          corner inside the sheet. */}
+      <g data-testid="layout-title-block">
+        <text
+          x={ta.x}
+          y={ta.y}
+          fontSize={31}
+          fontWeight={700}
+          textAnchor="middle"
+          fill={ISOM.black}
+          style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 4 }}
+        >
+          {title}
+        </text>
+        <text x={ta.x} y={ta.y + 30} fontSize={13.5} textAnchor="middle" fill="#444" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
+          {`比例尺 1:${map.scale.toLocaleString()} · 等高距 ${map.contour_interval ?? 5} m · 制图标准 ISOM 2017 · 说明标准 IOF 2018/2024`}
+        </text>
+      </g>
+      {/* Standalone organizer block (Phase J completion): rendered
+          only when org_pos pins it — the mapper dragged it out of
+          the credit row to a chosen spot on the sheet. Styled like
+          the title block's sub-line. When org_pos is null the
+          organizer stays in the bottom credit row below, unchanged. */}
+      {orgFree && (
+        <g data-testid="layout-org-block">
+          <text x={orgA.x} y={orgA.y} fontSize={13.5} textAnchor="middle" fill="#444" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
+            {`主办：${layout.organizer.trim()}`}
+          </text>
+        </g>
+      )}
       <g transform={`translate(${W - 56} 44)`}>
         <circle r={23} fill="#fff" fillOpacity={0.88} />
         <path d="M0 -17 L6.5 7.5 L0 2.8 L-6.5 7.5 Z" fill={ISOM.black} />
@@ -617,7 +693,11 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
         </text>
       </g>
 
-      {layout.show_desc && <DescTableSvg map={map} x={descX} y={descY} />}
+      {layout.show_desc && (
+        <g data-testid="layout-desc-block">
+          <DescTableSvg map={map} x={descX} y={descY} />
+        </g>
+      )}
 
       {infoLines.length > 0 && (
         <g data-testid="layout-event-info">
@@ -667,9 +747,10 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
         </text>
       </g>
 
-      {/* Credit row along the bottom edge: organizer left, name-only
-          sponsors right. */}
-      {layout.organizer.trim() && (
+      {/* Credit row along the bottom edge: organizer left (only
+          while org_pos is null — once pinned it renders as the
+          standalone block above), name-only sponsors right. */}
+      {!layout.org_pos && layout.organizer.trim() && (
         <text x={LAYOUT_MARGIN} y={H - 16} fontSize={14} fontWeight={600} fill={ISOM.black} style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
           {`主办单位：${layout.organizer.trim()}`}
         </text>
@@ -764,6 +845,7 @@ export function MapLayers({ map, uid, interactive, hit, showCourse = true, showM
   );
   const northLines = [];
   for (let x = 150; x < map.width; x += 150) northLines.push(x);
+  const whiteout = whiteoutStrokesOf(map);
   return (
     <g>
       <clipPath id={`${uid}-clip`}>
@@ -793,6 +875,37 @@ export function MapLayers({ map, uid, interactive, hit, showCourse = true, showM
           <line key={x} x1={x} y1={0} x2={x} y2={map.height} stroke={ISOM.blue} strokeWidth={0.5} opacity={0.55} pointerEvents="none" />
         ))}
         {showCourse && <CourseLayer controls={map.controls} interactive={interactive} />}
+        {/* Whiteout brush (Phase I) — paint order is the contract:
+            ALL map content (base image, features, labels, north lines,
+            course) → whiteout strokes → layout furniture (rendered
+            after this clip group, never whitened: the cleared corners
+            are where sponsor logos go). Each stroke is a white smooth
+            path (pathD's Catmull-Rom mode) with round caps/joins, so a
+            brushed edge reads as one continuous silky band — no
+            polyline zigzag, no dot strings. A one-point stroke is a
+            round dab (circle). The strokes are map state: every
+            station, the layout preview, print and the PNG/SVG/PDF
+            exports all render this same layer. */}
+        {whiteout.length > 0 && (
+          <g data-testid="whiteout-layer" pointerEvents="none">
+            {whiteout.map((s, i) =>
+              s.points.length === 1 ? (
+                <circle key={i} cx={s.points[0][0]} cy={s.points[0][1]} r={s.radius} fill="#fff" data-testid="whiteout-dab" />
+              ) : (
+                <path
+                  key={i}
+                  d={pathD(s.points, false, true)}
+                  fill="none"
+                  stroke="#fff"
+                  strokeWidth={s.radius * 2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  data-testid="whiteout-stroke"
+                />
+              ),
+            )}
+          </g>
+        )}
       </g>
       {showLayout ? <LayoutLayer map={map} hideSponsorLogos={hideSponsorLogos} /> : showMarginalia && <Marginalia map={map} />}
       <rect width={map.width} height={map.height} fill="none" stroke="#1A1A1A" strokeWidth={1} pointerEvents="none" />
