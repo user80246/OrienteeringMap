@@ -5,24 +5,25 @@ import { toast } from "sonner";
 import {
   ArrowLeft, Check, CloudOff, Download, Loader2, Maximize, Minus, Plus, Printer, Redo2, Undo2,
 } from "lucide-react";
-import { MapDefs, MapLayers, MapStatic, FeatureShape, pathD } from "@/components/MapSheet";
+import { MapDefs, MapLayers, MapStatic, FeatureShape, baseTransformOf, pathD } from "@/components/MapSheet";
 import DescriptionSheet from "@/components/DescriptionSheet";
 import SymbolPalette, { type Tool } from "@/components/editor/SymbolPalette";
 import Inspector, { type Sel } from "@/components/editor/Inspector";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { apiGet, apiPut } from "@/lib/api";
-import { nextControlCode } from "@/lib/course";
-import { exportPng, exportSvg, fileToDataUrl } from "@/lib/exportImage";
+import { nextControlCode, U_PER_MM } from "@/lib/course";
+import { exportPdf, exportPng, exportSvg, fileToDataUrl } from "@/lib/exportImage";
 import { SYMBOL_BY_CODE } from "@/lib/symbols";
-import type { Control, ControlKind, Feature, MapDoc, MapUpdate, Pt } from "@/lib/types";
+import { IDENTITY_BASE_TRANSFORM, type Control, type ControlKind, type Feature, type MapDoc, type MapUpdate, type Pt } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Act =
   | { mode: "pan"; sx: number; sy: number; vx: number; vy: number }
   | { mode: "move"; sel: Sel; last: Pt; moved: boolean }
   | { mode: "vertex"; fid: string; idx: number; moved: boolean }
-  | { mode: "draw"; sx: number; sy: number; freehand: boolean };
+  | { mode: "draw"; sx: number; sy: number; freehand: boolean }
+  | { mode: "base"; last: Pt };
 
 interface Snapshot {
   features: Feature[];
@@ -51,11 +52,14 @@ const toUpdate = (d: MapDoc): MapUpdate => ({
   contour_interval: d.contour_interval,
   base_opacity: d.base_opacity,
   base_visible: d.base_visible,
+  base_transform: d.base_transform ?? IDENTITY_BASE_TRANSFORM,
   features: d.features,
   controls: d.controls,
 });
 const round = (n: number) => Math.round(n * 10) / 10;
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
+/** Out-of-paper guard (gap #7): keep a point inside the sheet (stop at edge). */
+const clampPt = (p: Pt, w: number, h: number): Pt => [round(clamp(p[0], 0, w)), round(clamp(p[1], 0, h))];
 
 function toolHint(tool: Tool): string {
   if (tool === "select") return "点击选择对象并拖动移动 · 拖动空白处平移 · Delete 删除";
@@ -90,6 +94,12 @@ export default function Editor() {
   const draftRef = useRef<Pt[] | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [tab, setTab] = useState("props");
+  // Base-map calibration mode (gap #2): while on, canvas drags move the
+  // underlay instead of drawing/panning. Toggled from the Inspector 底图 tab.
+  const [baseAdjust, setBaseAdjust] = useState(false);
+  // Natural pixel size of the underlay, needed to draw the calibration frame
+  // (the rendered rect depends on the SVG meet fit). Null until loaded.
+  const [baseNatural, setBaseNatural] = useState<{ w: number; h: number } | null>(null);
   const [saveState, setSaveState] = useState<"saved" | "pending" | "saving" | "error">("saved");
   const [version, setVersion] = useState(0);
   const past = useRef<Snapshot[]>([]);
@@ -175,9 +185,11 @@ export default function Editor() {
     },
     onSuccess: (m) => {
       const d = docRef.current;
-      if (d) replaceDoc({ ...d, base_image: m.base_image, base_visible: true });
+      // A new underlay starts from the legacy full-sheet fit: the previous
+      // image's calibration must not leak onto a different image.
+      if (d) replaceDoc({ ...d, base_image: m.base_image, base_visible: true, base_transform: IDENTITY_BASE_TRANSFORM });
       qc.invalidateQueries({ queryKey: ["maps"] });
-      toast.success("底图已上传，可调整透明度后开始描绘");
+      toast.success("底图已上传，可调整透明度、位置与大小后开始描绘");
     },
     onError: () => toast.error("底图上传失败"),
   });
@@ -227,20 +239,46 @@ export default function Editor() {
     setTool(t);
   };
 
+  const toggleBaseAdjust = (v: boolean) => {
+    if (v) setDraft(null);
+    setBaseAdjust(v);
+  };
+
+  // Track the underlay's natural size for the calibration frame overlay.
+  useEffect(() => {
+    const src = doc?.base_image;
+    if (!src) {
+      setBaseNatural(null);
+      return;
+    }
+    let live = true;
+    const img = new Image();
+    img.onload = () => {
+      if (live) setBaseNatural({ w: img.naturalWidth, h: img.naturalHeight });
+    };
+    img.src = src;
+    return () => {
+      live = false;
+    };
+  }, [doc?.base_image]);
+
   const select = (s: Sel | null) => {
     setSelected(s);
     if (s) setTab("props");
   };
 
   const addFeature = (symbol: string, points: Pt[], text: string | null = null) => {
-    const f: Feature = { id: crypto.randomUUID(), symbol, points, text };
+    const d0 = docRef.current;
+    const pts = d0 ? points.map((p) => clampPt(p, d0.width, d0.height)) : points;
+    const f: Feature = { id: crypto.randomUUID(), symbol, points: pts, text };
     apply((d) => ({ ...d, features: [...d.features, f] }));
     return f;
   };
 
-  const addControl = (kind: ControlKind, p: Pt) => {
+  const addControl = (kind: ControlKind, p0: Pt) => {
     const d = docRef.current;
     if (!d) return;
+    const p = clampPt(p0, d.width, d.height);
     const existing = kind !== "control" ? d.controls.find((c) => c.kind === kind) : undefined;
     if (existing) {
       apply((dd) => ({ ...dd, controls: dd.controls.map((c) => (c.id === existing.id ? { ...c, x: p[0], y: p[1] } : c)) }));
@@ -333,6 +371,13 @@ export default function Editor() {
     if (e.button === 1 || tool === "pan" || spaceRef.current) return startPan(e);
     if (e.button !== 0) return;
 
+    // Base-map calibration (gap #2): in adjust mode a left-drag moves the
+    // underlay; drawing/selection are suspended until the mode is toggled off.
+    if (baseAdjust && d.base_image) {
+      act.current = { mode: "base", last: p };
+      return;
+    }
+
     if (tool === "select") {
       if (vidx !== null && selected?.type === "feature") {
         act.current = { mode: "vertex", fid: selected.id, idx: Number(vidx), moved: false };
@@ -371,7 +416,7 @@ export default function Editor() {
       select({ type: "feature", id: f.id });
       return;
     }
-    setDraft([...(draftRef.current ?? []), p]);
+    setDraft([...(draftRef.current ?? []), clampPt(p, d.width, d.height)]);
     act.current = { mode: "draw", sx: e.clientX, sy: e.clientY, freehand: false };
   };
 
@@ -382,15 +427,43 @@ export default function Editor() {
     if (!a) return;
     if (a.mode === "pan") {
       setView((v) => ({ ...v, x: a.vx + e.clientX - a.sx, y: a.vy + e.clientY - a.sy }));
-    } else if (a.mode === "move") {
+    } else if (a.mode === "base") {
+      // The render transform's translation is outermost, so the sheet-unit
+      // pointer delta is exactly the dx/dy delta (see baseImageTransform).
       const dx = p[0] - a.last[0];
       const dy = p[1] - a.last[1];
+      if (!dx && !dy) return;
+      a.last = p;
+      apply((d) => {
+        const bt = d.base_transform ?? IDENTITY_BASE_TRANSFORM;
+        return { ...d, base_transform: { ...bt, dx: round(bt.dx + dx), dy: round(bt.dy + dy) } };
+      }, false);
+    } else if (a.mode === "move") {
+      const d0 = docRef.current;
+      if (!d0) return;
+      // Out-of-paper guard (gap #7): clamp the delta by the object's bounding
+      // box so the whole object stops at the sheet edge instead of distorting
+      // or sliding off. `last` advances only by the clamped delta.
+      const objPts: Pt[] =
+        a.sel.type === "feature"
+          ? (d0.features.find((f) => f.id === a.sel.id)?.points ?? [])
+          : (() => {
+              const c = d0.controls.find((cc) => cc.id === a.sel.id);
+              return c ? [[c.x, c.y] as Pt] : [];
+            })();
+      if (objPts.length === 0) return;
+      const minX = Math.min(...objPts.map((q) => q[0]));
+      const maxX = Math.max(...objPts.map((q) => q[0]));
+      const minY = Math.min(...objPts.map((q) => q[1]));
+      const maxY = Math.max(...objPts.map((q) => q[1]));
+      const dx = clamp(p[0] - a.last[0], -minX, d0.width - maxX);
+      const dy = clamp(p[1] - a.last[1], -minY, d0.height - maxY);
       if (!dx && !dy) return;
       if (!a.moved) {
         pushHistory();
         a.moved = true;
       }
-      a.last = p;
+      a.last = [a.last[0] + dx, a.last[1] + dy];
       apply(
         (d) =>
           a.sel.type === "feature"
@@ -412,7 +485,7 @@ export default function Editor() {
         (d) => ({
           ...d,
           features: d.features.map((f) =>
-            f.id === a.fid ? { ...f, points: f.points.map((pt, i) => (i === a.idx ? p : pt)) } : f,
+            f.id === a.fid ? { ...f, points: f.points.map((pt, i) => (i === a.idx ? clampPt(p, d.width, d.height) : pt)) } : f,
           ),
         }),
         false,
@@ -420,9 +493,11 @@ export default function Editor() {
     } else if (a.mode === "draw") {
       if (!a.freehand && Math.hypot(e.clientX - a.sx, e.clientY - a.sy) > 6) a.freehand = true;
       const cur = draftRef.current;
-      if (a.freehand && cur) {
+      const d0 = docRef.current;
+      if (a.freehand && cur && d0) {
+        const cp = clampPt(p, d0.width, d0.height);
         const last = cur[cur.length - 1];
-        if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) * viewRef.current.k > 6) setDraft([...cur, p]);
+        if (!last || Math.hypot(cp[0] - last[0], cp[1] - last[1]) * viewRef.current.k > 6) setDraft([...cur, cp]);
       }
     }
   };
@@ -492,6 +567,7 @@ export default function Editor() {
       if (e.key === "Enter") return finishDraft();
       if (e.key === "Escape") {
         if (draftRef.current) setDraft(null);
+        else if (baseAdjust) setBaseAdjust(false);
         else setSelected(null);
         return;
       }
@@ -512,11 +588,12 @@ export default function Editor() {
     };
   });
 
-  const doExport = async (fmt: "png" | "svg") => {
+  const doExport = async (fmt: "png" | "svg" | "pdf") => {
     const svg = printSvgRef.current;
     if (!svg || !doc) return;
     try {
       if (fmt === "png") await exportPng(svg, `${doc.name}.png`);
+      else if (fmt === "pdf") await exportPdf(svg, doc, `${doc.name}.pdf`);
       else exportSvg(svg, `${doc.name}.svg`);
       toast.success(`已导出 ${fmt.toUpperCase()}`);
     } catch {
@@ -535,7 +612,36 @@ export default function Editor() {
   const selControl = selected?.type === "control" ? doc?.controls.find((c) => c.id === selected.id) : undefined;
   const draftCode = tool.startsWith("sym:") ? tool.slice(4) : null;
   const draftDef = draftCode ? SYMBOL_BY_CODE[draftCode] : undefined;
-  const cursorStyle = panning ? "grabbing" : tool === "pan" ? "grab" : tool === "select" ? "default" : "crosshair";
+  const cursorStyle = panning
+    ? "grabbing"
+    : baseAdjust
+      ? "move"
+      : tool === "pan"
+        ? "grab"
+        : tool === "select"
+          ? "default"
+          : "crosshair";
+
+  // Calibration frame (gap #2): the underlay's rendered rect. Starts from the
+  // legacy meet fit inside the sheet, then applies the same transform the
+  // renderer uses: T(dx, dy) ∘ S(scale about the sheet centre).
+  const baseFrame = (() => {
+    if (!baseAdjust || !doc?.base_image || !baseNatural) return null;
+    const bt = baseTransformOf(doc);
+    const fit = Math.min(doc.width / baseNatural.w, doc.height / baseNatural.h);
+    const w0 = baseNatural.w * fit;
+    const h0 = baseNatural.h * fit;
+    const x0 = (doc.width - w0) / 2;
+    const y0 = (doc.height - h0) / 2;
+    const cx = doc.width / 2;
+    const cy = doc.height / 2;
+    return {
+      x: cx + (x0 - cx) * bt.scale + bt.dx,
+      y: cy + (y0 - cy) * bt.scale + bt.dy,
+      w: w0 * bt.scale,
+      h: h0 * bt.scale,
+    };
+  })();
 
   return (
     <>
@@ -602,6 +708,9 @@ export default function Editor() {
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => doExport("svg")} data-testid="export-svg-btn">
                   SVG 矢量
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => doExport("pdf")} data-testid="export-pdf-btn">
+                  PDF 文档（打印版）
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -671,6 +780,38 @@ export default function Editor() {
                       ))}
                     </g>
                   )}
+
+                  {baseFrame && (
+                    <g pointerEvents="none" data-testid="base-adjust-frame">
+                      <rect
+                        x={baseFrame.x}
+                        y={baseFrame.y}
+                        width={baseFrame.w}
+                        height={baseFrame.h}
+                        fill="none"
+                        stroke={SKY}
+                        strokeWidth={1.5 / k}
+                        strokeDasharray={`${6 / k} ${4 / k}`}
+                      />
+                      {[
+                        [baseFrame.x, baseFrame.y],
+                        [baseFrame.x + baseFrame.w, baseFrame.y],
+                        [baseFrame.x, baseFrame.y + baseFrame.h],
+                        [baseFrame.x + baseFrame.w, baseFrame.y + baseFrame.h],
+                      ].map(([hx, hy], i) => (
+                        <rect key={i} x={hx - 4 / k} y={hy - 4 / k} width={8 / k} height={8 / k} fill="#fff" stroke={SKY} strokeWidth={1.5 / k} />
+                      ))}
+                      <text
+                        x={baseFrame.x}
+                        y={baseFrame.y - 8 / k}
+                        fontSize={13 / k}
+                        fontWeight={600}
+                        fill={SKY}
+                      >
+                        底图（拖动移动）
+                      </text>
+                    </g>
+                  )}
                 </g>
               )}
             </svg>
@@ -692,7 +833,7 @@ export default function Editor() {
 
             <div className="pointer-events-none absolute bottom-4 left-4 right-4 flex justify-start">
               <div className="rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md" data-testid="tool-hint">
-                {toolHint(tool)}
+                {baseAdjust ? "底图调整中：在画布上拖动可移动底图 · 大小在右侧「底图」页调整 · Esc 退出" : toolHint(tool)}
                 {draft && <span className="ml-2 font-mono text-sky-700">· {draft.length} 节点</span>}
               </div>
             </div>
@@ -711,6 +852,8 @@ export default function Editor() {
               onUploadBase={(f) => uploadBase.mutate(f)}
               onRemoveBase={() => removeBase.mutate()}
               baseBusy={uploadBase.isPending || removeBase.isPending}
+              baseAdjust={baseAdjust}
+              onBaseAdjustChange={toggleBaseAdjust}
             />
           )}
         </div>
@@ -718,8 +861,14 @@ export default function Editor() {
 
       {doc && (
         <div className="hidden print:block" data-testid="print-area">
-          <MapStatic map={doc} svgRef={printSvgRef} className="w-full" />
-          <div className="mx-auto mt-6 max-w-md break-before-page">
+          {/* Per-map @page (gap #3): page size = this map's own paper, margin 0,
+              so the sheet below prints at true scale. Generic print rules live
+              in index.css (@media print). */}
+          <style>{`@page { size: ${doc.width / U_PER_MM}mm ${doc.height / U_PER_MM}mm; margin: 0; }`}</style>
+          <div className="print-sheet-page">
+            <MapStatic map={doc} svgRef={printSvgRef} className="w-full" />
+          </div>
+          <div className="print-desc-page mx-auto mt-6 max-w-md break-before-page">
             <DescriptionSheet name={doc.name} scale={doc.scale} controls={doc.controls} />
           </div>
         </div>

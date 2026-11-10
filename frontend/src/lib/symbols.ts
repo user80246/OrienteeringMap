@@ -1,4 +1,6 @@
-// Simplified ISOM 2017-2 symbol set. Sheet units: 5 units = 1 mm on paper.
+// ISOM 2017-2 symbol set (25 map symbols + text note). Sheet units: 5 units
+// = 1 mm on paper; rendering geometry/line weights in MapSheet.tsx follow
+// ISOM 2017-2 magnitudes.
 export type SymbolKind = "point" | "line" | "area" | "text";
 export type CategoryKey = "landform" | "rock" | "water" | "vegetation" | "manmade" | "text";
 

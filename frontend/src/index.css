@@ -128,3 +128,43 @@
     @apply font-sans;
     }
 }
+
+/* ---- Print (gap #3) -------------------------------------------------------
+   The editor UI carries `print:hidden` and the dedicated print area carries
+   `hidden print:block`, so only the print area reaches paper. The @page size
+   itself is injected per-map by Editor.tsx (a <style> next to the print
+   area) because it must follow the map's own paper (A4/A3 × orientation);
+   with @page margin 0 there, the sheet SVG at width:100% prints at true
+   scale. Rules here are the generic half: no default browser margins, exact
+   colours (a map is useless in washed-out "economy" colour), and no page
+   breaks through the middle of the sheet or the description table. */
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  [data-testid="print-area"] {
+    display: block !important;
+  }
+  [data-testid="print-area"] svg {
+    display: block;
+    width: 100% !important;
+    height: auto !important;
+  }
+  .print-sheet-page {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .print-desc-page {
+    break-before: page;
+    page-break-before: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

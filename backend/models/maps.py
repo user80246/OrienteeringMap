@@ -22,7 +22,13 @@ class Feature(BaseModel):
 
 
 class Control(BaseModel):
-    """Course element. c..h are the IOF control description columns C–H."""
+    """Course element. c..h are the IOF control description columns C–H
+    (vocab text). c_sym..h_sym (Phase G) hold an explicit IOF pictorial
+    symbol id per column, picked from the symbol palette; None means
+    "derive from the vocab text" (the legacy behaviour), so old Mongo
+    documents and old clients are unaffected. When set, the symbol id
+    wins over the vocab mapping at render time. Column F is a free-text
+    dimension and has no symbol field."""
     id: str = Field(default_factory=new_id)
     kind: Literal["start", "control", "finish"]
     x: float
@@ -34,6 +40,27 @@ class Control(BaseModel):
     f: str = ""
     g: str = ""
     h: str = ""
+    c_sym: Optional[str] = None
+    d_sym: Optional[str] = None
+    e_sym: Optional[str] = None
+    g_sym: Optional[str] = None
+    h_sym: Optional[str] = None
+
+
+class BaseTransform(BaseModel):
+    """Base-map calibration (gap #2): placement of the underlay image.
+
+    Sheet coordinate units. The image is first fitted to the full sheet
+    exactly as before (SVG meet fit); the rendered placement is then
+    T(dx, dy) ∘ S(scale about the sheet centre) applied to that fit.
+    Identity {dx: 0, dy: 0, scale: 1} reproduces the legacy behaviour, so
+    it is the default everywhere: old Mongo documents (which lack the
+    field) load as identity, and old clients that never send it are
+    unaffected.
+    """
+    dx: float = 0
+    dy: float = 0
+    scale: float = Field(default=1, gt=0, le=20)
 
 
 class MapCreate(BaseModel):
@@ -43,6 +70,7 @@ class MapCreate(BaseModel):
     width: float = Field(default=1050, gt=0, le=5000)
     height: float = Field(default=1485, gt=0, le=5000)
     contour_interval: float = Field(default=5, gt=0, le=50)
+    base_transform: BaseTransform = Field(default_factory=BaseTransform)
 
 
 class MapUpdate(BaseModel):
@@ -52,6 +80,7 @@ class MapUpdate(BaseModel):
     contour_interval: float = Field(gt=0, le=50)
     base_opacity: float = Field(ge=0, le=1)
     base_visible: bool
+    base_transform: BaseTransform = Field(default_factory=BaseTransform)
     features: list[Feature]
     controls: list[Control]
 
@@ -71,6 +100,7 @@ class MapOut(BaseModel):
     base_image: Optional[str] = None
     base_opacity: float
     base_visible: bool
+    base_transform: BaseTransform = Field(default_factory=BaseTransform)
     features: list[Feature]
     controls: list[Control]
     created_at: datetime

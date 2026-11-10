@@ -1,5 +1,5 @@
 import { useId, type Ref } from "react";
-import type { Control, Feature, Pt, SheetData } from "@/lib/types";
+import { IDENTITY_BASE_TRANSFORM, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
 import { ISOM, SYMBOL_BY_CODE } from "@/lib/symbols";
 import { controlNumbers, COURSE_RADIUS, courseLegs, courseSequence } from "@/lib/course";
 
@@ -28,31 +28,74 @@ export function pathD(pts: Pt[], closed: boolean, smooth: boolean): string {
   return closed ? `${d} Z` : d;
 }
 
+/**
+ * Ticks along a polyline (cliff teeth, fence barbs): one tick every
+ * `spacing` units of arc length, the first at spacing/2, each tick starting
+ * on the line and extending `len` units to the RIGHT of the direction of
+ * travel (screen coords, y down) — the mapper draws the line so the ticks
+ * fall on the downhill / inside side, per ISOM convention. `nextAt` only
+ * ever increases, so ticks can never spray backwards along the line.
+ * Returns one path `d` string with all ticks as subpaths.
+ */
+export function ticksPathD(pts: Pt[], spacing: number, len: number): string {
+  if (pts.length < 2 || spacing <= 0 || len <= 0) return "";
+  let d = "";
+  let nextAt = spacing / 2;
+  let acc = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, ay] = pts[i];
+    const [bx, by] = pts[i + 1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const seg = Math.hypot(dx, dy);
+    if (seg === 0) continue;
+    while (acc + seg >= nextAt) {
+      const t = (nextAt - acc) / seg;
+      const x = ax + dx * t;
+      const y = ay + dy * t;
+      const ux = dx / seg;
+      const uy = dy / seg;
+      // right-hand normal in y-down screen coords: (-uy, ux)
+      d += ` M${x.toFixed(2)} ${y.toFixed(2)} L${(x - uy * len).toFixed(2)} ${(y + ux * len).toFixed(2)}`;
+      nextAt += spacing;
+    }
+    acc += seg;
+  }
+  return d;
+}
+
 export function MapDefs({ uid }: { uid: string }) {
   return (
     <defs>
-      <pattern id={`${uid}-marsh`} width="12" height="5" patternUnits="userSpaceOnUse">
-        <line x1="0" y1="2.5" x2="12" y2="2.5" stroke={ISOM.blue} strokeWidth="0.9" />
+      <pattern id={`${uid}-marsh`} width="12" height="3.5" patternUnits="userSpaceOnUse">
+        <line x1="0" y1="1.75" x2="12" y2="1.75" stroke={ISOM.blue} strokeWidth="0.7" />
       </pattern>
-      <pattern id={`${uid}-stony`} width="9" height="9" patternUnits="userSpaceOnUse">
-        <circle cx="2" cy="2" r="0.9" fill={ISOM.black} />
-        <circle cx="6.5" cy="6.5" r="0.9" fill={ISOM.black} />
+      <pattern id={`${uid}-stony`} width="6.5" height="6.5" patternUnits="userSpaceOnUse">
+        <circle cx="1.6" cy="1.6" r="0.75" fill={ISOM.black} />
+        <circle cx="4.9" cy="4.9" r="0.75" fill={ISOM.black} />
       </pattern>
     </defs>
   );
 }
 
+// Line widths in sheet units (5 units = 1 mm), per ISOM 2017-2 magnitudes:
+// contours 0.14 / index 0.25, cliff carrier 0.30, stream 0.18, track 0.32,
+// footpath 0.25, power line & fence 0.14.
 const LINE_STYLE: Record<string, { stroke: string; w: number; dash?: string }> = {
   contour: { stroke: ISOM.brown, w: 0.7 },
   index_contour: { stroke: ISOM.brown, w: 1.25 },
-  form_line: { stroke: ISOM.brown, w: 0.7, dash: "7 2" },
-  cliff: { stroke: ISOM.black, w: 1.9 },
-  stream: { stroke: ISOM.blue, w: 1 },
-  track: { stroke: ISOM.black, w: 1.6, dash: "14 1.8" },
-  footpath: { stroke: ISOM.black, w: 1.25, dash: "9 1.8" },
-  powerline: { stroke: ISOM.black, w: 0.5 },
-  fence: { stroke: ISOM.black, w: 0.9 },
+  form_line: { stroke: ISOM.brown, w: 0.7, dash: "7.5 1.25" },
+  cliff: { stroke: ISOM.black, w: 1.5 },
+  stream: { stroke: ISOM.blue, w: 0.9 },
+  track: { stroke: ISOM.black, w: 1.6, dash: "15 2" },
+  footpath: { stroke: ISOM.black, w: 1.25, dash: "6 1.5" },
+  powerline: { stroke: ISOM.black, w: 0.7 },
+  fence: { stroke: ISOM.black, w: 0.7 },
 };
+
+// Teeth/barbs for the two tagged line symbols (ISOM magnitudes, sheet units).
+const CLIFF_TEETH = { spacing: 5, len: 3, w: 0.8 };
+const FENCE_BARBS = { spacing: 7.5, len: 2.5, w: 0.7 };
 
 const AREA_STYLE: Record<string, { fill: string; stroke?: string; w?: number }> = {
   open_land: { fill: ISOM.yellow },
@@ -60,9 +103,9 @@ const AREA_STYLE: Record<string, { fill: string; stroke?: string; w?: number }> 
   forest_slow: { fill: ISOM.green1 },
   forest_difficult: { fill: ISOM.green2 },
   vegetation_impassable: { fill: ISOM.green3 },
-  lake: { fill: ISOM.blue, stroke: ISOM.black, w: 0.9 },
+  lake: { fill: ISOM.blue, stroke: ISOM.black, w: 0.7 },
   paved_area: { fill: ISOM.paved, stroke: ISOM.black, w: 0.7 },
-  building: { fill: "#3A3A3A", stroke: ISOM.black, w: 0.7 },
+  building: { fill: ISOM.black },
 };
 
 interface ShapeProps {
@@ -99,21 +142,51 @@ export function FeatureShape({ f, uid, hit }: ShapeProps) {
     let shape;
     switch (f.symbol) {
       case "knoll":
-        shape = <circle cx={x} cy={y} r={2.6} fill={ISOM.brown} />;
+        // ISOM knoll: solid brown ellipse, ~0.95 x 0.8 mm.
+        shape = <ellipse cx={x} cy={y} rx={2.4} ry={2} fill={ISOM.brown} />;
         break;
       case "depression":
+        // ISOM small depression: open brown bowl arc, ~1.05 mm wide, 0.14 mm line.
         shape = (
-          <path d={`M${x - 3.2} ${y - 1.6} A3.2 3.2 0 0 0 ${x + 3.2} ${y - 1.6}`} fill="none" stroke={ISOM.brown} strokeWidth={1.1} />
+          <path
+            d={`M${x - 2.6} ${y - 1} A2.6 2.1 0 0 0 ${x + 2.6} ${y - 1}`}
+            fill="none"
+            stroke={ISOM.brown}
+            strokeWidth={0.7}
+            strokeLinecap="round"
+          />
         );
         break;
       case "boulder":
-        shape = <circle cx={x} cy={y} r={2.1} fill={ISOM.black} />;
+        // ISOM boulder: solid black disc, Ø 0.8 mm.
+        shape = <circle cx={x} cy={y} r={2} fill={ISOM.black} />;
         break;
-      case "boulder_field":
-        shape = <path d={`M${x} ${y - 4} L${x + 3.6} ${y + 2.6} L${x - 3.6} ${y + 2.6} Z`} fill={ISOM.black} />;
+      case "boulder_field": {
+        // ISOM boulder field: cluster of small filled triangles (~0.65 mm),
+        // pointing in varied directions, spanning ~1.8 mm.
+        const tris: { dx: number; dy: number; rot: number }[] = [
+          { dx: 0, dy: -2.7, rot: 15 },
+          { dx: 3.3, dy: 0.9, rot: 135 },
+          { dx: -3.3, dy: 1.1, rot: 255 },
+          { dx: 1.1, dy: 3.6, rot: 300 },
+          { dx: -1.5, dy: -0.4, rot: 70 },
+        ];
+        shape = (
+          <g fill={ISOM.black}>
+            {tris.map((t, i) => (
+              <path
+                key={i}
+                d="M0 -1.9 L1.7 1.3 L-1.7 1.3 Z"
+                transform={`translate(${x + t.dx} ${y + t.dy}) rotate(${t.rot})`}
+              />
+            ))}
+          </g>
+        );
         break;
+      }
       case "water_hole":
-        shape = <path d={`M${x - 3.2} ${y - 2} L${x + 3.2} ${y - 2} L${x} ${y + 3} Z`} fill={ISOM.blue} />;
+        // ISOM waterhole: solid blue downward triangle, ~1.0 mm wide.
+        shape = <path d={`M${x - 2.5} ${y - 1.8} L${x + 2.5} ${y - 1.8} L${x} ${y + 2.6} Z`} fill={ISOM.blue} />;
         break;
       default:
         shape = <circle cx={x} cy={y} r={2} fill={ISOM.black} />;
@@ -148,12 +221,20 @@ export function FeatureShape({ f, uid, hit }: ShapeProps) {
     );
   }
   const s = LINE_STYLE[f.symbol] ?? { stroke: ISOM.black, w: 1 };
+  // Tagged lines (cliff teeth / fence barbs) are computed from the same raw
+  // points as the carrier path — neither symbol is smoothed, so ticks sit
+  // exactly on the drawn line.
+  const ticks =
+    f.symbol === "cliff"
+      ? ticksPathD(f.points, CLIFF_TEETH.spacing, CLIFF_TEETH.len)
+      : f.symbol === "fence"
+        ? ticksPathD(f.points, FENCE_BARBS.spacing, FENCE_BARBS.len)
+        : "";
+  const tickW = f.symbol === "cliff" ? CLIFF_TEETH.w : FENCE_BARBS.w;
   return (
     <>
       <path d={d} fill="none" stroke={s.stroke} strokeWidth={s.w} strokeDasharray={s.dash} strokeLinecap="round" strokeLinejoin="round" />
-      {f.symbol === "fence" && (
-        <path d={d} fill="none" stroke={ISOM.black} strokeWidth={3.2} strokeDasharray="0.7 9" />
-      )}
+      {ticks && <path d={ticks} fill="none" stroke={ISOM.black} strokeWidth={tickW} strokeLinecap="round" />}
       {f.symbol === "powerline" &&
         f.points.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={1.8} fill={ISOM.black} />)}
       {hitEl}
@@ -261,6 +342,26 @@ function Marginalia({ map }: { map: SheetData }) {
   );
 }
 
+/** The map's base-map calibration, defaulting to identity for old data. */
+export function baseTransformOf(map: SheetData): BaseTransform {
+  return map.base_transform ?? IDENTITY_BASE_TRANSFORM;
+}
+
+/**
+ * SVG transform for the underlay image (gap #2). The image keeps its legacy
+ * full-sheet meet fit; calibration applies T(dx, dy) ∘ S(scale about the
+ * sheet centre) on top of it. Because the translation is outermost, a
+ * pointer delta in sheet units moves the image by exactly that delta —
+ * the editor's drag uses the same formula. Identity renders no transform.
+ */
+export function baseImageTransform(map: SheetData): string | undefined {
+  const bt = baseTransformOf(map);
+  if (bt.dx === 0 && bt.dy === 0 && bt.scale === 1) return undefined;
+  const cx = map.width / 2;
+  const cy = map.height / 2;
+  return `translate(${cx + bt.dx} ${cy + bt.dy}) scale(${bt.scale}) translate(${-cx} ${-cy})`;
+}
+
 interface LayersProps {
   map: SheetData;
   uid: string;
@@ -284,15 +385,17 @@ export function MapLayers({ map, uid, interactive, hit, showCourse = true, showM
       <rect width={map.width} height={map.height} fill="#fff" data-sheet="1" />
       <g clipPath={`url(#${uid}-clip)`}>
         {map.base_image && map.base_visible !== false && (
-          <image
-            href={map.base_image}
-            width={map.width}
-            height={map.height}
-            preserveAspectRatio="xMidYMid meet"
-            opacity={map.base_opacity ?? 0.6}
-            pointerEvents="none"
-            data-testid="base-image-layer"
-          />
+          <g transform={baseImageTransform(map)} data-testid="base-image-transform">
+            <image
+              href={map.base_image}
+              width={map.width}
+              height={map.height}
+              preserveAspectRatio="xMidYMid meet"
+              opacity={map.base_opacity ?? 0.6}
+              pointerEvents="none"
+              data-testid="base-image-layer"
+            />
+          </g>
         )}
         {sorted.map((f) => (
           <g key={f.id} data-fid={interactive ? f.id : undefined}>

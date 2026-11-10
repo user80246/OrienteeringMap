@@ -1,6 +1,9 @@
 import type { Control } from "@/lib/types";
 import { controlNumbers, courseLengthMeters, courseSequence, formatDistance, unitsToMeters } from "@/lib/course";
 import { CourseSwatch } from "@/components/MapSheet";
+import IofSymbol from "@/components/IofSymbol";
+import { cellSymbolId, cellTextValue, type DescColumn } from "@/lib/iofDesc";
+import { useDescMode } from "@/lib/descMode";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +19,26 @@ interface Props {
 
 const COLS = ["c", "d", "e", "f", "g", "h"] as const;
 
+/** One C-H cell in pictorial mode. Precedence (Phase G): the control's
+ *  explicit palette-picked symbol id, then the vocab mapping, then the
+ *  text (never a silently blank cell when data exists). Column F is the
+ *  free-text dimension and always stays text. */
+function PictorialCell({ control, col, compact }: { control: Control; col: DescColumn; compact?: boolean }) {
+  const id = cellSymbolId(control, col);
+  const text = cellTextValue(control, col);
+  if (id) {
+    return (
+      <span className="inline-flex items-center justify-center" title={text || undefined}>
+        <IofSymbol id={id} height={compact ? 19 : 25} />
+      </span>
+    );
+  }
+  return text ? <>{text}</> : null;
+}
+
 export default function DescriptionSheet({ name, scale, controls, selectedId, onSelect, onMove, compact }: Props) {
+  const [mode, setMode] = useDescMode();
+  const pictorial = mode === "pictorial";
   const seq = courseSequence(controls);
   const nums = controlNumbers(controls);
   const length = courseLengthMeters(controls, scale);
@@ -29,6 +51,30 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
 
   return (
     <div data-testid="control-desc-table" className="w-full">
+      <div className="mb-2 flex items-center justify-end gap-1 print:hidden" data-testid="desc-mode-toggle">
+        <span className="mr-0.5 text-[11px] text-slate-500">说明表</span>
+        {(
+          [
+            ["pictorial", "图形"],
+            ["text", "文字"],
+          ] as const
+        ).map(([m, label]) => (
+          <button
+            key={m}
+            type="button"
+            data-testid={`desc-mode-${m}`}
+            onClick={() => setMode(m)}
+            className={cn(
+              "rounded border px-2 py-0.5 text-[11px] transition-colors",
+              mode === m
+                ? "border-slate-900 bg-slate-900 text-white"
+                : "border-slate-300 text-slate-600 hover:border-slate-500",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <table className="w-full border-collapse bg-white text-slate-900">
         <tbody>
           <tr>
@@ -80,7 +126,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
                   <>
                     <td className={cell}>
                       <span className="inline-flex justify-center">
-                        <CourseSwatch kind="start" />
+                        {pictorial ? <IofSymbol id="start" height={compact ? 18 : 24} /> : <CourseSwatch kind="start" />}
                       </span>
                     </td>
                     <td colSpan={7} className={cn(cell, "text-left font-medium")}>
@@ -125,7 +171,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
                     <td className={cn(cell, "font-mono")}>{c.code ?? ""}</td>
                     {COLS.map((k) => (
                       <td key={k} className={cell}>
-                        {c[k]}
+                        {pictorial ? <PictorialCell control={c} col={k} compact={compact} /> : cellTextValue(c, k)}
                       </td>
                     ))}
                   </>
@@ -136,15 +182,27 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
           {finish && (
             <tr data-testid="desc-row-finish">
               <td colSpan={8} className={cn(cell, "font-medium")}>
-                <span className="inline-flex items-center gap-2">
-                  <span className="tracking-widest">○ - - - - ◎</span>
-                  导航至终点 {finishLeg !== null ? `${Math.round(finishLeg)} m` : ""}
-                </span>
+                {pictorial ? (
+                  <span className="inline-flex items-center gap-2">
+                    <IofSymbol id="14.1" height={compact ? 12 : 15} />
+                    导航至终点 {finishLeg !== null ? `${Math.round(finishLeg)} m` : ""}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-2">
+                    <span className="tracking-widest">○ - - - - ◎</span>
+                    导航至终点 {finishLeg !== null ? `${Math.round(finishLeg)} m` : ""}
+                  </span>
+                )}
               </td>
             </tr>
           )}
         </tbody>
       </table>
+      {pictorial && (
+        <p className="mt-1 text-[10px] leading-snug text-slate-500">
+          图形符号 © 2006–2008 Peter Golde（Purple Pen），依 BSD 条款使用，源数据 symbols.xml 经转换；无图形符号的选项以文字显示。
+        </p>
+      )}
     </div>
   );
 }
