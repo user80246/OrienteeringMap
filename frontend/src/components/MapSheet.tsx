@@ -1,5 +1,5 @@
 import { useId, type Ref } from "react";
-import { placementQuad } from "@/lib/basePlacement";
+import { placementQuad, rotationOf } from "@/lib/basePlacement";
 import { baseNaturalOf, IDENTITY_BASE_TRANSFORM, layoutOf, whiteoutStrokesOf, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
 import { ISOM, SYMBOL_BY_CODE } from "@/lib/symbols";
 import { controlNumbers, COURSE_RADIUS, courseLegs, courseLengthMeters, courseSequence, formatDistance, unitsToMeters } from "@/lib/course";
@@ -658,6 +658,7 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
   const layout = layoutOf(map);
   const W = map.width;
   const H = map.height;
+  const bodyRot = rotationOf(baseTransformOf(map));
   const title = layout.event_name.trim() || map.name;
   const barMeters = Math.round(map.scale / 25);
   const ta = layoutTitleAnchor(map);
@@ -676,8 +677,8 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
     <g pointerEvents="none" data-testid="layout-layer" fontFamily={font}>
       {/* Title band: event name + scale/standards line, anchored at
           layoutTitleAnchor (draggable in station 4 via title_pos;
-          default = top centre). North arrow stays at the top-right
-          corner inside the sheet. */}
+          default = top centre). The north arrow is NOT part of this
+          paper furniture — it belongs to the map body (see below). */}
       <g data-testid="layout-title-block">
         <text
           x={ta.x}
@@ -706,12 +707,20 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
           </text>
         </g>
       )}
-      <g transform={`translate(${W - 56} 44)`}>
-        <circle r={23} fill="#fff" fillOpacity={0.88} />
-        <path d="M0 -17 L6.5 7.5 L0 2.8 L-6.5 7.5 Z" fill={ISOM.black} />
-        <text y={20} fontSize={10} fontWeight={700} textAnchor="middle" fill={ISOM.black}>
-          N
-        </text>
+      {/* North arrow (local v1.13): bound to the MAP BODY, not the
+          paper. The group rotates by the stored body rotation about
+          the sheet centre, so when the body is turned to fit the
+          paper the arrow turns with it — staying at the body's
+          top-right corner and pointing to magnetic north. At
+          rotation 0 it renders exactly where it always did. */}
+      <g transform={bodyRot ? `rotate(${bodyRot} ${W / 2} ${H / 2})` : undefined} data-testid="layout-north-arrow">
+        <g transform={`translate(${W - 56} 44)`}>
+          <circle r={23} fill="#fff" fillOpacity={0.88} />
+          <path d="M0 -17 L6.5 7.5 L0 2.8 L-6.5 7.5 Z" fill={ISOM.black} />
+          <text y={20} fontSize={10} fontWeight={700} textAnchor="middle" fill={ISOM.black}>
+            N
+          </text>
+        </g>
       </g>
 
       {layout.show_desc && (
@@ -788,6 +797,7 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
 function Marginalia({ map }: { map: SheetData }) {
   const barMeters = Math.round(map.scale / 25); // always 40 mm = 200 units
   const by = map.height - 52;
+  const bodyRot = rotationOf(baseTransformOf(map));
   return (
     <g fontFamily="'Space Grotesk Variable', 'PingFang SC', sans-serif" pointerEvents="none">
       <g>
@@ -799,12 +809,16 @@ function Marginalia({ map }: { map: SheetData }) {
           {`1:${map.scale.toLocaleString()}  ·  等高距 ${map.contour_interval ?? 5} m`}
         </text>
       </g>
-      <g transform={`translate(${map.width - 60} 40)`}>
-        <circle r={24} fill="#fff" fillOpacity={0.88} />
-        <path d="M0 -18 L7 8 L0 3 L-7 8 Z" fill={ISOM.black} />
-        <text y={21} fontSize={10} fontWeight={700} textAnchor="middle" fill={ISOM.black}>
-          N
-        </text>
+      {/* North arrow (local v1.13): rotates with the map body like
+          the layout layer's arrow — never fixed to the paper. */}
+      <g transform={bodyRot ? `rotate(${bodyRot} ${map.width / 2} ${map.height / 2})` : undefined} data-testid="marginalia-north-arrow">
+        <g transform={`translate(${map.width - 60} 40)`}>
+          <circle r={24} fill="#fff" fillOpacity={0.88} />
+          <path d="M0 -18 L7 8 L0 3 L-7 8 Z" fill={ISOM.black} />
+          <text y={21} fontSize={10} fontWeight={700} textAnchor="middle" fill={ISOM.black}>
+            N
+          </text>
+        </g>
       </g>
       <g transform={`translate(28 ${by})`}>
         <rect x={-6} y={-20} width={226} height={44} fill="#fff" fillOpacity={0.88} />
@@ -887,8 +901,17 @@ export function MapLayers({ map, uid, interactive, hit, showCourse = true, showM
   const sorted = [...map.features].sort(
     (a, b) => (SYMBOL_BY_CODE[a.symbol]?.z ?? 50) - (SYMBOL_BY_CODE[b.symbol]?.z ?? 50),
   );
+  // Local v1.13: the magnetic north lines belong to the MAP BODY, not
+  // the paper (Lijian: 磁北线和指北箭头不应附着在纸上，应该和底图固定
+  // 在一起). They render in a group rotated by the stored map-body
+  // rotation about the sheet centre — the same pivot rotateMapBody
+  // and baseImageTransform use — so lines, base image, features and
+  // course always turn as one rigid body and the lines keep pointing
+  // to magnetic north. The grid is drawn oversize so a rotated sheet
+  // stays covered corner to corner (the sheet clip trims the excess).
+  const bodyRot = rotationOf(baseTransformOf(map));
   const northLines = [];
-  for (let x = 150; x < map.width; x += 150) northLines.push(x);
+  for (let x = 150 - Math.ceil(map.height / 150) * 150; x < map.width + map.height; x += 150) northLines.push(x);
   const whiteout = whiteoutStrokesOf(map);
   return (
     <g>
@@ -915,9 +938,11 @@ export function MapLayers({ map, uid, interactive, hit, showCourse = true, showM
             <FeatureShape f={f} uid={uid} hit={interactive ? hit : undefined} />
           </g>
         ))}
-        {northLines.map((x) => (
-          <line key={x} x1={x} y1={0} x2={x} y2={map.height} stroke={ISOM.blue} strokeWidth={0.5} opacity={0.55} pointerEvents="none" />
-        ))}
+        <g transform={bodyRot ? `rotate(${bodyRot} ${map.width / 2} ${map.height / 2})` : undefined} data-testid="north-lines">
+          {northLines.map((x) => (
+            <line key={x} x1={x} y1={-map.height} x2={x} y2={map.height * 2} stroke={ISOM.blue} strokeWidth={0.5} opacity={0.55} pointerEvents="none" />
+          ))}
+        </g>
         {showCourse && <CourseLayer controls={map.controls} interactive={interactive} />}
         {/* Whiteout brush (Phase I) — paint order is the contract:
             ALL map content (base image, features, labels, north lines,

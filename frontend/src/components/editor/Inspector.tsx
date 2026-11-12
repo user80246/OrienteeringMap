@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { controlNumbers, courseLengthMeters, formatDistance, U_PER_MM } from "@/lib/course";
 import { booleanOp, joinLines, smoothLinePoints, splitLineAt } from "@/lib/geometry";
-import { PAPERS, SCALES, SURVEY_GROUPS, SYMBOLS, SYMBOL_BY_CODE } from "@/lib/symbols";
+import { PAPERS, SCALES, SYMBOLS, SYMBOL_BY_CODE } from "@/lib/symbols";
 import type { Station } from "./StationStepper";
 import DescSymbolField from "./DescSymbolField";
 import { resizePaper, rescaleMapBody } from "@/lib/sheetOps";
@@ -838,63 +838,14 @@ export default function Inspector({
     </div>
   );
 
+  // Local v1.13: the station-2 survey overview block (intro text,
+  // per-group counts, surveyed tally, full feature list) is removed at
+  // Lijian's request — it duplicated what the canvas and the left
+  // selection dock already show. The panel keeps the base-opacity
+  // control; the field-photo panel renders below it as before.
   const surveyPanel = (
     <div className="space-y-3" data-testid="survey-panel">
-      <div>
-        <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Field survey</p>
-        <h3 className="font-heading text-base font-semibold">实勘修图</h3>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500">
-          从左侧符号库选符号，在图上补画实勘发现的新小路、人工标志物等；点选已有地物可改符号或删除。
-        </p>
-      </div>
       {baseOpacityBlock}
-      <dl className="space-y-1.5">
-        {SURVEY_GROUPS.map((g) => {
-          const n = doc.features.filter((f) => g.codes.includes(f.symbol)).length;
-          return (
-            <div key={g.key} className="flex items-center justify-between rounded-md bg-slate-50 px-2.5 py-1.5 text-xs">
-              <dt className="flex items-center gap-1.5 text-slate-600">
-                <span className="size-2 rounded-full" style={{ backgroundColor: g.color }} />
-                {g.name}
-              </dt>
-              <dd className="font-mono font-semibold text-slate-800">{n}</dd>
-            </div>
-          );
-        })}
-        <div className="flex items-center justify-between rounded-md bg-emerald-50 px-2.5 py-1.5 text-xs" data-testid="survey-surveyed-row">
-          <dt className="flex items-center gap-1.5 text-emerald-700">
-            <span className="size-2 rounded-full bg-emerald-500" />
-            已核勘
-          </dt>
-          <dd className="font-mono font-semibold text-emerald-800" data-testid="survey-surveyed-count">
-            {doc.features.filter((f) => f.surveyed === true).length} / {doc.features.length}
-          </dd>
-        </div>
-      </dl>
-      <div>
-        <p className="mb-1.5 text-xs font-medium text-slate-500">全部地物（{doc.features.length}）</p>
-        <ul className="max-h-64 space-y-0.5 overflow-y-auto pr-0.5">
-          {doc.features.map((f) => (
-            <li key={f.id}>
-              <button
-                type="button"
-                onClick={() => onSelect({ type: "feature", id: f.id })}
-                data-testid={`survey-feature-${f.id}`}
-                className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs text-slate-700 transition-colors hover:bg-slate-100"
-              >
-                <span className="truncate">{SYMBOL_BY_CODE[f.symbol]?.name ?? f.symbol}</span>
-                {f.surveyed === true && (
-                  <span className="shrink-0 text-[10px] font-semibold text-emerald-600" data-testid={`survey-feature-checked-${f.id}`}>
-                    ✓ 核勘
-                  </span>
-                )}
-                <span className="ml-auto font-mono text-[10px] text-slate-400">{SYMBOL_BY_CODE[f.symbol]?.isom}</span>
-              </button>
-            </li>
-          ))}
-          {doc.features.length === 0 && <li className="px-2 py-1 text-xs text-slate-400">还没有地物</li>}
-        </ul>
-      </div>
     </div>
   );
 
