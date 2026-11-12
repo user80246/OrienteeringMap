@@ -1,5 +1,6 @@
 import { useId, type Ref } from "react";
-import { IDENTITY_BASE_TRANSFORM, layoutOf, whiteoutStrokesOf, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
+import { placementQuad } from "@/lib/basePlacement";
+import { baseNaturalOf, IDENTITY_BASE_TRANSFORM, layoutOf, whiteoutStrokesOf, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
 import { ISOM, SYMBOL_BY_CODE } from "@/lib/symbols";
 import { controlNumbers, COURSE_RADIUS, courseLegs, courseLengthMeters, courseSequence, formatDistance, unitsToMeters } from "@/lib/course";
 import { cellSymbolId, cellTextValue, getIofSymbol } from "@/lib/iofDesc";
@@ -7,7 +8,8 @@ import IofSymbol from "@/components/IofSymbol";
 
 const SMOOTH = new Set([
   "contour", "index_contour", "form_line", "stream", "track", "footpath", "road", "lake", "marsh",
-  "open_land", "rough_open", "forest_slow", "forest_difficult", "vegetation_impassable", "stony_ground",
+  "open_land", "rough_open", "forest_runnable", "forest_slow", "undergrowth_slow", "forest_difficult",
+  "undergrowth_difficult", "vegetation_impassable", "stony_ground",
 ]);
 
 export function pathD(pts: Pt[], closed: boolean, smooth: boolean): string {
@@ -76,6 +78,18 @@ export function MapDefs({ uid }: { uid: string }) {
         <circle cx="1.6" cy="1.6" r="0.75" fill={ISOM.black} />
         <circle cx="4.9" cy="4.9" r="0.75" fill={ISOM.black} />
       </pattern>
+      {/* Undergrowth screens (ISOM 407/409, local v1.7): green
+          vertical stripes over white — 407 sparse, 409 denser. The
+          white tile shows through between stripes, exactly like the
+          printed screen over runnable ground. */}
+      <pattern id={`${uid}-ug1`} width="3.5" height="4" patternUnits="userSpaceOnUse">
+        <rect width="3.5" height="4" fill="#fff" />
+        <line x1="0.6" y1="0" x2="0.6" y2="4" stroke={ISOM.green2} strokeWidth="1.1" />
+      </pattern>
+      <pattern id={`${uid}-ug2`} width="2.2" height="4" patternUnits="userSpaceOnUse">
+        <rect width="2.2" height="4" fill="#fff" />
+        <line x1="0.55" y1="0" x2="0.55" y2="4" stroke={ISOM.green3} strokeWidth="1.1" />
+      </pattern>
     </defs>
   );
 }
@@ -108,6 +122,10 @@ const FENCE_BARBS = { spacing: 7.5, len: 2.5, w: 0.7 };
 const AREA_STYLE: Record<string, { fill: string; stroke?: string; w?: number }> = {
   open_land: { fill: ISOM.yellow },
   rough_open: { fill: ISOM.yellowLight },
+  // ISOM 405 (v1.7): runnable forest is WHITE on the sheet — the
+  // fill paints the claim "surveyed runnable forest floor" over
+  // whatever lay beneath, with no boundary line, per ISOM.
+  forest_runnable: { fill: "#FFFFFF" },
   forest_slow: { fill: ISOM.green1 },
   forest_difficult: { fill: ISOM.green2 },
   vegetation_impassable: { fill: ISOM.green3 },
@@ -255,6 +273,9 @@ export function FeatureShape({ f, uid, hit }: ShapeProps) {
     const d = pathD(f.points, true, smooth);
     if (f.symbol === "marsh" || f.symbol === "stony_ground") {
       return <path d={d} fill={`url(#${uid}-${f.symbol === "marsh" ? "marsh" : "stony"})`} />;
+    }
+    if (f.symbol === "undergrowth_slow" || f.symbol === "undergrowth_difficult") {
+      return <path d={d} fill={`url(#${uid}-${f.symbol === "undergrowth_slow" ? "ug1" : "ug2"})`} />;
     }
     const s = AREA_STYLE[f.symbol] ?? { fill: "#ccc" };
     return <path d={d} fill={s.fill} stroke={s.stroke ?? "none"} strokeWidth={s.w ?? 0} strokeLinejoin="round" />;
@@ -670,7 +691,7 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
           {title}
         </text>
         <text x={ta.x} y={ta.y + 30} fontSize={13.5} textAnchor="middle" fill="#444" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
-          {`比例尺 1:${map.scale.toLocaleString()} · 等高距 ${map.contour_interval ?? 5} m · 制图标准 ISOM 2017 · 说明标准 IOF 2018/2024`}
+          {`比例尺 1:${map.scale.toLocaleString()} · 等高距 ${map.contour_interval ?? 5} m · 制图标准 ISOM 2017 · 说明标准 IOF 2018/2024${map.declination !== null && map.declination !== undefined ? ` · 磁偏角 ${map.declination >= 0 ? "+" : ""}${map.declination.toFixed(1)}°` : ""}`}
         </text>
       </g>
       {/* Standalone organizer block (Phase J completion): rendered
@@ -818,10 +839,33 @@ export function baseTransformOf(map: SheetData): BaseTransform {
  */
 export function baseImageTransform(map: SheetData): string | undefined {
   const bt = baseTransformOf(map);
-  if (bt.dx === 0 && bt.dy === 0 && bt.scale === 1) return undefined;
+  const rot = bt.rotation ?? 0;
+  if (bt.dx === 0 && bt.dy === 0 && bt.scale === 1 && rot === 0) return undefined;
   const cx = map.width / 2;
   const cy = map.height / 2;
-  return `translate(${cx + bt.dx} ${cy + bt.dy}) scale(${bt.scale}) translate(${-cx} ${-cy})`;
+  const calib = `translate(${cx + bt.dx} ${cy + bt.dy}) scale(${bt.scale}) translate(${-cx} ${-cy})`;
+  // Map-body rotation (local v1.9): outermost, about the sheet
+  // centre — the same centre lib/sheetOps bakes the vector layers
+  // around, so image and vectors turn as one rigid body. Rotation
+  // is rigid: the rendered size (and thus the scale) never changes.
+  return rot === 0 ? calib : `rotate(${rot} ${cx} ${cy}) ${calib}`;
+}
+
+/**
+ * 图白 (local v1.9): the even-odd path that whitens everything
+ * outside the base image's placement quad — the sheet rect minus
+ * the (possibly rotated) underlay quad. Rendered in the whiteout
+ * paint slot (after all map content, before layout furniture), so
+ * the finished sheet's map body sits on clean white and furniture
+ * is never whitened. Needs the stored natural size; without it the
+ * quad cannot be computed and no mask is drawn.
+ */
+export function frameWhiteoutD(map: SheetData): string | null {
+  const nat = baseNaturalOf(map);
+  if (!map.base_image || !nat) return null;
+  const quad = placementQuad({ width: map.width, height: map.height }, baseTransformOf(map), nat);
+  const inner = quad.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ") + " Z";
+  return `M0 0 H${map.width} V${map.height} H0 Z ${inner}`;
 }
 
 interface LayersProps {
@@ -886,6 +930,9 @@ export function MapLayers({ map, uid, interactive, hit, showCourse = true, showM
             round dab (circle). The strokes are map state: every
             station, the layout preview, print and the PNG/SVG/PDF
             exports all render this same layer. */}
+        {layoutOf(map).frame_whiteout === true && frameWhiteoutD(map) && (
+          <path d={frameWhiteoutD(map)!} fill="#fff" fillRule="evenodd" pointerEvents="none" data-testid="frame-whiteout" />
+        )}
         {whiteout.length > 0 && (
           <g data-testid="whiteout-layer" pointerEvents="none">
             {whiteout.map((s, i) =>

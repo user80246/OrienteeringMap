@@ -28,22 +28,38 @@ print("pdfs rendered")
 EOF
 for n in 1 2 3 4; do pdftoppm -png -r 96 -singlefile "proof-station$n.pdf" "proof-station$n"; done
 "$WZ" - <<'EOF'
-# Station 2 composite (see header note): palette strip from the full
-# render; header + map + inspector from the no-palette render.
+# Station 2 composite (see header note): left-column strip from the
+# full render; header + map + inspector from the no-column render.
 import re
 from weasyprint import HTML, CSS
 from PIL import Image
 html = open("proof-station2.html").read()
-m = re.search(r'<aside[^>]*data-testid="symbol-palette"', html)
-end = html.index("</aside>", m.start()) + len("</aside>")
-nopal = html[:m.start()] + html[end:]
+# Excise the whole left column (rail + selection dock, marked
+# data-leftcol in prove-phase-j) with balanced-div scanning.
+start = html.index('<div data-leftcol="1"')
+depth = 0
+i = start
+while True:
+    nxt_open = html.find("<div", i)
+    nxt_close = html.find("</div>", i)
+    if nxt_close == -1:
+        raise SystemExit("unbalanced leftcol div")
+    if nxt_open != -1 and nxt_open < nxt_close:
+        depth += 1
+        i = nxt_open + 4
+    else:
+        depth -= 1
+        i = nxt_close + len("</div>")
+        if depth == 0:
+            break
+nopal = html[:start] + html[i:]
 extra = CSS(string="@page { size: 1560px 980px; margin: 0 } html,body{margin:0;padding:0}")
 HTML(string=nopal, base_url=".").render(stylesheets=[extra]).write_pdf("/tmp/st2-nopal.pdf")
 import subprocess
 subprocess.run(["pdftoppm", "-png", "-r", "96", "-singlefile", "/tmp/st2-nopal.pdf", "/tmp/st2-nopal"], check=True)
 full = Image.open("proof-station2.png")
 npimg = Image.open("/tmp/st2-nopal.png")
-W, H, HEAD, PALW = 1560, 980, 52, 208
+W, H, HEAD, PALW = 1560, 980, 52, 224
 out = Image.new("RGB", (W, H), (226, 232, 240))
 out.paste(npimg.crop((0, 0, W, HEAD)), (0, 0))
 out.paste(full.crop((0, HEAD, PALW, H)), (0, HEAD))

@@ -190,3 +190,803 @@ Phase J ⑤ 的口径说明留下的唯一缺口已补齐——Lijian 的原话�
 - **证明**：prove-phase-j 新增 ⑦ 共 1 项（套件 7→8 项）：锚点数值断言（{0.16,0.86} → (168, 1277.1)；null → credits 中心 (110, 1464)）、已定位渲染断言（org-block 标记/x/y/文案齐备且全图无「主办单位：」重复）、手柄位置分数与锚点同源（left 16% / top 86%，容差比对）、面板两态断言（已定位+重置按钮 / 跟随底部且无按钮）；null 路径断言 credits 原样、无 org-block —— 即「与 Phase J 输出一致」。全量复跑：`npm run build` 绿（tsc 零错误）；vitest 五文件 **44/44**；prove-desc-table ALL CHECKS PASSED；prove-phase-i-pixels 5/5。`proof-station4.png` 已按 WeasyPrint 同法重出（station4 夹具带 org_pos {0.16,0.86}）：目检面板 ② 节状态行与重置按钮版式干净；图纸上主办块在 WeasyPrint/cairosvg 下被白晕描边洗淡（paint-order 不支持，已知证明工具局限，与既往各期标题/credits 文字同），另以去晕测试副本光栅核实——10 个字形（离线无中文字体呈豆腐块）精确落在锚点 (168, 1277.1) 处，位置与文案无误，真实浏览器渲染不受影响。
 - **诚实边界**：主办块拖动交互未在真浏览器实跑（同前几期口径：tsc + 真实组件 SSR 断言 + 同源几何推定）；org_pos 锚点为块中心，文字宽度变化时块以中心为原点伸缩（与 title_pos 同语义）。
 - 改动文件：`backend/models/maps.py`、`frontend/src/lib/types.ts`、`frontend/src/components/MapSheet.tsx`（layoutOrgAnchor + LayoutLayer 主办块/credits 条件）、`frontend/src/components/editor/LayoutPreview.tsx`（org 手柄）、`frontend/src/components/editor/LayoutPanel.tsx`（位置状态 + 恢复默认位置）、`frontend/scripts/prove-phase-h.test.tsx` / `prove-phase-i.test.tsx` / `prove-phase-j.test.tsx`（夹具补 org_pos；phase-j 新增 ⑦ 断言 + station4 夹具带 org_pos），`frontend/scripts/proof-station4.html/png` 已再生成。未推送 GitHub。
+
+## 本地版 v1（2026-11-10，Windows 本地一键包 · 本地完成，未推送）
+
+Lijian 决定不再依赖 Emergent 部署（额度制约），改走本地包：与生成器包同规矩（双击 bat → 起服务 → 浏览器开本地地址）。产物 `~/workspace/OrienteeringMap-Editor-Local-v1.zip`（约 366 KB，51 个文件，解压后约 1 MB），包内 README = 本仓库 `README-LOCAL.md`（含本地版章节与实测结果）。
+
+- **数据层改造（操作面先行核查）**：全仓数据访问集中经 `lib/db.py` 的 `db` 对象，实际操作面仅 6 种、3 个集合——users（find_one/insert_one）、sessions（insert_one/find_one/delete_one）、maps（find_one/find+sort+to_list/insert_one/update_one($set)/delete_one/count_documents），全部平坦等值过滤 + 排除式投影。据此新增 `backend/lib/localdb.py`：Motor 接口兼容的 JSON 文件存储（每集合一个文件、内存驻留 + 每次写操作原子落盘、datetime 标签编解码保证会话过期比较语义与 Mongo 一致、insert_one 按 pymongo 口径给调用方 dict 回填 _id）。
+- **开关**：`backend/lib/db.py` 重构为双分支——`ORIMAP_LOCAL=1` 走 LocalDB/LocalClient（ensure_indexes 空转、motor/pymongo 不再导入）；开关关闭时 Mongo 分支代码逐字保留、行为不变（已核对：无开关导入仍走 Mongo 分支）。数据目录：`ORIMAP_DATA_DIR` 环境变量，未设时默认 backend 同级 `data/`。备份口径 = 拷 data/ 目录。
+- **单进程单端口**：`backend/server.py` 两处本地模式增补（均以 ORIMAP_LOCAL 为门）——lifespan 启动时跑一次 `seed.main()`（幂等：首启建演示账号 + 示例图，其后跳过）；API 路由之后注册 SPA 回退（真实文件直出、前端深链接回 index.html、/api 未命中仍 404、路径解析防穿越）。新增 `backend/run_local.py`：设 ORIMAP_LOCAL/ORIMAP_DATA_DIR/ORIMAP_FRONTEND_DIST 默认值、横幅打印「定向地图编辑器 · 本地版 v1 / http://localhost:25117 / 演示账号」、uvicorn 监听 127.0.0.1:**25117**。前端dist 定位有四级回退（env → 仓库 frontend/dist → 包内 frontend-dist 两处），仓库内直跑亦可。
+- **演示账号**：沿用 seed.py 口径 demo@omap.cn / demo1234 + 示例图「示例 · 镜湖公园短距离」（28 地物 / 7 检查点）。
+- **启动脚本与依赖**：根目录 `start_editor.bat`（与生成器 v6.17 的 bat 同构：查 import → 缺了 pip install → 跑入口 → pause）。依赖精简为 `backend/requirements-local.txt` 5 个包（fastapi/uvicorn/python-dotenv/pydantic/email-validator，与后端真实 import 集合核对一致——密码哈希走 hashlib、会话走 Cookie，均不依赖 requirements.txt 里的 passlib/pyjwt/motor 等）。
+- **包构成**：start_editor.bat、README.md、backend/（server.py/seed.py/run_local.py/requirements-local.txt + lib/models/routers 源码，无 tests/pytest.ini/__pycache__）、frontend-dist/（npm run build 产物）、data/（仅说明 txt，首启自动生成三 json）。不含 node_modules。
+- **实测（Linux 本机，专用 venv + 从组装好的包与最终 zip 各实跑一轮）**：localdb 单元自测（全操作 + datetime 往返 + 跨实例重读）全过；前端 `npm run build` 绿；HTTP 15 项全过——首页 200、/api/ 200、/login 深链回退 200、/api/nope 404、JS 产物 200、错密码 401、演示登录 200、/me 正确、示例图在列、建图 201 且 whiteout_strokes + layout 的 desc_pos/title_pos/org_pos 逐字往返、整图 PUT 后 desc_pos 移动/org_pos 置空/第二笔刷白往返一致；重启持久化——停服同目录重启后登录照旧、图数仍 2（种子未重复）、测试图 Phase I/J 字段全保留；最终 zip 解压到新目录冷启动再验一轮（首页 200、登录 200、示例图自动种子、data 三文件在包内生成）。
+- **诚实边界**：Windows 真机双击 bat 未实跑（本机为 Linux；bat 与生成器包同写法，入口与服务本体已在 Linux 按同一路径实跑）；本地模式的指针交互未在真实浏览器逐项点测（与在线版共用同一前端构建产物，沿用 Phase I/J 组件级证明口径）；本地存储为整集合 JSON 写穿，底图 data URL 很大且图多时单次保存写盘量随 maps.json 体积增长——个人单机使用量下无感，未做分片优化。
+- 改动文件：新增 `backend/lib/localdb.py`、`backend/run_local.py`、`backend/requirements-local.txt`、`start_editor.bat`、`README-LOCAL.md`；修改 `backend/lib/db.py`（双分支重构，Mongo 分支原样）、`backend/server.py`（本地模式种子 + 静态伺服）。未推送 GitHub。
+
+---
+
+# 版式调整（左下编辑栏）（2026-11-10，Finch，本地完成，未推送）
+
+Lijian 实机跑起本地包 v1 后拍屏标注：线路设计工位里选中检查点时右侧是
+检查点编辑栏、把说明表顶掉。原话：「把右侧的选择栏放在左下部分，红色箭头指
+的位置。空出来的位置，随着输入自动产生检查点说明表。」
+
+## 做法（Inspector 拆分，编辑体只写一份）
+
+- `components/editor/Inspector.tsx`：地物/检查点两套编辑体抽成内部组件
+  `SelectionEditor`（字段、Phase G 符号点选、删除按钮与原版逐项一致，只是换了
+  容器）；新导出 `SelectionDock` 供左栏下段使用（testid `selection-dock`，
+  未选中/选中已失效时只渲染一行提示 `selection-dock-hint`）。
+- 右栏 Inspector 改为按工位路由：工位 1 不变（仍是唯一在右栏显示编辑体的工位）；
+  工位 2 **恒定**实勘总览；工位 3 **恒定**紧凑说明表面板——选中检查点编辑时
+  不再被顶掉。说明表本就是从 doc 状态派生渲染，编辑写入同一状态即实时同步
+  （断言锁住，见证明 ③）。
+- `pages/Editor.tsx`：工位 2/3 左栏改为纵向分段（上=符号库/工具栏，下=编辑坞），
+  编辑坞 `max-h-[55%]`、内部独立滚动；未选中时只剩一行提示不占高。工具提示
+  文案同步改为「在左下方编辑，右侧说明表随输入自动更新」。
+- 左栏宽度：实勘 208→224、线路 176→224（统一 `w-56`，两个变体的
+  SymbolPalette 与编辑坞同宽）；右栏维持 228 未动。地图让位原则不变。
+
+## 证明（frontend/scripts/）
+
+- 新增 `prove-layout-shift.test.tsx` 5 断言：①工位 3 选中检查点时编辑坞含
+  完整编辑体（编号/C–H 符号点选/F 尺寸/删除）且位于左栏符号库之下、右栏
+  Inspector 只剩说明表面板；②实时同步——示例图 33 号点 D 列由「巨石 2.4」
+  改为「壕沟 2.10」后，说明表该行 D 格变 2.10 且不再有 2.4（按行断言，34 号
+  点同为巨石故不能全表断言）；③工位 2 选中地物时右栏总览常驻、编辑体在坞内；
+  ④未选中坞收起为一行提示；⑤工位 1 编辑体仍在右栏。
+- `prove-phase-j.test.tsx` 更新：密度断言改左栏 224（右栏 228 不变）；四工位
+  证明页按新结构合成（工位 2/3 左栏=符号库+编辑坞纵向列，工位 3 以选中首个
+  检查点的状态出图）。`prove-phase-j-shots.sh` 工位 2 两段合成改整栏切除、
+  栏宽 224。
+- 目检 `proof-station3.png`：左上线路工具、左下「检查点 1」编辑体（编号 31、
+  C–H 齐全）、右侧说明表常驻且第 1 行高亮——两边同屏，符合标注要求。
+  已知渲染差异（WeasyPrint flex 近似，非浏览器实况）：工位 3 图中编辑坞字段
+  间距被纵向拉伸；工位 2 图中左下提示文字与符号栏末行轻微重叠。真实浏览器
+  里编辑坞贴栏底、间距为组件设定值。
+- 全量：vitest 55/55（7 文件）、prove-desc-table 全过、Phase I 像素全过、
+  `npm run build` 通过。
+
+---
+
+# 文件保存/打开（四工位常驻）（2026-11-10，Finch，本地完成，未推送）
+
+Lijian 15:04 追加：「四个步骤每一步都可以保存文件，以备在此功能区再次打开
+此文件进行修改读写。」
+
+## 做法
+
+- 顶栏在「打印出图」左侧新增「保存文件」「打开文件」两钮（四工位常驻，
+  testid `save-file-button` / `open-file-button` / 隐藏的 `open-file-input`）。
+- **保存**（`lib/fileIo.ts`）：整份文档序列化为 `{地图名}.orimap.json` 下载——
+  地物/检查点（含 *_sym 符号编号）/刷白笔迹/版面布局（含 title/desc/org 三处
+  拖放位置与赞助）/base_transform/底图本身全量字段，不含 owner/时间戳等
+  服务端字段。文件名做非法字符清洗。
+- **打开**：读文件 → 前端先行校验（`parseMapFile`：非 JSON、缺名称、缺
+  features/controls、关键数值字段非数字 → 中文报错、零请求、不建图）→
+  后端模型校验导入。注意 `MapCreate` 本就不收 features/controls/base_image，
+  故导入走三段：POST /maps（名称/比例尺/纸面/等高距 + base_transform/layout/
+  whiteout 一并）→ PUT /maps/{id}（地物/检查点等 MapUpdate 全集）→
+  PUT base-image（文件带底图时）；任一段失败 DELETE 回滚半成品。后端 422 时
+  优先展示其 detail 里的首条错误（如 loc+msg）拼成中文提示。
+- **工位恢复**：当前工位持久化 sessionStorage（`lib/stationStore.ts`，
+  key `orimap:station`，工位 state 以它初始化、切换即写回）；导入成功后
+  navigate 到新图，Editor 重新挂载即落在同一工位继续编辑，读写照常走现有
+  自动保存。重名不阻断（图库原行为）。
+- 前端 `MapCreate` 类型补齐可选 base_transform/layout/whiteout_strokes
+  （后端模型早已支持，前端类型缺失而已；lib/api.ts 未改）。
+
+## 证明
+
+- `prove-file-io.test.tsx` 6 断言：导出字段全集（14 个可编辑字段逐一在场、
+  服务端字段不在场）；serialize→parse 往返无损（whiteout 两笔、layout 三个
+  pos、base_transform、33 号点 d_sym=2.10 逐项深等）；带底图时 baseImage
+  正确分流；文件名清洗；坏文件 7 种报错路径全中文；stationStore 存读往返
+  与坏值回落工位 1。
+- `prove-file-io.py`（本地后端 venv 实跑）：同一字段集喂真实 pydantic
+  MapCreate/MapUpdate/BaseImageIn/MapOut 往返无损（点位元组/列表已归一比较；
+  controls/features 为"文件已有字段不丢不改"，模型补默认值不算丢）；
+  5 种坏内容（刷白半径 0、layout 坐标越界、伪造 kind、比例尺过小、空名）
+  全部被模型拒绝。
+- 冷启动包 HTTP 实测（见下节）：导入三段链全剧本 + 坏 PUT 422 + DELETE
+  回滚，全部通过。
+
+## 本地包 v1.1
+
+- 沿 v1 组装：stage 目录 → `~/workspace/OrienteeringMap-Editor-Local-v1.1.zip`
+  （345,334 字节；根文件夹 OrienteeringMap-Editor-Local-v1.1/；本次剔除了
+  v1 误入包的 __pycache__）。`run_local.py` 版本横幅升「本地版 v1.1」；
+  包内 README 新增 v1.1 版式说明与保存/打开用法、冒烟结果。
+- 冷启动冒烟（解压新目录、本地 venv 起服务）：首页 200、演示登录 200、
+  示例图在列（28 地物/7 检查点）；导入链 HTTP 实测：POST 建图 201 →
+  PUT 200 → base-image 200 → GET 读回逐字段无损（layout org_pos、刷白半径
+  55、base_transform、d_sym 2.10、底图 data URL）；坏 PUT 返回 422、
+  DELETE 后 GET 404。
+- **本轮未推 GitHub**（按任务口径；留待 Lijian 在真机验收版式与文件功能后
+  再决定推送时机）。
+
+## 边界与已知问题（本两轮）
+
+- 未做真实浏览器点击实跑：工位恢复、文件下载/选择器、拖拽编辑的浏览器行为
+  由静态证明 + HTTP 剧本 + 状态逻辑覆盖，未在真浏览器点验；Windows
+  start_editor.bat 本轮同样未在真 Windows 验（v1.1 沿用 v1 同一份 bat，
+  而 v1 已被 Lijian 真机双击跑起——15:03 拍屏即本地包运行画面）。
+- 顺带发现（本轮未动，属既有行为）：`MapUpdate` 后端模型与 Editor 的
+  `toUpdate` 都不含 width/height——图面设定里改纸面尺寸只存本地草稿，
+  刷新后会回到建图时的值；如需修，属单独一项小改。
+  **→ 已在 Phase K0 修复（见下节）。**
+
+---
+
+# Phase K：外部评审四条落地（2026-11-10，Finch，本地完成，未推送）
+
+背景：Lijian 批准外部评审四条全部排期（强对象编辑 / 跨工位共享状态 +
+核勘状态 / 磁偏角建模 / 打印预检），其中磁偏角按 Finch 推荐补进。
+第 2 条的「四工位共享一份数据」现状本就成立（单一 MapDoc），本期补的是
+核勘状态与版本历史两个真缺口。实现顺序 K0→K3，每期全量证明 + 构建过闸
+后才进下一期。新增纯函数库 `frontend/src/lib/geometry.ts`（吸附、插点、
+线手术、布尔）、`lib/versions.ts`（差异摘要）、`lib/preflight.ts`（预检）。
+
+## K0 纸张宽高持久化
+
+- 后端 `MapUpdate` 补 `width/height`（必填，gt=0/le=5000）；前端
+  `MapUpdate` 类型、`Editor.toUpdate`、`fileIo.parseMapFile` 的 update 体
+  同步补上。`prove-file-io.py` 新增 4b 回归：建图 A4 横向 → PUT 改纵向
+  → MapOut 读回仍为纵向；`prove-file-io.test.tsx` 的无损断言同步纳入
+  width/height。
+
+## K1 编辑基础 + 核勘状态
+
+- **节点编辑**（实勘工位左栏新工具，快捷键 N，testid tool-nodes）：
+  点选线/面后，点边线在最近段投影处插入节点（`insertVertexAt`，面含
+  闭合段）；点节点（按下未拖动 <3px 判定为点击）删除节点，守护线 ≥2、
+  面 ≥3，触限 toast 提示；拖动节点即既有 vertex 拖动，纳入此模式
+  （select 模式行为不变；为支持点击判定，vertex 拖动加了 3px 起拖阈值，
+  微抖不再误改）。编辑坞仍在左下、按选中对象自动切换，无改动。
+- **吸附**（`snapPoint`）：节点拖动与新画地物落点吸附到附近地物的
+  节点/边线投影，阈值 8 屏幕 px（按当前缩放换算），左栏开关默认开
+  （testid snap-toggle）；拖动命中时图上画橙色圈（testid snap-hint）。
+  自由手绘的流式落点、整对象拖动、检查点落点不吸附（密度/语义不合）。
+- **核勘状态**：`Feature.surveyed`（后端 bool 默认 False；前端可选字段，
+  旧文档/旧文件无此键即未核勘）；编辑坞勾选「已核勘」；实勘总览新增
+  「已核勘 n / 总数」行（testid survey-surveyed-count）与清单 ✓ 标记；
+  文件格式原样透传（往返证明覆盖）。
+
+## K2 线编辑 + 多选
+
+- 线手术（`geometry.ts`，等高线等线类同用）：选中线后左下编辑区出
+  「线编辑」块——按节点序号**拆分**（`splitLineAt`，两半共享连接点、
+  端点序号被拒）；**一键平滑**（Chaikin：≤10 点 2 遍、更多 1 遍，
+  节点数 n→≤4n，端点保持）。**连接**在批量面板：正好两条线时出现，
+  `joinLines` 试四种端点配对（含反向），容差 30 单位，连接点只留一份，
+  核勘取两者 AND。
+- 多选（纯 UI 状态，永不入文档）：Shift+点选切换成员、Shift+拖动框选
+  （包围盒相交判定），画布成员描边（testid multi-outline/box-select-rect）；
+  左下编辑坞 ≥2 成员时切批量面板：批量换符号（**仅同类**，跳过数 toast
+  明示）、批量设核勘、批量删除；Delete 键对多选整组生效（一次历史步）。
+  切工位/切工具/撤销重做都会清选择集。
+
+## K3 布尔 + 版本 + 预检 + 磁偏角
+
+- **面布尔**（`booleanOp`，Greiner–Hormann）：正好选中两个面时批量面板
+  出「合并 A∪B / 相减 A−B」（A = 最后点选的主体）。**库选型**：离线 yarn
+  镜像无多边形裁剪库（polygon-clipping/martinez/clipper/jsts/turf 均无），
+  按项目既有纪律（Phase C 手写 PDF 同理）自研并明示边界：仅简单多边形
+  （无自交、无孔）；输入先校验——自交、相邻重合节点、零面积、**顶点落
+  在对方边上/共用顶点/共线重叠边**一律拒绝并给中文原因；B 完全在 A 内
+  的相减会成孔洞 → 拒绝并说明；结果逐环自交复检，退化即整体取消、
+  绝不静默出错。证明用面积+顶点断言覆盖：重叠方形并/差、方向无关、
+  不相交、包含、一刀两断（差集两环）、领结自交拒绝、顶点压边拒绝。
+  结果面继承 A 的符号、置于 A 原绘图序位置，核勘取 AND。
+- **版本快照**：文档加 `versions`（后端 `MapVersion/MapSnapshot` 模型，
+  MapUpdate/MapOut 携带，MapCreate 不带、新图为空列表）；顶栏「版本」
+  弹层：备注输入 + 存为版本（上限 10，FIFO）、每版显示与当前的差异
+  摘要（`diffSummary`：地物/检查点增删改计数 + 改动对象名称（上限 8 条）
+  + 设置变更项）；恢复任一版前自动把当前存为版本防丢。**差异只有计数
+  与名称摘要，不做图形叠加对比**（如实口径）。版本不随 .orimap.json
+  文件走（是图库内工作历史，不是地图内容）。
+- **打印预检**（`preflight`）：顶栏打印按钮旁徽标三档（可正式出图/
+  有待完善/草稿级），点开清单：比例尺/纸张、检查点代码（≥31、无重复，
+  与线路工具同一口径）、每点 D 列特征、未核勘地物数、版面赛事名。
+  **只提示、永不拦截**——打印按钮的 onClick 未动。生成器侧的线路审计
+  未搬入（不重复造）。
+- **磁偏角**：`declination`（后端 Create/Update/Out 均 Optional[float]
+  -180..180；前端类型/文件格式第 15 字段同步）；图面设定加数字输入
+  （清空即未填）；成品图标题副行在已填时注记「磁偏角 +15.0°」。
+  **编辑器无地理参考，此字段纯元数据，不做任何几何旋转**（磁北建模在
+  生成器侧）。评审第 3 条同时提的磁北线颜色/线宽/间距设置属生成器
+  职责，编辑器无磁北线可设——此点如实记录，不在本期范围。
+
+## 证明（全量，收尾复跑）
+
+- vitest 全量 **86/86**（8 文件；含新增 prove-phase-k 31 项与两处旧断言
+  口径更新：prove-phase-j 目录计数排除模式按钮 nodes、prove-file-io
+  字段清单 14→15 并纳入 declination/纸张断言）。
+- 后端 `prove-file-io.py`：往返无损 + K0 纸张回归 + K1 surveyed +
+  K3 declination/versions 往返与旧文档兼容 + 8 种坏内容拒绝。
+- `prove-desc-table.mts` ALL CHECKS PASSED；`prove-phase-i-pixels.py`
+  ALL PIXEL CHECKS PASSED；`npm run build`（tsc -b && vite build）通过。
+- 工位截图重出目检：proof-station2 左栏「节点编辑/对象吸附」在位、
+  右栏「已核勘 0 / 28」行在位；proof-station3 无变化无回归。
+
+## 本地包 v1.2
+
+- stage 组装 → `~/workspace/OrienteeringMap-Editor-Local-v1.2.zip`
+  （391,247 字节，51 文件；data 只含占位说明，首启自建演示数据）。
+  `run_local.py` 横幅升「本地版 v1.2」，包内 README 新增 v1.2 更新节。
+- 冷启动冒烟（stage 目录、本地 venv 实跑）：横幅 v1.2、首页 200、
+  演示登录 200、示例图在列（28 地物/7 检查点）；新字段 API 往返：
+  纸张 1050×1485→1485×1050 PUT 后读回不变、declination=15.0、
+  首地物 surveyed=true、versions[1 条带完整快照] 全部逐字读回。
+- **本轮未推 GitHub**（按任务口径）。
+
+## 边界与已知问题（Phase K）
+
+- **未做真实浏览器点击实跑**：节点点选/删除的指针分发、多选框选拖动、
+  布尔/连接按钮、版本恢复、预检弹层均为组件 SSR 断言 + 纯函数证明 +
+  API 往返覆盖，指针路径与既有已验证工具共用同一分发代码；本机无
+  headless 浏览器，未逐项点测。Windows start_editor.bat 沿 v1.1 已在
+  Lijian 真机验证过的同一路径，本轮未重复实跑。
+- 布尔稳健性边界（已在代码与 UI 文案明示）：共线重叠边即使只部分
+  重叠也整单拒绝（保守）；结果环保留原顶点，可能含共线冗余点，
+  不影响渲染与后续编辑；超大环（数千节点）为 O(n²) 校验，未做性能
+  优化（地图面地物节点量级下无感）。
+- 版本差异摘要深度：按对象 id 比对增删改 + 设置项清单；不比较底图
+  像素、不做几何形变高亮；恢复版本时底图图片本身不在快照内（底图
+  不属于可编辑内容快照，恢复不换底图——如实口径）。
+- 吸附提示圈只在节点拖动时出现；新画落点吸附无预览圈（落点即结果，
+  可见）。框选为包围盒相交判定：长线斜穿框外但包围盒入框会被选入，
+  属宽松口径（宁多选可 Shift 点掉），已在 AUDIT 明示。
+
+## 本地版 v1.3 —— 打开就是四工位编辑界面（2026-11-10 晚）
+
+需求（用户原话）：「我希望现在打开就是四步骤界面」——双击启动、浏览器打开后
+直接落到四工位编辑界面，不要先过登录页和地图列表页。端口仍 25117。
+打包 `~/workspace/OrienteeringMap-Editor-Local-v1.3.zip`（结构与 v1.2 同，
+另剔除了 v1.2 误含的 `__pycache__` 编译缓存 14 项，运行时自动再生、无影响）；
+**未推送 GitHub**。
+
+### 实现
+
+- **后端自动登录（仅本地模式）**：`routers/auth.py` 的 `GET /auth/me` 改为直接
+  取 Request/Response：先走原 `get_current_user`；抛 401 时——非本地模式原样
+  上抛（行为逐字不变）；本地模式（`lib.db.LOCAL_MODE`，即 `ORIMAP_LOCAL=1`）则
+  查种子演示账号（`seed.DEMO_EMAIL`，常量单一来源、import 无环已实测），
+  经原 `start_session` 签发 httpOnly 会话 cookie 后返回该用户。已有任何有效
+  会话优先，不会被顶成演示账号；register/login/logout 三个端点未动。
+  响应模型新增 `MeOut(UserPublic) + local_mode: bool = False`（`models/auth.py`）
+  ——这是前端判断本地模式的**唯一信号**，不靠猜 URL。
+- **前端直达**：`pages/Landing.tsx` 在 `me.local_mode` 为真时进入重定向分支：
+  拉地图列表（query 仅本地模式 enabled）→ `<Navigate replace>` 到
+  `lib/directTarget.ts` 的纯函数决策：localStorage 记录的上次图（`lib/lastMapStore.ts`，
+  key `orimap:lastMap`；打开任一地图时由 Editor 加载副作用写入）还在 → 它；
+  否则列表首位（GET /maps 按 updated_at 降序 = 最近编辑；首启即示例图）；
+  列表为空 → 落 `/maps`。列表未到时是中性加载圈（testid local-direct-loading），
+  列表请求出错时落 `/maps`。非本地时 Landing 渲染与旧版逐字一致（含 nav 分支）。
+  落地工位 = stationStore 既有记录（Editor 初始 state 读 loadStation，未改其实现）。
+- **回得去**：Editor 顶栏返回键由纯图标改为 `size="sm"` + 文字「**全部地图**」
+  （aria-label 同步，testid editor-back-button 不变，goBack 行为不变：先按需
+  保存再 navigate("/maps")，导入文件的「停留在当前工位打开」逻辑不受影响）。
+  Dashboard 在本地模式隐藏「退出」按钮（退出后 /me 会立即自动登录弹回，留着
+  只会误导）；在线模式照常显示。
+- **版本与说明**：`run_local.py` VERSION → 「本地版 v1.3」，横幅加一行
+  「打开即自动登录、直达上次编辑的地图（四工位界面），无需输账号」；
+  README-LOCAL.md 升 v1.3（用法第 3/4 步改写、差异表、v1.3 更新与实测结果）。
+
+### 在线/Mongo 模式零变化的论证
+
+- 后端：自动登录分支被 `LOCAL_MODE`（环境变量派生、模块级常量）整体门控；
+  非本地时 `except HTTPException` 的第一句就是原样 `raise`，register/login/
+  logout 与 `get_current_user` 本体零改动；MeOut 只是给 /me 响应多带一个
+  默认 False 的字段（在线恒 False），UserPublic 形状不变。
+- 前端：重定向分支以 `me.data?.local_mode` 为唯一开关；该字段在线不存在/为假，
+  分支不进入、maps 查询 enabled=false 不发请求，Landing/Dashboard/Editor 的
+  在线渲染路径与旧版一致（Dashboard 退出按钮仅在 local_mode 为真时隐藏）。
+- 实测对照：真 motor/pymongo 环境（临时 venv、dummy MONGO_URL、不设
+  ORIMAP_LOCAL）起服：无 cookie 的 GET /api/auth/me 与 GET /api/maps 均 401，
+  与改版前一致（401 在触碰数据库之前由会话校验抛出，故无需真 Mongo 即可证明门不变）。
+
+### 验收实测
+
+- vitest 全量 **98/98**（原 86 + 新 `scripts/prove-local-direct.test.tsx` 12 项：
+  directTarget 全分支、lastMapStore 往返/空 id/抛错存储、Landing 本地重定向与
+  加载门 SSR 断言、在线分支原样渲染断言）；`npm run build` 绿；
+  prove-file-io.py、prove-desc-table.mts、prove-phase-i-pixels.py 复跑全过。
+- 后端 HTTP 全剧本 `scripts/prove-local-direct.py` **24/24**：本地模式无 cookie
+  /me → 200 + local_mode true + 演示账号 + Set-Cookie；示例图 28/7；地图
+  POST 201 / GET / PUT 改名往返 / DELETE 200 / 再 GET 404；第二个无 cookie
+  客户端再次自动登录且最近编辑图排首位；错密码 401、真实登录 200；退出后弹回；
+  SPA 首页与 /maps/<id> 深链接 200。对照组在线模式 401×2 + 无 local_mode 授予。
+- **最终 zip 冷启动冒烟**：解压到全新目录（data/ 仅占位 txt）→ 以包内
+  `run_local.py` 起服（横幅 v1.3）→ 全新 cookie jar 序列 7/7：GET / 200 →
+  /auth/me 200 自动登录 → 列表含示例图 → 直达目标图全文 200（28/7）→
+  /maps/<id> 深链接 200；data/ 内 users/maps/sessions.json 已在包内生成。
+- proof-station2 已重出目检：步进器、左栏节点编辑/对象吸附、右栏实勘总览
+  （已核勘 0/28）构成无回归。
+
+### 诚实边界
+
+- **自动登录只适用于单机单用户**：能打开本机 25117 端口者即等同演示账号
+  本人；服务只听 127.0.0.1。若用户日后在本地注册了第二个账号，其图不会成为
+  自动登录的落点（自动登录恒为演示账号；已登录的第二账号会话优先、不受影响）。
+- 工位恢复沿用 stationStore 既有设计：**sessionStorage（会话级）**——同一
+  浏览器会话内回到上次工位；浏览器完全重启后工位回到第 1 工位（图仍直达
+  上次那张，图 id 在 localStorage 里是持久的）。这是 stationStore 文件头
+  明示的既有口径，本版未改动；若日后要跨重启也恢复工位，改一行存储介质即可。
+- 本地模式「退出」语义即「立刻被自动登录弹回」，已实测并在 README 写明；
+  故 Dashboard 隐藏该按钮、Landing 不再是本地入口。
+- 浏览器端跳转本体（首页 → 编辑页 → 工位恢复）未在真实浏览器点击实测
+  （本机无 headless 浏览器）：数据链逐段由 HTTP 实测 + SSR 断言 + 纯函数
+  单测覆盖，跳转本体是 react-router 的声明式 `<Navigate>` 与既有
+  loadStation 初始 state（v1.1 已实机验证过同一路径）。
+- 换包口径（与前版相同）：新文件夹解压 → 把旧包 data/ 整个拷入 → 双击
+  start_editor.bat；他的 20261113 若是最近编辑/上次打开的图，即为直达落点；
+  浏览器与旧版同源（localhost:25117），同浏览器的会话与 lastMap 记录天然延续。
+
+## 本地版 v1.4 —— 回程自动对齐（2026-11-10 晚，本地完成，未推送）
+
+需求（用户已批准）：工作流「生成底图 → 编辑器实勘 → 导出 .omap → OOM 精修 →
+OOM 导出图片回编辑器当底图 → 线路设计」中，回程图片此前要手拖配准；本版一键
+自动对齐。打包 `~/workspace/OrienteeringMap-Editor-Local-v1.4.zip`（363,018 字节，
+37 文件，结构同 v1.3、data 首启干净）；端口仍 25117；**未推送 GitHub**。
+
+### 变换语义（先行摸清，Phase D 定版口径的复述与固化）
+
+- 渲染本体（MapSheet.tsx）：底图 `<image>` 占满全纸面 + `preserveAspectRatio=
+  "xMidYMid meet"`（即恒等变换下底图 = meet 拟合居中矩形，只由宽高比决定），
+  外层 `<g>` 再施加 `baseImageTransform` = T(dx, dy) ∘ S(scale 绕图纸中心)，
+  序列化为 `translate(cx+dx cy+dy) scale(s) translate(-cx -cy)`。
+- 落位矩形（图纸坐标，应用内部单位，U_PER_MM = 5 单位/mm）：meet 拟合
+  fit = min(W/nw, H/nh)、w0/h0/x0/y0 居中，再 x = cx + (x0−cx)·s + dx、
+  y 同理、w = w0·s、h = h0·s——与 Editor 原 baseFrame 内联公式逐项一致。
+
+### 实现（纯前端文档逻辑，后端零改动、零新字段）
+
+- **新增纯函数库 `frontend/src/lib/basePlacement.ts`**：`meetFitRect`（恒等落位）、
+  `basePlacementRect`（现底图落位 = meet + 变换）、`transformForPlacement`
+  （逆运算：给定目标左上角 + 宽度解出 {dx, dy, scale}，等比缩放构造上保证
+  高度恒随图片宽高比、**不存在非等比拉伸的代码路径**）、`planBaseReturn`
+  （三分支计划，见下）。Editor 的 baseFrame 已改为调用 `basePlacementRect`，
+  校准框与规划器共用同一公式、永不漂移。
+- **入口**：Inspector 工位 1 底图面板新增「回程对齐：导入 OOM 精修图」
+  （testid base-return-align-button / base-return-file-input；有底图时在
+  「更换/移除」下方并附说明，无底图时在上传区下方并注明回落口径），新 prop
+  `onReturnAlignBase`（Editor 传入，既有证明的 Inspector 调用点已同步补桩）。
+- **流程**（Editor `returnAlignBase` mutation）：先本地算计划再上传——
+  fileToDataUrl 压缩 → 载入新图取其（存储态）自然尺寸 → 文档有旧底图时载入
+  旧图自然尺寸并以现行 base_transform 算旧落位矩形 → planBaseReturn 出计划；
+  计划 scale 越界（后端上限 20）或图片载入失败则在上传前中止、旧图不动。
+  上传走既有 `PUT /maps/{id}/base-image` 端点；成功后一次 replaceDoc 同时写入
+  新底图与计划变换，变换经既有 1.2 秒防抖自动保存（toUpdate 携带 base_transform）
+  持久化——与任务口径「走现有自动保存通道」一致。文件保存/打开（.orimap.json）
+  字段集本就含 base_image/base_transform，往返不回归（prove-file-io 复跑覆盖）。
+- **三分支口径**（planBaseReturn）：① inherit——新图宽高比与旧落位矩形相差
+  ≤1%：新图精确继承旧矩形（左上 + 宽高全等，逆运算往返断言锁定）；② width-anchor
+  ——相差 >1%：按旧矩形**宽度对齐、左上角锚定**，高度随新图宽高比（绝不拉伸），
+  toast 警告「新图宽高比与原底图不同（可能在 OOM 里被裁过）：已按宽度对齐、
+  左上角锚定，请检查边缘是否对齐」；③ fallback——文档无旧底图：新图按**纸面
+  宽度**放入、垂直居中（高图会上下溢出纸面而非缩进，口径明确），toast 注明。
+  inherit/fallback 为 success toast。导入后拖动/缩放微调、透明度等走原有路径。
+
+### 验收实测
+
+- vitest 全量 **117/117**（原 98 + 新 `scripts/prove-return-align.test.tsx` 19 项：
+  meet 三态 + 仅宽高比相关性 + 退化尺寸拒绝；落位变换数值断言 + 与渲染器
+  transform 字符串口径对照；逆变换四组往返；inherit 精确继承（同宽高比异像素）、
+  0.5% 判一致、2%/33% 走 width-anchor（x/y/w 等于旧矩形、h 随新宽高比且渲染
+  宽高比恒等于图片宽高比）；fallback 全宽居中 + 高图对称溢出；Inspector 两态
+  SSR 入口与文案断言）。`npm run build` 绿（tsc 零错误；chunk 警告为既有状态）。
+- 既有证明复跑全过：prove-desc-table ALL CHECKS PASSED、prove-phase-i-pixels
+  ALL PIXEL CHECKS PASSED、prove-file-io.py 后端模型往返 OK。
+- **冷启动冒烟 10/10**（脚本对最终 zip 解压副本实跑；先在 stage 副本跑通、
+  修正一处断言针脚自身的空格 bug 后对最终 zip 复跑全过）：横幅 v1.4、首页 200、
+  自动登录 + 示例图 28/7、建图 201 → PUT 旧底图 → 整图 PUT 带 base_transform
+  {20, 10, 1.2} → PUT 换新图 → GET 读回新图在位且变换逐字不变 → 磁盘
+  maps.json 同步一致。即回程导入赖以持久化的「base-image 端点 + 自动保存变换」
+  组合链实证无损。
+- proof-station1 已重出目检：底图面板底部「回程对齐：导入 OOM 精修图」按钮
+  （十字准星图标）+ 说明文字在位，与透明度/位置与大小/缩放/重置/更换/移除
+  版式整齐无错位（WeasyPrint 取景差异同前：range 呈数字框等）。
+
+### 诚实边界
+
+- **对齐成立的前提**：回程图为 OOM 导出的整张图、未裁剪——落位继承是纯图纸
+  几何（新图占据旧图在纸上的矩形），不做任何地理配准耦合（按任务口径）；
+  裁过的图触发 >1% 宽高比提醒并按宽锚定，边缘靠手拖兜底。
+- 旧图自然尺寸在导入时按需从其 data URL 现载（不依赖 Editor 的 baseNatural
+  状态时序）；新图自然尺寸取压缩存储后的实际像素（fileToDataUrl 等比压缩，
+  宽高比不变，落位只依赖宽高比）。
+- 文件选择/图片载入的浏览器端交互未在真浏览器点击实跑（本机无 headless
+  浏览器）：数学由纯函数证明全覆盖、入口由 SSR 断言锁定、持久化由 HTTP
+  冒烟实证。Windows start_editor.bat 沿 v1.1 已在 Lijian 真机验证过的同一
+  路径，本轮未重复实跑。在线/Mongo 模式零变化：本版无后端改动、无新字段，
+  前端改动均为既有文档字段的读写路径（base_image / base_transform）。
+- 换包口径（与前版相同）：新文件夹解压 → 把旧包 data/ 整个拷入 → 双击
+  start_editor.bat → 打开 http://localhost:25117 直达上次的图；回程对齐在
+  工位 1 底图面板。
+
+## 本地版 v1.5 —— 网站首页加回本地包（2026-11-10 晚，本地完成，未推送）
+
+需求（用户原话）：「那就把这页加上。我能看到总效果。」——本地包里要能打开
+Emergent 做的网站首页（Landing），看到产品上线后的完整门面与全流程。
+打包 `~/workspace/OrienteeringMap-Editor-Local-v1.5.zip`（363,661 字节级，
+37 项、结构同 v1.4、data 首启干净）；端口仍 25117；**未推送 GitHub**。
+
+### 实现
+
+- **预览路由 `/welcome`**（App.tsx 新增一行）：渲染 `<Landing preview />`。
+  Landing 新增可选 prop `preview`（默认 false）：为真时跳过 v1.3 的本地
+  直达分支（重定向条件 `local && !preview`；maps 查询 enabled 同步加
+  `&& !preview`），整页原样渲染。`/` 的行为逐字未动——非 preview 时
+  Landing 与 v1.3 完全一致（既有 prove-local-direct 12 项断言原样复跑通过）。
+- **本地全流程点通**（同一份渲染、去向按模式分流）：本地预览时账号已自动
+  登录（authed 恒真），故顶栏呈「我的地图」→ /maps；主 CTA「开始制图」
+  authed 分支 → /maps；「用演示账号体验」由写死 /login 改为
+  `local ? "/" : "/login"`——本地点它即走 v1.3 直达（自动登录 → 上次图编辑器），
+  不落登录表单；在线时仍是 /login，逐字旧行为。由此本地可点通
+  首页 → 图库 → 编辑器（或经演示按钮直达编辑器）整条链。**与访客原样的
+  差别仅此一处且是刻意的**：本地顶栏是已登录态而非「登录/免费注册」——
+  因为本地用户确实已登录，硬装未登录态会把按钮指向登录表单、断了
+  「经自动登录顺流进入应用」的口径。页面版式、文案、示例图与在线版一致。
+- **入口（仅本地模式，`me.data?.local_mode` 门控，与 v1.3 的 Dashboard
+  隐藏退出按钮同法）**：Dashboard 页眉在用户名左侧加「网站首页」
+  （testid dashboard-welcome-link，Home 图标 + 文字链到 /welcome）；
+  Editor 顶栏在「全部地图」后加同名入口（testid editor-welcome-link；
+  Editor 为此新增 useMe 读取——即应用级缓存的 ["me"] 查询，与鉴权门共用、
+  无额外请求）。在线模式两处均不渲染，界面零变化。
+- **后端零逻辑改动**：仅 run_local.py 的 VERSION →「本地版 v1.5」与横幅
+  新增行（一行 v1.5 说明替换 v1.4 说明行）；README-LOCAL.md 升 v1.5
+  （用法第 5 步、差异表、v1.5 更新与实测章节）。
+
+### 文案核对（逐句比对 Landing 与现行功能，只改文案、未动功能）
+
+1. **主视觉副文案**：旧「从空白画布或底图描绘开始……导出即可打印上赛场」
+   未提产品主线 → 改为「跟着「制作地图 → 实勘修图 → 线路设计 → 版面设计」
+   四步流程走完一张图：……最后拼出能打印上赛场的成品图」。
+2. **统计行**：「31 / ISOM 符号」→「31 / ISOM 地图符号」；
+   「1:4000+ / 多种比例尺」→「5 / 档比例尺 · 1:4000 起」——旧写法方向
+   含混：SCALES 实为 [4000, 5000, 7500, 10000, 15000] 五档；
+   「A4/A3 / 打印版面」→「A4/A3 / 横竖打印版面」（PAPERS 实为 A4/A3 × 竖/横）。
+3. **功能卡 1（ISOM 符号绘制）**：「31 个 ISOM 常用符号」→「31 个 ISOM
+   地图符号加文字注记」——与符号库实数对齐（SYMBOLS 32 条 = line 12 +
+   area 10 + point 9 = 31 个地图符号 + text 1 个注记，本轮程序化复核）。
+4. **功能卡 2（底图描绘）**：旧文案只有透明度且「在上面一层一层描出新地图」
+   暗示并不存在的图层功能 → 改为「可拖动对齐、缩放配准、调透明度，在上面
+   描出新图；OOM 精修过的图还能一键回程对齐导入」（Phase D 配准 + v1.4 回程
+   对齐均为现行功能，旧文案漏写）。
+5. **功能卡 4（说明表与导出）**：旧「按 IOF 规范自动生成检查点说明表，
+   一键导出 PNG / SVG 或直接打印」→「检查点说明表按 IOF 图形符号自动生成，
+   C–H 各列可点格选符号；一键导出 PNG / SVG / PDF 或直接打印」——补
+   Phase E/G（图形符号 + 点格点选）与 Phase C 的 PDF 导出（旧文案漏写 PDF）。
+   核对后未改：路线设计卡（原文与现行一致）、眉题「ISOM 2017-2 · IOF
+   检查点说明」、页脚。
+
+### 验收实测
+
+- vitest 全量 **127/127**（原 117 + 新 `scripts/prove-welcome.test.tsx` 10 项：
+  本地 preview 整页渲染且无重定向/加载门；本地三入口的 href 逐字断言
+  （我的地图 /maps、开始制图 /maps、演示按钮 /）；文案在位断言（四工位、
+  PDF、点格选符号、回程对齐、31 符号新口径、旧误导文案不在场）；在线已登录
+  与访客 preview 的去向与旧版逐字一致（/maps、/login、/register）；App 路由级
+  /welcome 挂载断言；Dashboard/Editor 入口仅本地出现（href=/welcome）、
+  在线不渲染；proof-landing.html 生成）。`npm run build` 绿（tsc 零错误；
+  chunk 警告为既有状态）。断言针脚修过两轮（href 在 SSR 标记中位于
+  data-testid 之后、按钮 class 串长逾千字符——最终按 testid 后 80 字符内
+  正则取 href，六个失败均为针脚问题、实现未动）。
+- 既有证明复跑全过：prove-desc-table ALL CHECKS PASSED、prove-phase-i-pixels
+  ALL PIXEL CHECKS PASSED、prove-file-io.py 模型往返 OK；后端全剧本
+  prove-local-direct.py 复跑 **ALL PASS**（24 项：本地自动登录/CRUD +
+  在线对照 401×2 + 无 local_mode 授予；在线 venv 为本轮临时重建）。
+- **最终 zip 冷启动冒烟 11/11**（全新目录解压 → 包内 run_local.py 起服）：
+  横幅 v1.5 且含「网站首页」说明行；GET / 200；**GET /welcome 200**
+  （新路由深链接经 SPA 回退）；无 cookie /api/auth/me 200 自动登录
+  （local_mode true + 演示账号 + om_session cookie）；示例图在列且
+  28 地物 / 7 检查点；GET /maps/<id> 200（直达目标不回归）；GET /login 200；
+  data 三 json 在包内首启生成。（README 章节系打包后补写，已刷新包内
+  README 并重新打包、冒烟对最终 zip 复跑仍全过。）
+- **proof-landing.png 已出并目检**（`scripts/prove-landing-shots.sh`：
+  prove-welcome 生成 proof-landing.html（访客视角真实 Landing + dist 真实
+  CSS）→ WeasyPrint 单页 1560 宽渲染 → 按页底色裁掉 min-h-svh 撑出的空白尾）：
+  页眉（登录/免费注册）、主视觉（四工位新文案）、统计行（31 / 5 档比例尺 ·
+  1:4000 起 / A4/A3 横竖）、示例图、四张功能卡（新文案逐字在位）、页脚，
+  一页完整。
+
+### 诚实边界
+
+- **渲染器差异（效果图）**：WeasyPrint 对 grid 支持有限——主视觉左右双栏与
+  功能卡四列在效果图里纵向堆叠（真实浏览器为横排）、英雄图上的浮动小卡
+  （Control 提示与缩略说明表）位置/呈现有别、背景等高线描画动画为静态帧；
+  内容、文案、去向以 SSR 断言为准，与既往各期证明图同一口径。
+- 本地预览的浏览器端点击跳转本体未在真浏览器实跑（本机无 headless
+  浏览器）：去向由 SSR href 逐字断言锁定，导航机制与 v1.3 直达同源
+  （react-router 声明式 Link/Navigate，v1.3 已在 Lijian 真机验证过同一路径）。
+- Editor 新增 useMe 后，在线模式编辑器会多一次 ["me"] 缓存查询的读取
+  （与 RequireAuth 同 key、react-query 共享缓存，实际不发新请求）；
+  入口仅 local_mode 时渲染，在线界面与行为零变化（SSR 断言锁定）。
+- Windows 真机双击 start_editor.bat 沿 v1.1 已验证的同一路径，未重复实跑。
+- 换包口径（与前版相同）：新文件夹解压 → 把旧包 data/ 整个拷入 → 双击
+  start_editor.bat → 打开 http://localhost:25117 直达上次的图；网站首页从
+  图库页右上角或编辑页顶栏的「网站首页」进入。
+
+## 本地版 v1.6 —— 生成底图搬进第一站 + 回程对齐按钮修复（2026-11-11，本地完成，未推送）
+
+需求（用户 2026-11-11 09:10 选定 A 路线，原话）：「A：把生成搬进编辑器第一站，
+左边选范围直接生成底图」——起因是他真机使用 v1.5 的照片反馈：站 1 画布空白
+（底图要在独立生成器里先生成、再导入编辑器、地图设置还要手抄），且右侧
+「回程对齐：导入 OOM 精修图」按钮在 228px 面板里最后一个字被裁。
+打包 `~/workspace/OrienteeringMap-Editor-Local-v1.6.zip`（739,619 字节，
+58 项 = v1.5 结构 + generator/ 引擎夹 + 后端 2 新文件；data 首启干净）；
+端口仍 25117；**未推送 GitHub**。
+
+### 实现
+
+- **引擎进包**：生成器引擎（orienteering_map.py 及其 8 个模块 + symbols.json
+  + omap_data/ 官方符号集 + requirements）整夹放包内 `generator/`，以后升级
+  整夹替换。取材口径：打包时 `OrienteeringMap-v6.22/` 文件夹尚不存在
+  （主线 v6.22 植被分级开发中），用的是 `~/workspace/orienteering-map/` 根目录
+  工作副本——与已交付的 v6.21 文件夹逐字节一致（打包前 diff 核对）。
+- **后端异步生成任务**（新 `backend/lib/genjobs.py` + `backend/routers/generate.py`，
+  仅本地模式有意义）：`GET /api/generate/available`（引擎文件 + generator-venv
+  就绪标记齐全才报可用，理由中文）；`POST /api/maps/{id}/generate-base`
+  （参数 pydantic 校验：经纬度/比例尺/等高距/图式/范围宽高与引擎 CLI 同界）
+  → 202 + job_id，后台线程跑引擎子进程（参数与独立生成器 Web UI 等价：
+  --lat/--lon 取范围框中心、--scale、--interval、--style、--extent-w/-h、
+  --no-course、--out 到 data/gen-jobs/<job_id>，留最近 5 个）；同一时刻只许
+  一个任务（重复提交 409 中文）；`GET /api/generate-jobs/{id}` 回状态、
+  日志尾（引擎 stdout 逐行进日志、前端显示最后一行当进度句）、耗时。
+- **登记与同步**：成功后产出 PNG 按**上传底图的同一存储口径**转换登记
+  （Pillow 缩到长边 ≤2400、JPEG q85、白底——与前端 fileToDataUrl 同规），
+  由 server lifespan 里的监视协程（仅本地模式）把结果写回地图文档
+  （base_image + has_base_image + scale + contour_interval + declination，
+  与 PUT base-image 端点同一条 $set 路径）——**关掉浏览器页签也不会丢**；
+  前端在开着时经 replaceDoc 合并同一结果、自动切回上传模式看底图落图纸。
+  **磁偏角数据源**：产物同名 .omap 文件根属性 `declination="…"`（全精度，
+  首选），缺失时回退解析引擎 stdout 的磁偏角行；比例尺/等高距取产物
+  -mapqc.json 的 map 节。不解析图片像素。
+- **前端站 1 生成模式**（Editor + Inspector + 3 新文件）：Inspector 新增
+  可选 props（baseMode/onBaseModeChange/genAvailable/genPanel，缺省 =
+  v1.5 行为，既有证明零改动通过）；仅当后端报引擎可用时出现模式切换
+  **[生成底图 | 上传底图]**（testid base-mode-switch），无底图的图默认
+  生成模式、有底图默认上传模式（每张图只定一次，之后听用户的）。
+  左侧主区域换成 `BaseGenMap`：MapLibre 经 CDN 引入（离线 yarn 镜像里
+  没有 maplibre-gl 包；与生成器 Web UI 同法、同版本 4.7.1、同 OSM 瓦片源）；
+  紫色范围框（#b400b4，与生成器同色）= 中心圆点拖动移动 + 四角方块拖动
+  独立改宽/高（钳制 150~30000 × 100~26000 米，与引擎校验同界）；CDN 加载
+  失败有中文回退面板（右侧填经纬度照样能生成）。`GeneratePanel` 放右侧：
+  Nominatim 地点搜索、经纬度与范围宽高数字框（地图挂了也能改）、范围与
+  图面尺寸读数、图式选择（自动/林地/短距离）、比例尺与等高距**与地图设置
+  共用同一份值**（面板改 = 设置改，反之亦然）、生成按钮 + 任务状态块
+  （进度句、已用秒数、日志尾、失败中文原因）；1.5 秒轮询，切工位不中断。
+  纯逻辑在 `lib/baseGen.ts`（范围几何/钳制/格式化/请求参数构造），
+  `lib/maplibreLoader.ts` 负责 CDN 注入与失败重试。
+- **回程对齐按钮修复**：Inspector 两处（有底图/无底图分支）同 id 按钮改
+  两行式——Button 改 `h-auto whitespace-normal py-1.5`，内排准星图标 +
+  两行文字（主行「回程对齐」+ 小字 slate「导入 OOM 精修图」）；旧的单行
+  全串断言在 prove-return-align 中按新口径改写（断言两行都在场、单行串
+  不在场），19 项全过；高图裁切放大目检两行完整不裁（见验收）。
+- **版本标记**：v1.5 在页面上本无版本字样（只有横幅与 README）——v1.6 在
+  Editor 顶栏比例尺徽标旁加绿色小徽标「本地版 v1.6」（testid
+  editor-version-badge，仅 local_mode 渲染，在线界面零变化）。
+- **首启装引擎**：start_editor.bat 在后端依赖之后新增一段：无就绪标记时
+  建 generator-venv 并 pip 装引擎 requirements + requirements-extra.txt
+  （rasterio——HRDEM 与树冠植被分级所需；引擎本身对它做惰性导入，
+  缺了自动退 SRTM/OSM 口径）；装失败只中文提醒、不挡编辑器启动，
+  下次双击重试；成功写 `.orimap-gen-ok` 标记，后端可用性检查认这个标记
+  （半截安装不会假报可用）。run_local.py VERSION →「本地版 v1.6」+ 横幅
+  说明行换为第一站生成；README-LOCAL.md 升 v1.6。
+
+### 验收实测
+
+- vitest 全量 **149/149**（v1.5 的 127 + 新 `scripts/prove-base-gen.test.tsx`
+  22 项：范围框几何——角点对称/跨度米数、闭合环序、拖角长/缩、中心十字
+  钳制、极限钳制 {30000, 26000}、尺寸格式化、图面毫米换算；请求参数
+  构造 1 正 5 拒（中文理由）；Inspector 模式切换 SSR（不可用时不出现、
+  生成模式换面板且地图设置仍在、上传模式底图面板原样、两行按钮 +
+  whitespace-normal）；GeneratePanel SSR（控件 testid 全在场、范围读数
+  「600 m × 600 m / 1:10,000 / 60 × 60 mm」、运行中状态块含进度句与
+  已用秒数、失败原因、完成文案）；BaseGenMap 壳；两张证明页生成）。
+  `npm run build` 绿。既有证明复跑全过：prove-desc-table ALL CHECKS
+  PASSED、prove-phase-i-pixels ALL PIXEL CHECKS PASSED、prove-file-io.py
+  模型往返 OK、prove-local-direct.py **ALL PASS**（本地 + 在线 401 对照
+  不变；在线 venv 本轮临时重建）。
+- **真实端到端**（`scripts/prove-generate.py`，对组装好的 stage 包实跑，
+  非仓库树）：包内 run_local.py 起服 → 无 cookie 自动登录 → 引擎可用 →
+  建图 → POST generate-base（伊丽莎白女王公园 49.2418,-123.1126，
+  600×600 米、1:10000、5 米、林地）→ 运行中重复提交得 **409** → 轮询至
+  done（首跑 79 秒、复跑 **152 秒**；差值来自 Overpass/HRDEM 抓取的
+  网络快慢）→ 结果 base_image 为 JPEG data URL
+  （>100 KB）、磁偏角落在温哥华应有区间（14.5~16.5）内、比例尺/等高距
+  与请求一致 → GET 地图文档：监视协程已把底图登记进文档、列表视图
+  has_base_image 为真、**文档磁偏角与产物返回值逐字相等**、比例尺/等高距
+  已同步 → 同图上经典上传/清除底图端点回归 200 → 删图。断言口径：
+  首轮 24 项 23 过 1 败（败项是证明脚本误读：has_base_image 只在列表
+  视图 MapSummary 上、不在 MapOut 上，改从列表断言后实现未动），
+  复跑 **25/25 全过**。
+- **最终 zip 冷启动冒烟 9/9**（全新目录解压最终 zip → 按 bat 口径建
+  generator-venv 并装依赖写标记 → 起服）：横幅 v1.6 且含第一站生成说明行；
+  / 与 /welcome 与编辑深链接 200；自动登录；示例图 28 地物 / 7 检查点；
+  /generate/available 在冷包上为真。
+- **效果图 3 张并目检**（`scripts/prove-base-gen-shots.sh`，真实组件 +
+  dist CSS，WeasyPrint 渲染、生成页按 Phase J 先例用 PIL 按精确几何
+  合成）：proof-station1-gen.png（顶栏含 v1.6 徽标、地图加载态、生成
+  面板全控件、运行中状态块含进度句与日志尾、地图设置在下）、
+  proof-station1-upload.png（上传模式 + 图纸）、
+  proof-station1-upload-inspector.png（228px 高图：底图描绘面板全貌，
+  「更换」与两行式回程对齐按钮——图标 + 主行「回程对齐」+ 小字
+  「导入 OOM 精修图」逐字完整、无裁切，裁切放大复检一致）。
+
+### 诚实边界
+
+- **浏览器本体未实跑**（本机无 headless 浏览器，与各期同一边界）：
+  MapLibre 的拖框/拖角交互本身未做真浏览器点击验证——其几何逻辑由
+  baseGen 纯函数测试锁定、瓦片源/框样式/标记做法与已在用户真机跑通的
+  生成器 Web UI 同源；UI 点击最终调用的后端端点已由 prove-generate.py
+  按同一顺序实跑通过。生成结果在前端的合并/切模式由 Editor 完成
+  effect 的代码路径 + SSR 断言覆盖，底图「落在图纸上」的最终视觉需
+  用户真机首开确认（登记口径与上传底图完全一致，该路径 v1 起已真机
+  验证）。
+- **效果图渲染器伪差**（与 Phase J 同一口径）：WeasyPrint 的字距/盒模型
+  与真实浏览器有别——证明图里右侧面板个别长行在右缘有半字裁切、
+  模式切换的 grid 标签显得偏宽；这在 v1.5 未改动的面板内容上同样出现，
+  是渲染器差异而非应用溢出（应用在真实浏览器 228px 面板自 v1.1 起
+  正常运行，用户报告过的唯一溢出就是本次修掉的单行按钮）。
+- Windows 真机双击 start_editor.bat 的**引擎首装段未实跑**（本机为
+  Linux）：装包命令与标记逻辑在 stage/冷包上以 Linux venv 等价复跑
+  通过（pip 装 matplotlib/shapely/pyproj/rasterio 等约 20~30 秒，
+  Windows 上同为官方 wheel 路线、生成器包已验证）；bat 本体沿 v1.1
+  已验证的写法增补，失败分支只提醒不拦截。用户首启若引擎装不上，
+  编辑器照常打开、生成模式不出现，重新双击即可再装。
+- HRDEM 在引擎侧仍是惰性能力：generator-venv 装齐 rasterio 时全功能
+  （本次端到端即此口径），装失败则引擎自动退 SRTM 高程 + OSM 植被，
+  生成仍可完成、精度下降——与独立生成器的既有口径一致。
+- 换包口径（与前版相同）：新文件夹解压 → 把旧包 data/ 整个拷入 →
+  双击 start_editor.bat（首启会多装一次生成引擎，约几分钟）→ 打开
+  http://localhost:25117 直达上次的图；第一站对无底图的图默认停在
+  「生成底图」，左侧拖紫框选范围、右侧点「生成底图」即可。
+
+## 本地版 v1.7 —— 现场照片修图（2026-11-11，本地完成，未推送）
+
+需求（用户 2026-11-11）：「能不能通过我在现场拍的照片来修改地图，比如区别
+植物的高低疏密，增加石头或者其他人工建筑，选择道路宽度」+「拍摄照片有
+坐标数据，可以利用」批准开发；开发中追加：实勘还会现场定起点/终点/检查点，
+判读由三选一扩为四选一（新增「设点」）。打包
+`~/workspace/OrienteeringMap-Editor-Local-v1.7.zip`（753,080 字节，59 条目
+= v1.6 结构 + 后端 2 新文件；data 首启干净）；端口仍 25117；**未推送 GitHub**。
+
+### 锚点调查结论（决定设计的一步）
+
+- v1.6 前地图记录**没有**地理锚点：生成任务的参数里 lat/lon/extent/scale
+  齐全，但登记监视协程只把 base_image + scale + contour_interval +
+  declination 写回文档。本版在 genjobs 结果与登记 $set 里补 `geo_anchor`
+  {lat, lon, extent_w, extent_h, scale, declination}（declination 取引擎
+  实际使用的值——图面是按它旋转的，投影必须同角旋转）；前端完成合并
+  同步一份。上传底图的图无锚点属正常，照片走拖拽落位（面板有明示）。
+- 投影链全部复用既有事实源：引擎 Projector（kx=111320·cosφ、
+  ky=110574、绕图心 +δ 旋转）→ 引擎 draw_map 版式（图框在整图
+  8mm/底 12mm、整图 = 图面 +89×+30mm）→ lib/basePlacement 的 meet-fit
+  放置矩形（底图被校准拖动时标记跟着走）。符号与地物/controls 模型
+  零新造：植被面/点地物/道路线都写现有 Feature，设点写现有 Control
+  （与第三站同一套数据）；Feature 与 Control 各加一个默认 None 的
+  `photo_id` 溯源字段（与 surveyed 同款默认字段模式）。
+
+### 实现
+
+- **EXIF 解析**（新 `frontend/src/lib/exif.ts`，零依赖手写）：JPEG APP1 →
+  TIFF IFD 链（大小端通吃）→ GPS IFD（经纬度 DMS 有理数、方向角 17 号
+  标签）+ DateTimeOriginal（IFD0 DateTime 兜底）；(0,0) 视为无定位；
+  任何结构异常返回空不抛错。HEIC 只识别 ftyp 品牌并明确报「读不出」
+  （见诚实边界）。服务器不做第二套解析：客户端解析后随上传提交字段，
+  后端只存。
+- **后端**：新 `lib/photostore.py`（照片原图存 data/photos/<地图id>/
+  <照片id>.<ext>，20MB 上限、data URL 解码校验、路径消毒）+ 新
+  `routers/photos.py`（POST 上传 201 / GET 原图字节 / DELETE 文件+元
+  数据），**仅 ORIMAP_LOCAL=1 时在 server.py 注册**，在线模式路由不
+  存在（实测 404、鉴权门 401 不变）。MapPhoto/PhotoVerdict/GeoAnchor
+  模型进 MapUpdate/MapOut（默认空，旧文档旧客户端无感）；删图连照片
+  目录删、复制图连照片文件复制（文件不在则副本不带照片元数据）；
+  版本快照不含照片（照片独立于文档内容存在，恢复版本不碰照片）。
+- **前端**：新 `lib/geo.ts`（投影/逆投影、图框分数、圆/方形草稿、
+  最近道路线、六档等级与三档道路/设点词汇、判读 JSON 解析与按文件名
+  匹配合并——全部纯函数）；新 `lib/photos.ts`（上传走原图字节 data
+  URL，不经 canvas 缩图，存档保留原 EXIF）；新
+  `components/editor/PhotoPanel.tsx`（列表缩略图+状态、详情大图与点开
+  放大、坐标/时间/朝向/落位来源、四选一判读表单、四种应用、判读
+  JSON 导入口、单张删除、未定位「放到图中央」、无锚点/无磁偏角明示）
+  经 Inspector 新可选 prop photoPanel 挂到第二站实勘总览之下（仅
+  local_mode 传入，在线与其他工位零变化）；Editor 加 selPhotoId
+  状态、data-pid 标记命中（点击选中、拖动改位置、抬手按锚点回算
+  经纬度）、station===2 时在画布内容之上渲染 PhotoMarkers（编号与
+  列表一致、已应用带绿点；不进 MapLayers，永不打印/导出）；
+  toUpdate 补 photos + geo_anchor；顶栏徽标 v1.7。
+- **四种应用**（都是一次 apply 原子写入 + 双向挂钩 verdict.
+  applied_feature_id ↔ feature/control.photo_id；改判读自动解钩）：
+  植被 → 等级符号圆草稿（半径可调，默认 25 单位）；地物 → 点符号
+  落点（建筑物按大小档方形草稿），新地物 surveyed=true（现场实证）；
+  道路 → 60 单位（12mm）内最近的道路类线（road/track/footpath，
+  等高线等不算）改符号，无则中文提示先画线；设点 → 写 controls：
+  起点/终点已有则移动并挂钩、没有则新建，检查点新建（编号可用
+  判读值，空则 nextControlCode 自动编号），第三站直接可用。
+- **符号库补三档**：405 forest_runnable（白色填充——ISOM 本义）、
+  407 undergrowth_slow / 409 undergrowth_difficult（MapDefs 新增
+  ug1/ug2 绿竖条纹图案，疏/密两档）进 SURVEY_GROUPS 植被地貌组，
+  实勘面板可手画；目录总数 31→34，Landing 两处计数与 prove-welcome
+  断言、prove-phase-j 的工具数断言（32→35）同步更新为真实计数。
+
+### 验收实测
+
+- **合成照片**（`scripts/make-photo-fixture.py`，PIL 造图 + 手工拼
+  EXIF 字节）：QE Park 49.2418,-123.1126（DMS 有理数手算精确值）、
+  朝向 135.5°、2026-11-11 09:41:27；Pillow 独立解析器回读逐字一致
+  （lat=49.2418000 lon=-123.1126000）。另有一张只有时间、无 GPS 的
+  对照照片。
+- **vitest 全量 172/172**（v1.6 的 149 + 新 `scripts/prove-photos.test.tsx`
+  23 项）：EXIF 读合成照片与手算值差 <1e-9、无 GPS/HEIC/垃圾输入、
+  大端 TIFF 南纬符号；投影——图框分数逐项、锚点中心照片落点与独立
+  手算 (267.8, 763.6) 差 <1.5 且与逐字面量重算差 <0.01、正北 100 米
+  照片因磁偏角西移至 (249.1, 695.7) 差 <1.5、带校准变换的往返逆投影
+  <1e-6 度、无磁偏角拒绝投影；判读规划（六档符号映射、圆草稿半径、
+  建筑方形边长、最近道路排除等高线且服从最大距离）；判读 JSON 四类
+  解析 + 坏条目报错 + 按名匹配解钩；405 白/407 条纹渲染断言、标记
+  只渲染已落位且编号对齐、面板 SSR（列表/四类表单/已应用挂钩显示
+  「检查点 35」/未定位落位入口/无锚点提示）、Inspector 第二站挂载
+  开关；**第三站断言**：照片设的检查点在图上渲染（cx=420/cy=260）
+  且进说明表（code 35 在列）。
+- **效果图 2 张并目检 + 像素校验**（proof-station2-photos /
+  proof-station3-photos，WeasyPrint 渲染真实组件 SSR 页）：品红标记
+  像素聚类质心与手算落点距离 0.5/0.6/0.7 px（GPS 照片标记 =
+  (283.3, 779.5) vs 期望 (283.8, 779.6)）；面板列表状态、详情
+  （GPS 坐标/朝向 136°/图上位置 267.8, 763.6）齐全；第三站图上
+  检查点圆圈 + 说明表「1 35」在位。
+- **真实端到端**（`scripts/prove-photos.py`，对组装好的 stage 包
+  实跑）：自动登录 → 建图 → 传底图 → 写锚点往返一致 → 上传合成
+  照片 201、记录字段齐全 → 原图字节逐字取回 → **脚本内独立 Python
+  投影与手算值 (267.8, 763.6) 差 <1.5** → 经全量 PUT 写入落位 +
+  植被判读 + 地物挂钩 + 设点判读 + 检查点挂钩，读回全对 → **重启
+  服务后照片/判读/锚点/字节全在** → 删照片后图片 404 且元数据清
+  → 复制图连照片文件复制且能取回 → 删图连照片目录删、副本目录
+  保留 → **真实生成一单（QE 600×600）**：结果带 anchor（中心/
+  范围/比例尺与请求一致、磁偏角落在温哥华区间）、监视协程把同一
+  anchor 登记进文档且与文档 declination 同步。**ALL PASS（0 警告）**。
+- **回归**：prove-local-direct **ALL PASS**（本地直达 + 在线 401
+  对照不变）、prove-file-io 模型往返 OK、prove-phase-i-pixels ALL
+  PIXEL CHECKS PASSED；在线模式单独实测：照片两端点 404（路由未
+  注册）、/auth/me 与 /maps 仍 401。`npm run build` 绿。
+- **最终 zip 冷启动冒烟 14/14**（全新目录解压最终 zip → 按 bat 口径
+  建 generator-venv 写标记 → 起服）：横幅 v1.7 且含现场照片说明行；
+  / 与 /welcome 与编辑深链接 200；自动登录；示例图 28 地物 / 7 检查
+  点；/generate/available 为真；示例图 photos=[] 且 geo_anchor=null
+  （v1.7 字段在位）；冷包上照片上传 201 → 字节往返一致 → 删除后
+  404；发布包 JS 含「本地版 v1.7」徽标与「现场照片修图」面板。
+
+### 诚实边界
+
+- **浏览器本体未实跑**（本机无 headless 浏览器，与各期同一边界）：
+  文件多选、标记拖动、面板点击的真浏览器交互未做点击验证——其
+  全部计算由 geo/exif 纯函数测试锁定、渲染由 SSR 断言 + 效果图
+  目检锁定、端点序列由 prove-photos.py 按 UI 同序实跑通过；标记
+  拖动的最终手感需用户真机首开确认。
+- **HEIC**：iPhone 默认 HEIC 只识别不解析（EXIF 在 ISOBMFF 盒子里，
+  手工解析器未覆盖）——导入后按无 GPS 处理且浏览器可能显示不出，
+  面板在检测到 HEIC 时专门弹窗提示，README 写明请用「兼容性」
+  格式拍摄或导出 JPEG。PNG/WebP 可导入但通常无 GPS。
+- **投影精度**：投影严格复刻引擎的本地平面近似（kx/ky 常数 +
+  磁偏角旋转），与底图本身同源同误差；GPS 林下 5–15 m 误差靠
+  拖动修正，这是设计内的一等功能。底图若被用户在 OOM 里裁剪或
+  在编辑器里大幅校准移动，标记按当前放置矩形跟随（校准变换进
+  投影链），但裁剪过的回程图与锚点范围不再对应——README 口径：
+  照片修图请在回程对齐后、或直接在生成底图上做。
+- **判读是判读不是测量**：照片判读给等级/档位（植被六档、灌木
+  高度档、道路三档、地物大小档），不从照片量测高度宽度；点符号
+  按 ISOM 标准尺寸绘制，大小档只记入判读（建筑物方形草稿除外，
+  其边长随大小档）。道路应用改的是最近一条**已有**道路线，不
+  代画新线。
+- prove-desc-table.mts 本轮未复跑（本机缺 ts 运行器；该子系统
+  本版未改动，vitest 内 prove-desc-picker 已覆盖说明符号路径）；
+  Windows 真机双击 start_editor.bat 沿 v1.1 已验证路径未重复实跑
+  （bat 本版未改动，照片功能无新增依赖）。
+- 换包口径（与前版相同）：新文件夹解压 → 把旧包 data/ 整个拷入
+  （照片在 data/photos/ 里，一并带走）→ 双击 start_editor.bat →
+  打开 http://localhost:25117 直达上次的图；第二站右侧面板下方
+  即「现场照片修图」。

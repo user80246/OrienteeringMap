@@ -1,0 +1,8 @@
+# Local edition only — the handful of packages the backend code actually
+# imports (the full requirements.txt serves the online deployment).
+# No motor/pymongo: ORIMAP_LOCAL=1 swaps MongoDB for the JSON file store.
+fastapi==0.141.1
+uvicorn==0.52.1
+python-dotenv>=1.0.1
+pydantic>=2.6.4
+email-validator>=2.2.0

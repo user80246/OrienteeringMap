@@ -1,23 +1,62 @@
-import { Link } from "react-router-dom";
-import { ArrowRight, FileDown, Flag, Layers, PenTool } from "lucide-react";
+import { Link, Navigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, FileDown, Flag, Layers, Loader2, PenTool } from "lucide-react";
 import Logo from "@/components/Logo";
 import { MapStatic } from "@/components/MapSheet";
 import DescriptionSheet from "@/components/DescriptionSheet";
 import { buttonVariants } from "@/components/ui/button";
 import { SAMPLE_MAP } from "@/lib/sample";
+import { apiGet } from "@/lib/api";
+import { directTargetPath } from "@/lib/directTarget";
+import { loadLastMapId } from "@/lib/lastMapStore";
 import { useMe } from "@/lib/useMe";
+import type { MapSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const FEATURES = [
-  { icon: PenTool, title: "ISOM 符号绘制", text: "等高线、植被、水系、道路……31 个 ISOM 常用符号，点击逐点或自由手绘，平滑曲线自动生成。", color: "text-[#C85A17]" },
-  { icon: Layers, title: "底图描绘", text: "上传扫描图、卫星影像或旧地图，调整透明度，在上面一层一层描出新地图。", color: "text-[#0088CE]" },
+  { icon: PenTool, title: "ISOM 符号绘制", text: "等高线、植被、水系、道路……34 个 ISOM 地图符号加文字注记，点击逐点或自由手绘，平滑曲线自动生成。", color: "text-[#C85A17]" },
+  { icon: Layers, title: "底图描绘", text: "上传扫描图、卫星影像或旧地图作底图：可拖动对齐、缩放配准、调透明度，在上面描出新图；OOM 精修过的图还能一键回程对齐导入。", color: "text-[#0088CE]" },
   { icon: Flag, title: "路线设计", text: "起点三角、检查点圆圈、终点双圆，自动编号、连线并计算路线长度。", color: "text-[#D9148C]" },
-  { icon: FileDown, title: "说明表与导出", text: "按 IOF 规范自动生成检查点说明表，一键导出 PNG / SVG 或直接打印。", color: "text-slate-900" },
+  { icon: FileDown, title: "说明表与导出", text: "检查点说明表按 IOF 图形符号自动生成，C–H 各列可点格选符号；一键导出 PNG / SVG / PDF 或直接打印。", color: "text-slate-900" },
 ];
 
-export default function Landing() {
+export default function Landing({ preview = false }: { preview?: boolean }) {
   const me = useMe();
   const authed = !!me.data && !me.isError;
+  const local = !!me.data?.local_mode;
+  const mapsQ = useQuery({
+    queryKey: ["maps"],
+    queryFn: () => apiGet<MapSummary[]>("/maps"),
+    enabled: local && !preview,
+    retry: false,
+  });
+
+  // Local edition only: /auth/me has already auto-signed-in the demo
+  // account and reports local_mode, so skip the landing page entirely
+  // and land in the editor — the last opened map if it still exists,
+  // else the most recently updated one, else the map list. The
+  // online deployment never sets local_mode, so this branch (and the
+  // maps query above, disabled unless local) is inert there.
+  //
+  // The /welcome route passes preview: the page then renders in full
+  // even in the local edition, so the shop window of the online
+  // product can be inspected locally (entries 「网站首页」 in the
+  // dashboard header and the editor top bar point there). Its calls
+  // to action still flow into the app: the account is already
+  // auto-signed-in, so the nav shows 「我的地图」, the main CTA goes
+  // to the map list, and the demo CTA goes to "/" — the direct-entry
+  // redirect above — instead of a login form.
+  if (local && !preview) {
+    if (mapsQ.isError) return <Navigate to="/maps" replace />;
+    if (!mapsQ.data) {
+      return (
+        <div className="flex min-h-svh items-center justify-center bg-slate-50" data-testid="local-direct-loading">
+          <Loader2 className="size-6 animate-spin text-slate-400" />
+        </div>
+      );
+    }
+    return <Navigate to={directTargetPath(mapsQ.data, loadLastMapId())} replace />;
+  }
 
   return (
     <div className="min-h-svh bg-slate-50 text-slate-900">
@@ -66,21 +105,25 @@ export default function Landing() {
               绘制你的<span className="relative whitespace-nowrap text-[#D9148C]">定向地图<svg className="absolute -bottom-2 left-0 w-full" viewBox="0 0 200 10" preserveAspectRatio="none"><path d="M2 7 Q 100 0 198 6" stroke="#D9148C" strokeWidth="3" fill="none" /></svg></span>
             </h1>
             <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-600">
-              从空白画布或底图描绘开始，用标准定向符号完成制图，再设计比赛路线、生成检查点说明表，导出即可打印上赛场。
+              跟着「制作地图 → 实勘修图 → 线路设计 → 版面设计」四步流程走完一张图：从空白画布或底图描绘开始，用标准定向符号制图，设计比赛路线、生成检查点说明表，最后拼出能打印上赛场的成品图。
             </p>
             <div className="mt-9 flex flex-wrap items-center gap-3">
               <Link to={authed ? "/maps" : "/register"} className={cn(buttonVariants({ size: "lg" }), "h-12 px-6 text-base")} data-testid="hero-cta-start">
                 开始制图 <ArrowRight className="size-4" />
               </Link>
-              <Link to="/login" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-12 bg-white px-6 text-base")} data-testid="hero-cta-demo">
+              {/* Online: the demo account signs in on the login page.
+                  Local preview: the demo account is already auto
+                  signed in, so the button goes to "/" and the
+                  direct-entry redirect lands in the editor. */}
+              <Link to={local ? "/" : "/login"} className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-12 bg-white px-6 text-base")} data-testid="hero-cta-demo">
                 用演示账号体验
               </Link>
             </div>
             <dl className="mt-12 grid max-w-md grid-cols-3 gap-6 border-t border-slate-200 pt-6">
               {[
-                ["31", "ISOM 符号"],
-                ["1:4000+", "多种比例尺"],
-                ["A4/A3", "打印版面"],
+                ["34", "ISOM 地图符号"],
+                ["5", "档比例尺 · 1:4000 起"],
+                ["A4/A3", "横竖打印版面"],
               ].map(([v, l]) => (
                 <div key={l}>
                   <dt className="font-heading text-2xl font-bold">{v}</dt>

@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from lib.auth import COOKIE_NAME, get_current_user, hash_password, start_session, verify_password
-from lib.db import db
-from models.auth import LoginIn, RegisterIn, UserPublic
+from lib.db import LOCAL_MODE, db
+from models.auth import LoginIn, MeOut, RegisterIn, UserPublic
 from models.maps import new_id, utcnow
 from routers.maps import create_sample_map
+from seed import DEMO_EMAIL
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -45,6 +46,23 @@ async def logout(request: Request, response: Response):
     return {"ok": True}
 
 
-@router.get("/me", response_model=UserPublic)
-async def me(user: dict = Depends(get_current_user)):
-    return UserPublic(**user)
+@router.get("/me", response_model=MeOut)
+async def me(request: Request, response: Response):
+    try:
+        user = await get_current_user(request)
+    except HTTPException:
+        if not LOCAL_MODE:
+            raise
+        # Local edition only (ORIMAP_LOCAL=1): no valid session means
+        # "opened the app on this machine" — sign in the seeded demo
+        # account instead of bouncing to a login page, so the app can
+        # open straight into the editor. A valid existing session (any
+        # account) always wins; this branch only fires when there is
+        # none. The online deployment never reaches it: LOCAL_MODE is
+        # False there and the original 401 propagates untouched.
+        demo = await db.users.find_one({"email": DEMO_EMAIL}, {"_id": 0})
+        if not demo:
+            raise
+        await start_session(response, demo["id"])
+        user = demo
+    return MeOut(**user, local_mode=LOCAL_MODE)

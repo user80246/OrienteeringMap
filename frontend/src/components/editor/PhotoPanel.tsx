@@ -1,0 +1,662 @@
+import { useRef, useState } from "react";
+import { Camera, FileJson, ImagePlus, Loader2, MapPin, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { nextControlCode } from "@/lib/course";
+import { isOnSheet, matchVerdictImports, mergeVerdictImport, nearestRoadLine, parseVerdictJson, planFeatureApply, planVegetationApply, projectLatLon, CONTROL_ROLES, ROAD_BANDS, SHRUB_BANDS, SIZE_BANDS, VEG_GRADES } from "@/lib/geo";
+import { deletePhotoFile, photoImageUrl, uploadPhotoFile } from "@/lib/photos";
+import { SYMBOL_BY_CODE, SYMBOLS } from "@/lib/symbols";
+import {
+  geoAnchorOf,
+  photosOf,
+  type Control,
+  type Feature,
+  type MapDoc,
+  type MapPhoto,
+  type PhotoVerdict,
+  type Pt,
+} from "@/lib/types";
+import type { Sel } from "@/components/editor/Inspector";
+
+type Apply = (fn: (d: MapDoc) => MapDoc, record?: boolean) => void;
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** Feature-verdict symbol choices: every point symbol in the
+ *  catalog plus the building area (drawn as a square draft). */
+const FEATURE_SYMBOL_CODES = [
+  ...SYMBOLS.filter((s) => s.kind === "point").map((s) => s.code),
+  "building",
+];
+
+/**
+ * Photo markers on the editor canvas (station 2 only — editing
+ * aids, never part of MapLayers, so they can never print). The
+ * Editor's pointer handler finds them via data-pid: click selects,
+ * drag moves (GPS under canopy is 5–15 m off; dragging IS the
+ * correction workflow). Numbering matches the panel list order.
+ */
+export function PhotoMarkers({
+  photos,
+  k,
+  selPhotoId,
+}: {
+  photos: MapPhoto[];
+  k: number;
+  selPhotoId: string | null;
+}) {
+  return (
+    <g data-testid="photo-markers">
+      {photos.map((p, i) => {
+        if (p.x === null || p.y === null) return null;
+        const sel = p.id === selPhotoId;
+        const applied = p.verdict.applied_feature_id !== null;
+        return (
+          <g key={p.id} data-pid={p.id} data-testid={`photo-marker-${p.id}`} style={{ cursor: "move" }}>
+            <circle cx={p.x} cy={p.y} r={15 / k} fill="transparent" />
+            {sel && (
+              <circle cx={p.x} cy={p.y} r={13.5 / k} fill="none" stroke="#0EA5E9" strokeWidth={1.6 / k} strokeDasharray={`${4 / k} ${3 / k}`} pointerEvents="none" />
+            )}
+            <circle cx={p.x} cy={p.y} r={9.5 / k} fill="#BE185D" stroke="#fff" strokeWidth={1.6 / k} pointerEvents="none" />
+            <text x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central" fontSize={10.5 / k} fontWeight={700} fill="#fff" pointerEvents="none">
+              {i + 1}
+            </text>
+            {applied && (
+              <circle cx={p.x + 8 / k} cy={p.y - 8 / k} r={3.6 / k} fill="#059669" stroke="#fff" strokeWidth={1.2 / k} pointerEvents="none" />
+            )}
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+interface Props {
+  doc: MapDoc;
+  apply: Apply;
+  /** Natural pixel size of the base image (projection needs the
+   *  placement rect); null until the Editor has loaded it. */
+  baseNatural: { w: number; h: number } | null;
+  selPhotoId: string | null;
+  onSelectPhoto: (id: string | null) => void;
+  onSelectSel: (s: Sel | null) => void;
+}
+
+export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSelectPhoto, onSelectSel }: Props) {
+  const photos = photosOf(doc);
+  const anchor = geoAnchorOf(doc);
+  const sel = photos.find((p) => p.id === selPhotoId) ?? null;
+  const [importing, setImporting] = useState(false);
+  const [lightbox, setLightbox] = useState(false);
+  const [radius, setRadius] = useState(25);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const verdictFileRef = useRef<HTMLInputElement>(null);
+
+  const setPhoto = (id: string, patch: Partial<MapPhoto>) =>
+    apply((d) => ({ ...d, photos: photosOf(d).map((p) => (p.id === id ? { ...p, ...patch } : p)) }), false);
+
+  /** Verdict edits that change WHAT would be applied clear the
+   *  application link — the map object belongs to the old verdict. */
+  const setVerdict = (id: string, patch: Partial<PhotoVerdict>) => {
+    const breaks = ["kind", "grade", "symbol", "width", "role", "code"].some((k) => k in patch);
+    apply(
+      (d) => ({
+        ...d,
+        photos: photosOf(d).map((p) =>
+          p.id === id
+            ? { ...p, verdict: { ...p.verdict, ...patch, ...(breaks ? { applied_feature_id: null } : {}) } }
+            : p,
+        ),
+      }),
+      false,
+    );
+  };
+
+  // ---- import -------------------------------------------------------------
+  const importFiles = async (files: File[]) => {
+    if (files.length === 0 || importing) return;
+    setImporting(true);
+    let gpsCount = 0;
+    let unlocated = 0;
+    let outside = 0;
+    let heic = false;
+    let failed = 0;
+    let firstId: string | null = null;
+    for (const file of files) {
+      try {
+        const { photo, exif } = await uploadPhotoFile(doc.id, file);
+        if (!firstId) firstId = photo.id;
+        if (exif.format === "heic") heic = true;
+        let rec: MapPhoto = photo;
+        if (exif.lat !== null && exif.lon !== null && anchor && baseNatural && doc.base_image) {
+          const pt = projectLatLon(anchor, doc, doc.base_transform, baseNatural, exif.lat, exif.lon);
+          if (pt && isOnSheet(pt, doc, 120)) {
+            rec = { ...photo, x: round1(pt[0]), y: round1(pt[1]), placed: "gps" };
+            gpsCount++;
+          } else if (pt) {
+            outside++;
+            unlocated++;
+          } else {
+            unlocated++;
+          }
+        } else {
+          unlocated++;
+        }
+        const recFinal = rec;
+        apply((d) => ({ ...d, photos: [...photosOf(d).filter((p) => p.id !== recFinal.id), recFinal] }), false);
+      } catch {
+        failed++;
+      }
+    }
+    setImporting(false);
+    if (firstId) onSelectPhoto(firstId);
+    if (gpsCount > 0) toast.success(`已导入 ${gpsCount + unlocated} 张照片：${gpsCount} 张按 GPS 落位${unlocated ? `，${unlocated} 张未定位` : ""}`);
+    else if (unlocated > 0) toast.success(`已导入 ${unlocated} 张照片（未定位，在下方列表逐张落位）`);
+    if (outside > 0) toast.warning(`${outside} 张照片的 GPS 在本地图范围之外，已放进未定位列表`);
+    if (heic) toast.warning("有照片是 iPhone 的 HEIC 格式：读不出 GPS，也可能显示不出来——请在相机设置里改「兼容性」拍摄，或先导出为 JPEG 再导入");
+    if (failed > 0) toast.error(`${failed} 张照片导入失败`);
+  };
+
+  const importVerdicts = async (file: File) => {
+    try {
+      const { entries, errors } = parseVerdictJson(await file.text());
+      const matches = matchVerdictImports(photosOf(doc), entries);
+      if (matches.size > 0) {
+        apply(
+          (d) => ({
+            ...d,
+            photos: photosOf(d).map((p) =>
+              matches.has(p.id) ? { ...p, verdict: mergeVerdictImport(p.verdict, matches.get(p.id)!) } : p,
+            ),
+          }),
+          false,
+        );
+        const first = photosOf(doc).find((p) => matches.has(p.id));
+        if (first) onSelectPhoto(first.id);
+        toast.success(`判读结果已预填 ${matches.size} 张照片`);
+      } else {
+        toast.warning("判读文件里没有与已导入照片同名的条目");
+      }
+      if (errors.length > 0) toast.error(errors[0]);
+    } catch {
+      toast.error("判读文件读取失败");
+    }
+  };
+
+  // ---- delete ---------------------------------------------------------------
+  const deletePhoto = async (photo: MapPhoto) => {
+    apply(
+      (d) => ({
+        ...d,
+        photos: photosOf(d).filter((p) => p.id !== photo.id),
+        features: d.features.map((f) => (f.photo_id === photo.id ? { ...f, photo_id: null } : f)),
+        controls: d.controls.map((c) => (c.photo_id === photo.id ? { ...c, photo_id: null } : c)),
+      }),
+      false,
+    );
+    if (selPhotoId === photo.id) onSelectPhoto(null);
+    try {
+      await deletePhotoFile(doc.id, photo.id);
+      toast.success("照片已删除");
+    } catch {
+      toast.error("照片记录已移除，但文件删除失败");
+    }
+  };
+
+  // ---- apply verdicts ---------------------------------------------------------
+  const linkVerdict = (d: MapDoc, photoId: string, targetId: string): MapDoc => ({
+    ...d,
+    photos: photosOf(d).map((p) =>
+      p.id === photoId ? { ...p, verdict: { ...p.verdict, applied_feature_id: targetId } } : p,
+    ),
+  });
+
+  const applyVegetation = (photo: MapPhoto) => {
+    const plan = planVegetationApply(photo, radius);
+    if (!plan) return;
+    const f: Feature = {
+      id: crypto.randomUUID(),
+      symbol: plan.symbol,
+      points: plan.points,
+      text: null,
+      surveyed: true,
+      photo_id: photo.id,
+    };
+    apply((d) => linkVerdict({ ...d, features: [...d.features, f] }, photo.id, f.id));
+    onSelectSel({ type: "feature", id: f.id });
+    toast.success(`已生成植被面（${SYMBOL_BY_CODE[plan.symbol]?.name ?? plan.symbol}），可在图上继续改形`);
+  };
+
+  const applyFeature = (photo: MapPhoto) => {
+    const plan = planFeatureApply(photo);
+    if (!plan) return;
+    const f: Feature = {
+      id: crypto.randomUUID(),
+      symbol: plan.symbol,
+      points: plan.points,
+      text: null,
+      surveyed: true,
+      photo_id: photo.id,
+    };
+    apply((d) => linkVerdict({ ...d, features: [...d.features, f] }, photo.id, f.id));
+    onSelectSel({ type: "feature", id: f.id });
+    toast.success(`已添加地物（${SYMBOL_BY_CODE[plan.symbol]?.name ?? plan.symbol}）`);
+  };
+
+  const applyRoad = (photo: MapPhoto) => {
+    if (photo.x === null || photo.y === null || !photo.verdict.width) return;
+    const near = nearestRoadLine(doc.features, [photo.x, photo.y], 60);
+    if (!near) {
+      toast.error("照片附近 12 mm 内没有道路线地物——请先在图上把这条路画出来，再应用道路判读");
+      return;
+    }
+    const target = photo.verdict.width;
+    apply((d) =>
+      linkVerdict(
+        { ...d, features: d.features.map((f) => (f.id === near.feature.id ? { ...f, symbol: target, photo_id: photo.id } : f)) },
+        photo.id,
+        near.feature.id,
+      ),
+    );
+    onSelectSel({ type: "feature", id: near.feature.id });
+    toast.success(`已把最近的道路改为「${ROAD_BANDS.find((b) => b.symbol === target)?.name ?? target}」`);
+  };
+
+  const applyControl = (photo: MapPhoto) => {
+    if (photo.x === null || photo.y === null || !photo.verdict.role) return;
+    const role = photo.verdict.role;
+    const x = photo.x;
+    const y = photo.y;
+    let targetId = "";
+    apply((d) => {
+      const existing = role !== "control" ? d.controls.find((c) => c.kind === role) : undefined;
+      if (existing) {
+        targetId = existing.id;
+        return linkVerdict(
+          { ...d, controls: d.controls.map((c) => (c.id === existing.id ? { ...c, x, y, photo_id: photo.id } : c)) },
+          photo.id,
+          existing.id,
+        );
+      }
+      const c: Control = {
+        id: crypto.randomUUID(),
+        kind: role,
+        x,
+        y,
+        code: role === "control" ? photo.verdict.code ?? nextControlCode(d.controls) : null,
+        c: "",
+        d: "",
+        e: "",
+        f: "",
+        g: "",
+        h: "",
+        photo_id: photo.id,
+      };
+      targetId = c.id;
+      return linkVerdict({ ...d, controls: [...d.controls, c] }, photo.id, c.id);
+    });
+    if (targetId) onSelectSel({ type: "control", id: targetId });
+    toast.success(
+      role === "control"
+        ? "已设检查点（到第三站「线路设计」里可以改编号、补说明表）"
+        : `已${doc.controls.some((c) => c.kind === role) ? "把" : "设"}${role === "start" ? "起点 ▲" : "终点 ◎"}${doc.controls.some((c) => c.kind === role) ? "移到照片位置" : ""}`,
+    );
+  };
+
+  const applyCurrent = () => {
+    if (!sel) return;
+    if (sel.verdict.kind === "vegetation") applyVegetation(sel);
+    else if (sel.verdict.kind === "feature") applyFeature(sel);
+    else if (sel.verdict.kind === "road") applyRoad(sel);
+    else if (sel.verdict.kind === "control") applyControl(sel);
+  };
+
+  const canApply = (p: MapPhoto): boolean => {
+    if (p.x === null || p.y === null) return false;
+    const v = p.verdict;
+    if (v.kind === "vegetation") return !!v.grade;
+    if (v.kind === "feature") return !!v.symbol;
+    if (v.kind === "road") return !!v.width;
+    if (v.kind === "control") return !!v.role;
+    return false;
+  };
+
+  const selIdx = sel ? photos.findIndex((p) => p.id === sel.id) : -1;
+  const selRoadNear =
+    sel && sel.x !== null && sel.y !== null ? nearestRoadLine(doc.features, [sel.x, sel.y], 60) : null;
+  const appliedTarget = sel?.verdict.applied_feature_id
+    ? (doc.features.find((f) => f.id === sel.verdict.applied_feature_id) ??
+      doc.controls.find((c) => c.id === sel.verdict.applied_feature_id))
+    : undefined;
+
+  const selCls = "h-8 w-full rounded-md border border-slate-200 bg-white px-1.5 text-xs outline-none focus:ring-2 focus:ring-pink-200";
+
+  return (
+    <div className="space-y-3" data-testid="photo-panel">
+      <div>
+        <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Field photos</p>
+        <h3 className="font-heading text-base font-semibold">现场照片修图</h3>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+          导入带 GPS 的现场照片：有地理锚点的图会自动落位（林下 GPS 有 5–15 米误差，图上拖动标记修正）；逐张判读后一键应用成植被面、地物、道路等级或起点/终点/检查点。
+        </p>
+      </div>
+
+      <div className="flex gap-1.5">
+        <Button size="sm" className="flex-1" disabled={importing} onClick={() => fileRef.current?.click()} data-testid="photo-import-button">
+          {importing ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />} 导入照片
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => verdictFileRef.current?.click()} data-testid="photo-verdict-import-button" title="导入判读结果 JSON（按文件名预填）">
+          <FileJson className="size-4" /> 判读
+        </Button>
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,.heic,.heif"
+        multiple
+        className="hidden"
+        data-testid="photo-import-input"
+        onChange={(e) => {
+          const fs = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          void importFiles(fs);
+        }}
+      />
+      <input
+        ref={verdictFileRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        data-testid="photo-verdict-import-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void importVerdicts(f);
+        }}
+      />
+
+      {!anchor && (
+        <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="photo-no-anchor-note">
+          本图没有地理锚点（底图不是在第一站生成的）：照片不会自动落位，导入后在列表里点「放到图中央」，再在图上把标记拖到正确位置。
+        </p>
+      )}
+      {anchor && anchor.declination === null && (
+        <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="photo-no-decl-note">
+          本图锚点缺磁偏角数据，照片不会自动落位（落位需手动，见上）。
+        </p>
+      )}
+
+      {photos.length > 0 && (
+        <ul className="max-h-56 space-y-0.5 overflow-y-auto pr-0.5" data-testid="photo-list">
+          {photos.map((p, i) => {
+            const placed = p.x !== null && p.y !== null;
+            return (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectPhoto(p.id)}
+                  data-testid={`photo-item-${p.id}`}
+                  className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors ${
+                    sel?.id === p.id ? "bg-pink-50 text-slate-900" : "text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <img src={photoImageUrl(doc.id, p.id)} alt="" className="size-8 shrink-0 rounded object-cover" loading="lazy" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">
+                      {i + 1}. {p.filename || "照片"}
+                    </span>
+                    <span className="block text-[10px] text-slate-400">
+                      {placed ? (p.placed === "gps" ? "GPS 落位" : "手动落位") : "未定位"}
+                      {p.verdict.applied_feature_id ? " · 已应用" : p.verdict.kind ? " · 已判读" : ""}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {photos.length === 0 && (
+        <p className="px-1 text-xs text-slate-400" data-testid="photo-empty">还没有导入照片。实勘时用手机拍照（开定位），回来在这里导入。</p>
+      )}
+
+      {sel && (
+        <div className="space-y-2.5 border-t border-slate-100 pt-3" data-testid="photo-detail">
+          <div className="flex items-start gap-2">
+            <button type="button" onClick={() => setLightbox(true)} className="shrink-0" title="点击放大" data-testid="photo-thumb">
+              <img src={photoImageUrl(doc.id, sel.id)} alt={sel.filename} className="h-20 w-24 rounded-md object-cover ring-1 ring-slate-200" />
+            </button>
+            <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-slate-500">
+              <p className="truncate font-medium text-slate-700" data-testid="photo-filename">
+                {selIdx + 1}. {sel.filename || "照片"}
+              </p>
+              <p data-testid="photo-meta-coords">
+                {sel.lat !== null && sel.lon !== null ? `GPS ${sel.lat.toFixed(6)}, ${sel.lon.toFixed(6)}` : "无 GPS 坐标"}
+                {sel.heading !== null ? ` · 朝向 ${Math.round(sel.heading)}°` : ""}
+              </p>
+              <p>{sel.taken_at ? `拍摄 ${sel.taken_at.replace("T", " ")}` : "无拍摄时间"}</p>
+              <p data-testid="photo-meta-pos">
+                {sel.x !== null && sel.y !== null
+                  ? `图上位置 ${sel.x}, ${sel.y}（${sel.placed === "gps" ? "GPS 投影，可拖动修正" : "手动落位"}）`
+                  : "尚未落位"}
+              </p>
+              {sel.verdict.applied_feature_id && (
+                <p className="font-semibold text-emerald-600" data-testid="photo-applied-chip">
+                  已应用
+                  {appliedTarget && "symbol" in appliedTarget
+                    ? `：${SYMBOL_BY_CODE[(appliedTarget as Feature).symbol]?.name ?? ""}`
+                    : appliedTarget
+                      ? `：${(appliedTarget as Control).kind === "control" ? `检查点 ${(appliedTarget as Control).code ?? ""}` : (appliedTarget as Control).kind === "start" ? "起点 ▲" : "终点 ◎"}`
+                      : ""}
+                </p>
+              )}
+            </div>
+            <Button size="icon-sm" variant="ghost" onClick={() => void deletePhoto(sel)} title="删除这张照片" data-testid="photo-delete">
+              <Trash2 className="size-4 text-slate-400" />
+            </Button>
+          </div>
+
+          {sel.x === null || sel.y === null ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="w-full"
+              data-testid="photo-place-center"
+              onClick={() => setPhoto(sel.id, { x: round1(doc.width / 2), y: round1(doc.height / 2), placed: "manual" })}
+            >
+              <MapPin className="size-4" /> 放到图中央（再到图上拖到正确位置）
+            </Button>
+          ) : null}
+
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-slate-500">判读类型</p>
+            <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="判读类型">
+              {(
+                [
+                  ["vegetation", "植被"],
+                  ["feature", "地物"],
+                  ["road", "道路"],
+                  ["control", "设点"],
+                ] as const
+              ).map(([kind, name]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={sel.verdict.kind === kind}
+                  onClick={() => setVerdict(sel.id, { kind })}
+                  data-testid={`photo-kind-${kind}`}
+                  className={`rounded-md px-1 py-1.5 text-xs font-medium transition-colors ${
+                    sel.verdict.kind === kind ? "bg-[#BE185D] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {sel.verdict.kind === "vegetation" && (
+            <div className="space-y-2" data-testid="photo-verdict-vegetation">
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-slate-500">植被等级</span>
+                <select className={selCls} value={sel.verdict.grade ?? ""} onChange={(e) => setVerdict(sel.id, { grade: e.target.value || null })} data-testid="photo-grade-select">
+                  <option value="">选择等级…</option>
+                  {VEG_GRADES.map((g) => (
+                    <option key={g.grade} value={g.grade}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-slate-500">灌木高度（判读依据）</span>
+                <select className={selCls} value={sel.verdict.shrub ?? ""} onChange={(e) => setVerdict(sel.id, { shrub: e.target.value || null })} data-testid="photo-shrub-select">
+                  <option value="">未记录</option>
+                  {SHRUB_BANDS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-slate-500">生成面半径（图上单位，5 = 1 mm）</span>
+                <input type="number" min={5} max={200} step={5} className={selCls} value={radius} onChange={(e) => setRadius(Number(e.target.value) || 25)} data-testid="photo-radius-input" />
+              </label>
+            </div>
+          )}
+
+          {sel.verdict.kind === "feature" && (
+            <div className="space-y-2" data-testid="photo-verdict-feature">
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-slate-500">地物类型</span>
+                <select className={selCls} value={sel.verdict.symbol ?? ""} onChange={(e) => setVerdict(sel.id, { symbol: e.target.value || null })} data-testid="photo-symbol-select">
+                  <option value="">选择地物…</option>
+                  {FEATURE_SYMBOL_CODES.map((code) => (
+                    <option key={code} value={code}>
+                      {SYMBOL_BY_CODE[code]?.name ?? code}（{SYMBOL_BY_CODE[code]?.isom ?? ""}）
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-slate-500">大小</span>
+                <select className={selCls} value={sel.verdict.size ?? "中"} onChange={(e) => setVerdict(sel.id, { size: e.target.value })} data-testid="photo-size-select">
+                  {SIZE_BANDS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-[11px] leading-snug text-slate-400">点符号按 ISOM 标准尺寸绘制，大小档记入判读；建筑物按大小档生成方形草稿，可继续改形。</p>
+            </div>
+          )}
+
+          {sel.verdict.kind === "road" && (
+            <div className="space-y-2" data-testid="photo-verdict-road">
+              <p className="text-xs font-medium text-slate-500">道路宽窄</p>
+              <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="道路宽窄">
+                {ROAD_BANDS.map((b) => (
+                  <button
+                    key={b.symbol}
+                    type="button"
+                    role="radio"
+                    aria-checked={sel.verdict.width === b.symbol}
+                    onClick={() => setVerdict(sel.id, { width: b.symbol })}
+                    data-testid={`photo-width-${b.symbol}`}
+                    className={`rounded-md px-1 py-1.5 text-xs font-medium transition-colors ${
+                      sel.verdict.width === b.symbol ? "bg-[#BE185D] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {b.name}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] leading-snug text-slate-400" data-testid="photo-road-near">
+                {sel.x === null || sel.y === null
+                  ? "照片落位后，应用会改离它最近的一条道路线。"
+                  : selRoadNear
+                    ? `将改最近的道路：${SYMBOL_BY_CODE[selRoadNear.feature.symbol]?.name ?? selRoadNear.feature.symbol}（距照片约 ${(selRoadNear.dist / 5).toFixed(1)} mm）`
+                    : "照片附近 12 mm 内没有道路线地物——先在图上画出这条路，再应用。"}
+              </p>
+            </div>
+          )}
+
+          {sel.verdict.kind === "control" && (
+            <div className="space-y-2" data-testid="photo-verdict-control">
+              <p className="text-xs font-medium text-slate-500">这个位置是</p>
+              <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="设点用途">
+                {CONTROL_ROLES.map((r) => (
+                  <button
+                    key={r.role}
+                    type="button"
+                    role="radio"
+                    aria-checked={sel.verdict.role === r.role}
+                    onClick={() => setVerdict(sel.id, { role: r.role })}
+                    data-testid={`photo-role-${r.role}`}
+                    className={`rounded-md px-1 py-1.5 text-xs font-medium transition-colors ${
+                      sel.verdict.role === r.role ? "bg-[#BE185D] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {r.name}
+                  </button>
+                ))}
+              </div>
+              {sel.verdict.role === "control" && (
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-500">检查点编号（可空，第三站可补）</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    className={selCls}
+                    value={sel.verdict.code ?? ""}
+                    placeholder="留空自动编号"
+                    onChange={(e) => setVerdict(sel.id, { code: e.target.value ? Number(e.target.value) : null })}
+                    data-testid="photo-code-input"
+                  />
+                </label>
+              )}
+              <p className="text-[11px] leading-snug text-slate-400">
+                应用后写入本图的检查点数据（与第三站「线路设计」同一套）：第三站能直接改编号、补说明表、连线。起点/终点已有时，应用会把它移到照片位置。
+              </p>
+            </div>
+          )}
+
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-500">备注</span>
+            <textarea
+              className="min-h-12 w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs outline-none focus:ring-2 focus:ring-pink-200"
+              value={sel.verdict.note}
+              placeholder="现场备注，如：倒木旁的大石，约 1.2 米高"
+              onChange={(e) => setVerdict(sel.id, { note: e.target.value })}
+              data-testid="photo-note-input"
+            />
+          </label>
+
+          <Button
+            size="sm"
+            className="w-full"
+            disabled={!canApply(sel) || sel.verdict.applied_feature_id !== null}
+            onClick={applyCurrent}
+            data-testid="photo-apply"
+          >
+            <Camera className="size-4" />
+            {sel.verdict.applied_feature_id !== null ? "已应用到地图" : sel.x === null || sel.y === null ? "先落位再应用" : "应用到地图"}
+          </Button>
+        </div>
+      )}
+
+      {lightbox && sel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6" onClick={() => setLightbox(false)} data-testid="photo-lightbox">
+          <img src={photoImageUrl(doc.id, sel.id)} alt={sel.filename} className="max-h-full max-w-full rounded-lg object-contain" />
+          <button type="button" className="absolute right-4 top-4 rounded-full bg-white/90 p-1.5 text-slate-700" onClick={() => setLightbox(false)} aria-label="关闭大图">
+            <X className="size-5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,10 +1,10 @@
-import { Hand, MousePointer2 } from "lucide-react";
+import { Hand, Magnet, MousePointer2, Spline } from "lucide-react";
 import { CourseSwatch, SymbolSwatch } from "@/components/MapSheet";
 import { SURVEY_GROUPS, SYMBOL_BY_CODE } from "@/lib/symbols";
 import type { ControlKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export type Tool = "select" | "pan" | `sym:${string}` | `course:${ControlKind}`;
+export type Tool = "select" | "pan" | "nodes" | `sym:${string}` | `course:${ControlKind}`;
 
 const COURSE_TOOLS: { kind: ControlKind; name: string; key: string }[] = [
   { kind: "start", name: "起点", key: "S" },
@@ -41,26 +41,37 @@ function ToolButton({
 }
 
 /**
- * Left tool rail (Phase H). Two variants, one per drawing station:
+ * Left tool rail (Phase H; widened in the 2026-11-10 layout shift).
+ * Two variants, one per drawing station:
  *  - "survey" （实勘修图）: the full symbol library grouped the way a
  *    surveyor thinks — 路径类 / 人工物类 / 水体类 / 植被地貌类 / 注记
  *    (SURVEY_GROUPS) — every map symbol exactly once;
  *  - "course" （线路设计）: just 选择/平移 and the three course tools.
  * Stations 1 and 4 show no rail at all (the canvas gets the width).
- * The rail is deliberately slim (~208 / ~176 px): panels yield to the map.
+ * The rail tops the left column; the selection editor docks beneath
+ * it (SelectionDock), so both variants are 224px wide — the Phase G
+ * symbol-picker fields need ~Inspector width to stay usable. The rail
+ * flexes (min-h-0 flex-1) so the dock can take its share below.
  */
 export default function SymbolPalette({
   tool,
   onTool,
   variant,
+  snapOn,
+  onSnapChange,
 }: {
   tool: Tool;
   onTool: (t: Tool) => void;
   variant: "survey" | "course";
+  /** Object snapping (Phase K1, survey station): node drags and
+   *  newly drawn points snap to nearby features' nodes/edges.
+   *  Optional — only the survey rail renders the controls. */
+  snapOn?: boolean;
+  onSnapChange?: (v: boolean) => void;
 }) {
   return (
     <aside
-      className={cn("flex shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white", variant === "survey" ? "w-52" : "w-44")}
+      className={cn("flex min-h-0 w-56 shrink-0 flex-1 flex-col overflow-y-auto border-r border-slate-200 bg-white")}
       data-testid="symbol-palette"
       data-variant={variant}
     >
@@ -72,6 +83,32 @@ export default function SymbolPalette({
           <Hand className="size-4 shrink-0" /> 平移 <kbd className="ml-auto font-mono text-[10px] opacity-60">H</kbd>
         </ToolButton>
       </div>
+
+      {variant === "survey" && (
+        <div className="space-y-1 border-b border-slate-200 p-2">
+          <ToolButton active={tool === "nodes"} onClick={() => onTool("nodes")} testId="tool-nodes">
+            <Spline className="size-4 shrink-0" /> 节点编辑 <kbd className="ml-auto font-mono text-[10px] opacity-60">N</kbd>
+          </ToolButton>
+          <label
+            className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-[12.5px] text-slate-700 hover:bg-slate-100"
+            data-testid="snap-toggle-row"
+          >
+            <Magnet className="size-4 shrink-0 text-slate-500" /> 对象吸附
+            <input
+              type="checkbox"
+              className="ml-auto size-4 accent-[#BE185D]"
+              checked={snapOn ?? true}
+              onChange={(e) => onSnapChange?.(e.target.checked)}
+              data-testid="snap-toggle"
+            />
+          </label>
+          {tool === "nodes" && (
+            <p className="px-1 pt-0.5 text-[11px] leading-snug text-slate-400">
+              先点选一条线或一个面：点边线插入节点 · 点节点删除 · 拖动节点移位。
+            </p>
+          )}
+        </div>
+      )}
 
       {variant === "course" && (
         <section className="p-2">
@@ -89,7 +126,7 @@ export default function SymbolPalette({
               </ToolButton>
             ))}
           </div>
-          <p className="px-1 pt-2 text-[11px] leading-snug text-slate-400">在画布上点击放置；说明表在右侧编辑。</p>
+          <p className="px-1 pt-2 text-[11px] leading-snug text-slate-400">在画布上点击放置；选中后在左下方编辑，右侧说明表随输入自动更新。</p>
         </section>
       )}
 

@@ -1,13 +1,16 @@
-import { useRef } from "react";
-import { ImagePlus, Paintbrush, Plus, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { ImagePlus, Paintbrush, Plus, RectangleHorizontal, RectangleVertical, RotateCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { rotationOf } from "@/lib/basePlacement";
 import { fileToDataUrl } from "@/lib/exportImage";
-import { hasLayoutContent, layoutOf, whiteoutStrokesOf, type MapDoc, type MapLayout, type SponsorMark } from "@/lib/types";
+import { overflowOf, resizePaper, rotateMapBody, swapPaperOrientation } from "@/lib/sheetOps";
+import { PAPERS } from "@/lib/symbols";
+import { baseNaturalOf, hasLayoutContent, IDENTITY_BASE_TRANSFORM, layoutOf, whiteoutStrokesOf, type BaseNatural, type MapDoc, type MapLayout, type SponsorMark } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Apply = (fn: (d: MapDoc) => MapDoc, record?: boolean) => void;
@@ -15,6 +18,12 @@ type Apply = (fn: (d: MapDoc) => MapDoc, record?: boolean) => void;
 interface Props {
   doc: MapDoc;
   apply: Apply;
+  /** Whole-sheet geometry ops (local v1.9): paper swap / map-body
+   *  rotation. Routed through the editor's sheet-op path, which
+   *  clears the undo history (it snapshots layers only). */
+  onSheetOp: (fn: (d: MapDoc) => MapDoc) => void;
+  /** The underlay's live natural size, for placement maths. */
+  baseNatural: BaseNatural | null;
   selSponsor: string | null;
   onSelSponsor: (id: string | null) => void;
   /** Whiteout brush (Phase I): mode toggle + size slider live here,
@@ -38,16 +47,35 @@ const newSponsor = (patch: Partial<SponsorMark>): SponsorMark => ({
 
 /**
  * Station 4 （版面设计） panel. Section order follows the mapper's
- * workflow (Lijian 2026-11-10): FIRST brush the edges white
- * （刷白修边）, THEN lay out the sheet — event name / organizer /
- * event info, sponsor marks, and the remaining switches. Everything
- * is stored on the map document (layout / whiteout_strokes) and
+ * workflow as settled 2026-11-11 (local v1.9): ① paper first
+ * （选纸 — orientation, then 图面旋转 only when the area's shape
+ * demands it; both rigid, scale never changes), ② 图白 (frame
+ * whiteout + brush touch-ups), THEN the furniture — event name /
+ * organizer / event info, sponsor marks, and the remaining
+ * switches — placed once, on the final geometry. Everything is
+ * stored on the map document (layout / whiteout_strokes) and
  * autosaved with it. While the layout is empty the print path stays
  * the legacy one; the note at the bottom says which mode will print.
  */
-export default function LayoutPanel({ doc, apply, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius, onBrushRadiusChange }: Props) {
+export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius, onBrushRadiusChange }: Props) {
   const layout = layoutOf(doc);
   const strokes = whiteoutStrokesOf(doc);
+  const nat = baseNatural ?? baseNaturalOf(doc);
+  const curRot = rotationOf(doc.base_transform ?? IDENTITY_BASE_TRANSFORM);
+  const [angleDraft, setAngleDraft] = useState<string | null>(null);
+  const angleShown = angleDraft ?? String(Math.round(curRot * 10) / 10);
+  const overflow = overflowOf(doc, nat);
+  const isLandscape = doc.width > doc.height;
+  const mm = (u: number) => Math.round(u / 5);
+
+  const applyAngle = (target: number) => {
+    const t = Math.max(-90, Math.min(90, Math.round(target * 10) / 10));
+    const delta = Math.round((t - curRot) * 10) / 10;
+    setAngleDraft(null);
+    if (delta === 0) return;
+    onSheetOp((d) => rotateMapBody(d, delta, nat));
+    toast.success(`图面已整体旋转到 ${t}°（底图＋实勘＋线路一起转，比例尺不变）`);
+  };
   const fileRef = useRef<HTMLInputElement>(null);
   const logoTarget = useRef<string | "__new__">("__new__");
 
@@ -101,15 +129,156 @@ export default function LayoutPanel({ doc, apply, selSponsor, onSelSponsor, brus
           <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Finished sheet</p>
           <h3 className="font-heading text-base font-semibold">版面设计</h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            先刷白修边，再排版放徽标、放名称。中间是真实纸面比例预览，徽标、标题块、说明表都可直接拖动。
+            顺序：先选纸、转图，再图白修边，最后放名称、主办与徽标。中间是真实纸面比例预览，徽标、标题块、说明表都可直接拖动。
           </p>
         </div>
 
         <div className="space-y-2 border-t border-slate-100 pt-3">
           <div className="flex items-center justify-between">
-            <Label className="text-slate-600">① 刷白修边</Label>
-            <span className="text-[11px] text-slate-400">先修边 · 腾出放标的空白</span>
+            <Label className="text-slate-600">① 纸张与图面</Label>
+            <span className="text-[11px] text-slate-400">先选纸 · 放不下再转图</span>
           </div>
+          <p className="text-[11px] leading-relaxed text-slate-500">
+            纸 {mm(doc.width)} × {mm(doc.height)} mm（{isLandscape ? "横版" : doc.width === doc.height ? "方形" : "竖版"}）。先让图北朝上、北线贴纸边平齐放下；狭长、斜向的异形测区放不下时，再整体转图面——转图是刚性旋转，比例尺不变，北线随图转、依然如实指磁北。
+          </p>
+          <div className="flex gap-2">
+            <Button
+              variant={!isLandscape && doc.width !== doc.height ? "default" : "outline"}
+              size="sm"
+              className="h-8 flex-1 text-xs"
+              data-testid="layout-paper-portrait"
+              onClick={() => {
+                if (isLandscape) {
+                  onSheetOp((d) => swapPaperOrientation(d, nat));
+                  toast.success("已换竖版纸（图面大小、比例尺不变）");
+                }
+              }}
+            >
+              <RectangleVertical className="size-3.5" /> 竖版
+            </Button>
+            <Button
+              variant={isLandscape ? "default" : "outline"}
+              size="sm"
+              className="h-8 flex-1 text-xs"
+              data-testid="layout-paper-landscape"
+              onClick={() => {
+                if (!isLandscape && doc.width !== doc.height) {
+                  onSheetOp((d) => swapPaperOrientation(d, nat));
+                  toast.success("已换横版纸（图面大小、比例尺不变）");
+                }
+              }}
+            >
+              <RectangleHorizontal className="size-3.5" /> 横版
+            </Button>
+          </div>
+          <div className="flex gap-2">
+            {([
+              { key: "a4", name: "A4", p: PAPERS.find((pp) => pp.key === "a4p")! },
+              { key: "a3", name: "A3", p: PAPERS.find((pp) => pp.key === "a3p")! },
+              { key: "letter", name: "Letter", p: PAPERS.find((pp) => pp.key === "ltp")! },
+            ]).map((s) => {
+              const active =
+                Math.min(doc.width, doc.height) === s.p.width &&
+                Math.max(doc.width, doc.height) === s.p.height;
+              return (
+                <Button
+                  key={s.key}
+                  variant={active ? "default" : "outline"}
+                  size="sm"
+                  className="h-8 flex-1 text-xs"
+                  data-testid={`layout-paper-size-${s.key}`}
+                  onClick={() => {
+                    if (active) return;
+                    const w = isLandscape ? s.p.height : s.p.width;
+                    const h = isLandscape ? s.p.width : s.p.height;
+                    onSheetOp((d) => resizePaper(d, w, h, nat));
+                    toast.success(`已换 ${s.name} 纸（图面大小、比例尺不变）`);
+                  }}
+                >
+                  {s.name}
+                </Button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] leading-snug text-slate-400">
+            纸张只有 A4 / A3 / Letter 三种，与比例尺互相独立：换纸只换纸框，改比例尺（地图设置里）只缩放图面。
+          </p>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <span>图面旋转角（整体转）</span>
+              <span className="flex items-center gap-1">
+                <Input
+                  value={angleShown}
+                  inputMode="decimal"
+                  className="h-6 w-16 px-1.5 text-right font-mono text-[11px]"
+                  data-testid="layout-rotate-input"
+                  onChange={(e) => setAngleDraft(e.target.value)}
+                  onBlur={() => {
+                    const v = parseFloat(angleShown);
+                    if (!Number.isNaN(v)) applyAngle(v);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  }}
+                />
+                <span>°</span>
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-60}
+              max={60}
+              step={1}
+              value={Math.max(-60, Math.min(60, Math.round(curRot)))}
+              onChange={(e) => applyAngle(Number(e.target.value))}
+              className="w-full accent-[#BE185D]"
+              data-testid="layout-rotate-slider"
+            />
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-slate-400">顺时针为正 · 家具（名称/说明表）不转</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5 text-[11px] text-slate-500"
+                data-testid="layout-rotate-zero"
+                onClick={() => applyAngle(0)}
+              >
+                <RotateCw className="size-3" /> 归零
+              </Button>
+            </div>
+          </div>
+          {overflow && (
+            <p className="rounded-lg bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-700 ring-1 ring-amber-200" data-testid="layout-overflow-warning">
+              图面内容超出纸面（
+              {[
+                overflow.left > 1 ? `左 ${mm(overflow.left)}mm` : "",
+                overflow.top > 1 ? `上 ${mm(overflow.top)}mm` : "",
+                overflow.right > 1 ? `右 ${mm(overflow.right)}mm` : "",
+                overflow.bottom > 1 ? `下 ${mm(overflow.bottom)}mm` : "",
+              ]
+                .filter(Boolean)
+                .join("、")}
+              ）。换个方向或更大的纸，或调整转角——不要缩放图，比例尺会失真。
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-2 border-t border-slate-100 pt-3">
+          <div className="flex items-center justify-between">
+            <Label className="text-slate-600">② 图白修边</Label>
+            <span className="text-[11px] text-slate-400">腾出放家具的白场</span>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={layout.frame_whiteout === true}
+              onCheckedChange={(v) => setLayout({ frame_whiteout: !!v })}
+              data-testid="layout-frame-whiteout"
+            />
+            图幅外自动修白（图白）
+          </label>
+          <p className="text-[11px] leading-relaxed text-slate-500">
+            把底图图幅之外（转图后露出的边角）一键盖白成干净白场，家具都落在白场上。{doc.base_image && !nat ? "底图尺寸读取中，稍候生效。" : ""}局部再用下面的刷子细修。
+          </p>
           <p className="text-[11px] leading-relaxed text-slate-500">
             在中间预览上按住拖动，把地图边缘刷白（笔迹平滑、无锯齿）。刷白只盖住地图内容，徽标和文字永远在刷白之上，不会被刷掉。
           </p>
@@ -182,7 +351,7 @@ export default function LayoutPanel({ doc, apply, selSponsor, onSelSponsor, brus
         </div>
 
         <div className="space-y-3 border-t border-slate-100 pt-3">
-          <Label className="text-slate-600">② 赛事名称与信息</Label>
+          <Label className="text-slate-600">③ 赛事名称与信息</Label>
           <div className="space-y-1">
             <Label className="text-xs text-slate-500">比赛名称</Label>
             <Input
@@ -251,7 +420,7 @@ export default function LayoutPanel({ doc, apply, selSponsor, onSelSponsor, brus
 
         <div className="space-y-2 border-t border-slate-100 pt-3">
           <div className="flex items-center justify-between">
-            <Label className="text-slate-600">③ 赞助徽标</Label>
+            <Label className="text-slate-600">④ 赞助徽标</Label>
             <span className="text-[11px] text-slate-400">名称 / 徽标，可多个</span>
           </div>
           <input
@@ -367,7 +536,7 @@ export default function LayoutPanel({ doc, apply, selSponsor, onSelSponsor, brus
         </div>
 
         <div className="space-y-2 border-t border-slate-100 pt-3">
-          <Label className="text-slate-600">④ 其余版面项</Label>
+          <Label className="text-slate-600">⑤ 其余版面项</Label>
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={layout.show_desc}

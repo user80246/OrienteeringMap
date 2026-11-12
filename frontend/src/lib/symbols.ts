@@ -1,4 +1,4 @@
-// ISOM 2017-2 symbol set (31 map symbols + text note; the last six map
+// ISOM 2017-2 symbol set (34 map symbols + text note; the last six map
 // symbols — wall / tower / cairn / prominent man-made feature / spring /
 // vegetation boundary — were added in Phase H after a field-survey
 // coverage audit: they are the features a surveyor most often has to add
@@ -56,8 +56,17 @@ export const SYMBOLS: SymbolDef[] = [
   { code: "marsh", isom: "308", name: "沼泽", kind: "area", category: "water", z: 28 },
   { code: "open_land", isom: "401", name: "开阔地", kind: "area", category: "vegetation", z: 10 },
   { code: "rough_open", isom: "403", name: "半开阔地", kind: "area", category: "vegetation", z: 10 },
+  // 405 / 407 / 409 joined in local v1.7: the field-photo verdict
+  // panel grades vegetation in all six ISOM runnability grades, and
+  // the survey palette needs the same three for hand-drawn survey
+  // corrections. 405 renders white (runnable forest IS white on the
+  // sheet); 407/409 render as green vertical-stripe screens over
+  // white (MapSheet patterns ug1/ug2).
+  { code: "forest_runnable", isom: "405", name: "可通行林地", kind: "area", category: "vegetation", z: 11 },
   { code: "forest_slow", isom: "406", name: "跑动较慢林", kind: "area", category: "vegetation", z: 12 },
+  { code: "undergrowth_slow", isom: "407", name: "灌木慢行地", kind: "area", category: "vegetation", z: 12 },
   { code: "forest_difficult", isom: "408", name: "难跑林", kind: "area", category: "vegetation", z: 13 },
+  { code: "undergrowth_difficult", isom: "409", name: "灌木难行地", kind: "area", category: "vegetation", z: 13 },
   { code: "vegetation_impassable", isom: "410", name: "不可通行植被", kind: "area", category: "vegetation", z: 14 },
   { code: "paved_area", isom: "501", name: "铺装地面", kind: "area", category: "manmade", z: 20 },
   { code: "road", isom: "502", name: "公路", kind: "line", category: "manmade", z: 55 },
@@ -100,7 +109,8 @@ export const SURVEY_GROUPS: { key: string; name: string; color: string; codes: s
     codes: [
       "contour", "index_contour", "form_line", "knoll", "depression", "cliff", "boulder",
       "boulder_field", "stony_ground", "vegetation_boundary", "open_land", "rough_open",
-      "forest_slow", "forest_difficult", "vegetation_impassable",
+      "forest_runnable", "forest_slow", "undergrowth_slow", "forest_difficult",
+      "undergrowth_difficult", "vegetation_impassable",
     ],
   },
   { key: "notes", name: "注记", color: ISOM.black, codes: ["label"] },
@@ -130,4 +140,8 @@ export const PAPERS: { key: string; name: string; width: number; height: number 
   { key: "a4l", name: "A4 横版", width: 1485, height: 1050 },
   { key: "a3p", name: "A3 竖版", width: 1485, height: 2100 },
   { key: "a3l", name: "A3 横版", width: 2100, height: 1485 },
+  // North-American Letter (216 × 279 mm), added v1.12 at Lijian's
+  // request: the paper set is A4 / A3 / Letter only.
+  { key: "ltp", name: "Letter 竖版", width: 1080, height: 1395 },
+  { key: "ltl", name: "Letter 横版", width: 1395, height: 1080 },
 ];

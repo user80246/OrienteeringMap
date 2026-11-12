@@ -3,11 +3,11 @@ import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { zhCN } from "date-fns/locale";
-import { Copy, ImageIcon, Loader2, LogOut, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { Copy, Home, ImageIcon, Loader2, LogOut, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import Logo from "@/components/Logo";
 import { MapStatic } from "@/components/MapSheet";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -79,12 +79,24 @@ export default function Dashboard() {
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">
           <Logo />
           <div className="flex items-center gap-3">
+            {/* Local edition: a way back to the product's shop window
+                (/welcome renders the landing page in preview form);
+                online visitors reach it at "/" anyway. */}
+            {me.data?.local_mode && (
+              <Link to="/welcome" className={buttonVariants({ variant: "ghost", size: "sm" })} data-testid="dashboard-welcome-link">
+                <Home className="size-4" /> 网站首页
+              </Link>
+            )}
             <span className="hidden text-sm text-slate-600 sm:inline" data-testid="user-name">
               {me.data?.name}
             </span>
-            <Button variant="ghost" size="sm" onClick={() => endSession("/")} data-testid="logout-button">
-              <LogOut className="size-4" /> 退出
-            </Button>
+            {/* Local edition: /auth/me auto-signs-in on the next visit,
+                so 退出 would bounce straight back in — hide it there. */}
+            {!me.data?.local_mode && (
+              <Button variant="ghost" size="sm" onClick={() => endSession("/")} data-testid="logout-button">
+                <LogOut className="size-4" /> 退出
+              </Button>
+            )}
           </div>
         </div>
       </header>

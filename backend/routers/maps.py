@@ -40,6 +40,7 @@ def _new_doc(owner_id: str, body: MapCreate) -> dict:
         "has_base_image": False,
         "base_opacity": 0.6,
         "base_visible": True,
+        "versions": [],
         "features": [],
         "controls": [],
         "created_at": now,
@@ -107,6 +108,15 @@ async def duplicate_map(map_id: str, user: dict = Depends(get_current_user)):
     src = await _owned(map_id, user)
     now = utcnow()
     copy = {**src, "id": new_id(), "name": f"{src['name']} 副本"[:80], "created_at": now, "updated_at": now}
+    # Field photos (v1.7): the copy keeps the photo metadata only if
+    # the photo files come with it (local edition); online, or when
+    # the files are gone, the copy starts photo-free rather than
+    # pointing at another map's files.
+    if copy.get("photos"):
+        from lib import photostore
+
+        if not photostore.copy_map_photos(map_id, copy["id"]):
+            copy["photos"] = []
     await db.maps.insert_one(dict(copy))
     return MapSummary(**copy)
 
@@ -115,4 +125,9 @@ async def duplicate_map(map_id: str, user: dict = Depends(get_current_user)):
 async def delete_map(map_id: str, user: dict = Depends(get_current_user)):
     await _owned(map_id, user)
     await db.maps.delete_one({"id": map_id})
+    # The map's field-photo files go with it (local edition; a
+    # no-op when there is no photo directory).
+    from lib import photostore
+
+    photostore.delete_map_photos(map_id)
     return {"ok": True}

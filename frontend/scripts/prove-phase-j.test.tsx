@@ -13,7 +13,7 @@ import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MapStatic, layoutOrgAnchor } from "@/components/MapSheet";
-import Inspector from "@/components/editor/Inspector";
+import Inspector, { SelectionDock } from "@/components/editor/Inspector";
 import LayoutPanel from "@/components/editor/LayoutPanel";
 import LayoutPreview from "@/components/editor/LayoutPreview";
 import StationStepper, { STATIONS } from "@/components/editor/StationStepper";
@@ -87,20 +87,20 @@ describe("phase-j acceptance", () => {
   it("② station 1 inspector: calibration + scale/paper/contour/notes", () => {
     const doc = docWith({ base_image: LOGO_PNG });
     const html = renderToStaticMarkup(
-      <Inspector doc={doc} station={1} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
+      <Inspector doc={doc} station={1} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onReturnAlignBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
     );
     for (const id of ["base-panel", "base-image-opacity-slider", "base-adjust-toggle", "base-scale-slider", "base-transform-reset", "map-settings", "map-scale-select", "map-paper-select", "map-contour-input", "map-description-input"]) {
       expect(html, id).toContain(`data-testid="${id}"`);
     }
   });
 
-  it("③ station 2: survey palette = 5 survey groups, all 32 tools; inspector home = survey overview", () => {
+  it("③ station 2: survey palette = 5 survey groups, all 35 tools; inspector home = survey overview", () => {
     const pal = renderToStaticMarkup(<SymbolPalette tool="select" onTool={noop} variant="survey" />);
     for (const g of ["路径类", "人工物类", "水体类", "植被地貌类", "注记"]) expect(pal, g).toContain(g);
-    const tools = new Set([...pal.matchAll(/data-testid="tool-([a-z_]+)"/g)].map((m) => m[1]).filter((t) => t !== "select" && t !== "pan"));
-    expect(tools.size).toBe(32); // 31 map symbols + text note, each exactly once
+    const tools = new Set([...pal.matchAll(/data-testid="tool-([a-z_]+)"/g)].map((m) => m[1]).filter((t) => t !== "select" && t !== "pan" && t !== "nodes"));
+    expect(tools.size).toBe(35); // 34 map symbols + text note (31 + the v1.7 vegetation grades 405/407/409), each exactly once (modes select/pan/nodes excluded — 节点编辑 is a mode, not a catalogue tool)
     const insp = renderToStaticMarkup(
-      <Inspector doc={docWith({})} station={2} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
+      <Inspector doc={docWith({})} station={2} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onReturnAlignBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
     );
     expect(insp).toContain('data-testid="survey-panel"');
     expect(insp).toContain("全部地物");
@@ -110,7 +110,7 @@ describe("phase-j acceptance", () => {
     const pal = renderToStaticMarkup(<SymbolPalette tool="select" onTool={noop} variant="course" />);
     expect(pal).toContain('data-variant="course"');
     const insp = renderToStaticMarkup(
-      <Inspector doc={docWith({})} station={3} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
+      <Inspector doc={docWith({})} station={3} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onReturnAlignBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
     );
     expect(insp).toContain('data-testid="desc-panel"');
     expect(insp).toContain('data-testid="control-desc-table"');
@@ -184,17 +184,23 @@ describe("phase-j acceptance", () => {
     expect(panelNull).not.toContain("layout-org-pos-reset");
   });
 
-  it("⑥ density: right panels 228px, left rails 208/176px", () => {
+  it("⑥ density: right panels 228px, left columns unified at 224px (layout shift)", () => {
     const insp = renderToStaticMarkup(
-      <Inspector doc={docWith({})} station={1} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
+      <Inspector doc={docWith({})} station={1} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onReturnAlignBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
     );
     expect(insp).toContain("w-[228px]");
     const panel = renderToStaticMarkup(
       <LayoutPanel doc={docWith({})} apply={noop} selSponsor={null} onSelSponsor={noop} brushMode={false} onBrushModeChange={noop} brushRadius={26} onBrushRadiusChange={noop} />,
     );
     expect(panel).toContain("w-[228px]");
-    expect(renderToStaticMarkup(<SymbolPalette tool="select" onTool={noop} variant="survey" />)).toContain("w-52");
-    expect(renderToStaticMarkup(<SymbolPalette tool="select" onTool={noop} variant="course" />)).toContain("w-44");
+    // Layout shift (2026-11-10): the selection editor docks under the
+    // rail, so both rails grew to the editor-friendly 224px (w-56) —
+    // survey 208→224, course 176→224; the right column stays 228px.
+    expect(renderToStaticMarkup(<SymbolPalette tool="select" onTool={noop} variant="survey" />)).toContain("w-56");
+    expect(renderToStaticMarkup(<SymbolPalette tool="select" onTool={noop} variant="course" />)).toContain("w-56");
+    expect(
+      renderToStaticMarkup(<SelectionDock doc={docWith({})} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} />),
+    ).toContain("w-56");
   });
 
   it("writes the four station pages for screenshotting", () => {
@@ -220,12 +226,26 @@ html,body{margin:0;padding:0;background:#e2e8f0}
       `<div style="width:600px;flex:none">${renderToStaticMarkup(<MapStatic map={doc} className="block h-auto w-full" />)}</div>`;
     const inspector = (doc: MapDoc, station: 1 | 2 | 3) =>
       renderToStaticMarkup(
-        <Inspector doc={doc} station={station} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
+        <Inspector doc={doc} station={station} selected={null} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onReturnAlignBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
       );
 
+    // Left column (layout shift): rail on top, selection dock below —
+    // composed exactly as Editor composes them (flex column).
+    const leftCol = (variant: "survey" | "course", doc: MapDoc, selected: { type: "feature" | "control"; id: string } | null) =>
+      `<div data-leftcol="1" style="display:flex;flex-direction:column;height:928px;flex:none">${renderToStaticMarkup(
+        <SymbolPalette tool="select" onTool={noop} variant={variant} />,
+      )}${renderToStaticMarkup(<SelectionDock doc={doc} selected={selected} apply={noop} onSelect={noop} onDeleteSelected={noop} />)}</div>`;
+    const selCtl = SAMPLE_MAP.controls.find((c) => c.kind === "control")!;
+    const sel3 = { type: "control" as const, id: selCtl.id };
+
     writeFileSync(path.join(HERE, "proof-station1.html"), frame(1, `${centre(docWith({ base_image: LOGO_PNG }))}${inspector(docWith({ base_image: LOGO_PNG }), 1)}`));
-    writeFileSync(path.join(HERE, "proof-station2.html"), frame(2, `${renderToStaticMarkup(<SymbolPalette tool="select" onTool={noop} variant="survey" />)}${centre(docWith({}))}${inspector(docWith({}), 2)}`));
-    writeFileSync(path.join(HERE, "proof-station3.html"), frame(3, `${renderToStaticMarkup(<SymbolPalette tool="select" onTool={noop} variant="course" />)}${centre(docWith({}))}${inspector(docWith({}), 3)}`));
+    writeFileSync(path.join(HERE, "proof-station2.html"), frame(2, `${leftCol("survey", docWith({}), null)}${centre(docWith({}))}${inspector(docWith({}), 2)}`));
+    // Station 3 is shot with a control SELECTED: its editor sits in the
+    // left dock while the description sheet stays in the right column.
+    const insp3 = renderToStaticMarkup(
+      <Inspector doc={docWith({})} station={3} selected={sel3} apply={noop} onSelect={noop} onDeleteSelected={noop} onMoveControl={noop} onUploadBase={noop} onReturnAlignBase={noop} onRemoveBase={noop} baseBusy={false} baseAdjust={false} onBaseAdjustChange={noop} />,
+    );
+    writeFileSync(path.join(HERE, "proof-station3.html"), frame(3, `${leftCol("course", docWith({}), sel3)}${centre(docWith({}))}${insp3}`));
     const doc4 = docWith({
       // org_pos pinned: the station-4 shot shows the organizer as a
       // standalone block on the sheet + the panel's 已定位 state.

@@ -18,6 +18,10 @@ interface Props {
   onBrushModeChange: (v: boolean) => void;
   /** Brush radius in sheet units; the size slider lives in LayoutPanel. */
   brushRadius: number;
+  /** Sheet zoom, 1 = fit to window (v1.8: every station zooms). Owned
+   *  by the Editor so the header zoom controls drive it too. */
+  zoom: number;
+  onZoomChange: (z: number) => void;
 }
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
@@ -47,8 +51,72 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
  * brushing is the edge that prints. Releasing the pointer commits the
  * stroke through apply/autosave; undo/clear live in LayoutPanel.
  */
-export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius }: Props) {
+export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius, zoom, onZoomChange }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // ---- sheet zoom (v1.8) ----
+  // Layout-based zoom: the sheet wrap gets a real pixel width
+  // (fit width × zoom) inside the scroll container, so every
+  // pointer handler — brush, logo drag, block drag — keeps working
+  // unchanged: they all convert through the wrap's bounding rect,
+  // which simply grows. fitW mirrors the old CSS fit rule
+  // (min(100%, (100svh - 190px) * aspect)) measured in pixels.
+  const [fitW, setFitW] = useState(0);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => {
+      const byHeight = (window.innerHeight - 190) * (doc.width / doc.height);
+      setFitW(Math.max(120, Math.min(el.clientWidth - 40, byHeight)));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [doc.width, doc.height]);
+
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const onZoomRef = useRef(onZoomChange);
+  onZoomRef.current = onZoomChange;
+  const anchorRef = useRef<{ fx: number; fy: number; cx: number; cy: number } | null>(null);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const wrap = wrapRef.current;
+      if (wrap) {
+        const r = wrap.getBoundingClientRect();
+        anchorRef.current = {
+          fx: (e.clientX - r.left) / Math.max(1, r.width),
+          fy: (e.clientY - r.top) / Math.max(1, r.height),
+          cx: e.clientX,
+          cy: e.clientY,
+        };
+      }
+      onZoomRef.current(Math.min(5, Math.max(0.4, zoomRef.current * Math.exp(-e.deltaY * 0.0015))));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+  // After a wheel zoom, scroll so the sheet point that was under
+  // the cursor stays under the cursor.
+  useEffect(() => {
+    const a = anchorRef.current;
+    const sc = scrollRef.current;
+    const wrap = wrapRef.current;
+    if (!a || !sc || !wrap) return;
+    anchorRef.current = null;
+    const r = wrap.getBoundingClientRect();
+    sc.scrollLeft += r.left + a.fx * r.width - a.cx;
+    sc.scrollTop += r.top + a.fy * r.height - a.cy;
+  }, [zoom]);
   const dragId = useRef<string | null>(null);
   const layout = layoutOf(doc);
   const logos = layout.sponsors.filter((s) => s.logo);
@@ -212,15 +280,21 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
 
   return (
     <div
+      ref={scrollRef}
       className="relative min-w-0 flex-1 overflow-auto bg-slate-200"
       style={{ backgroundImage: "radial-gradient(#94a3b8 0.8px, transparent 0.8px)", backgroundSize: "18px 18px" }}
       data-testid="layout-preview-scroll"
     >
-      <div className="flex min-h-full flex-col items-center justify-center gap-3 p-5">
+      <div className="flex min-h-full w-max min-w-full flex-col items-center justify-center gap-3 p-5">
         <div
           ref={wrapRef}
-          className="relative shadow-[0_12px_28px_rgba(15,23,42,0.28)]"
-          style={{ width: `min(100%, calc((100svh - 190px) * ${doc.width / doc.height}))` }}
+          className="relative shrink-0 shadow-[0_12px_28px_rgba(15,23,42,0.28)]"
+          style={{
+            width:
+              fitW > 0
+                ? `${Math.round(fitW * zoom)}px`
+                : `min(100%, calc((100svh - 190px) * ${doc.width / doc.height}))`,
+          }}
           data-testid="layout-preview"
         >
           <MapStatic map={doc} showLayout hideSponsorLogos className="block h-auto w-full" />

@@ -13,6 +13,11 @@ export default function App() {
     <>
       <Routes>
         <Route path="/" element={<Landing />} />
+        {/* The landing page in preview form: renders in full even in
+            the local edition (whose "/" redirects straight into the
+            editor), so the product's shop window can be viewed and
+            clicked through locally. Online it is the same page. */}
+        <Route path="/welcome" element={<Landing preview />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/maps" element={<RequireAuth><Dashboard /></RequireAuth>} />
