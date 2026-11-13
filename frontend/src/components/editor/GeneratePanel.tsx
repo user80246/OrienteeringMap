@@ -30,6 +30,9 @@ export interface GenJobView {
      *  field photos project through it. Absent on jobs from an
      *  older backend. */
     anchor?: import("@/lib/types").GeoAnchor | null;
+    /** Survey checklist read from the engine's -survey.json
+     *  (local v1.16). Absent on jobs from an older backend. */
+    survey_items?: import("@/lib/types").SurveyItem[];
   } | null;
   error: string | null;
 }

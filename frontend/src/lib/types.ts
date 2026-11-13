@@ -155,6 +155,28 @@ export function geoAnchorOf(doc: { geo_anchor?: GeoAnchor | null }): GeoAnchor |
 }
 
 /**
+ * One generator survey-checklist item (local v1.16) — mirrors
+ * backend SurveyItem and the field-survey package item format.
+ * Persisted on the document at generation time; station 2's
+ * 「发送实勘文件」 assembles the phone package from these.
+ */
+export interface SurveyItem {
+  id: string;
+  type: string;
+  lat: number;
+  lon: number;
+  grade: string;
+  priority: string;
+  reason: string;
+}
+
+/** The document's stored survey checklist ([] on documents saved
+ *  before v1.16 or whose base was not generated at station 1). */
+export function surveyItemsOf(doc: { survey_items?: SurveyItem[] | null }): SurveyItem[] {
+  return (doc.survey_items ?? []).filter((it) => it && typeof it.lat === "number" && typeof it.lon === "number");
+}
+
+/**
  * Base-map calibration (gap #2), in sheet coordinate units.
  * The underlay image is first fitted to the full sheet as before (SVG meet
  * fit); the rendered placement is T(dx, dy) ∘ S(scale about the sheet
@@ -400,6 +422,9 @@ export interface MapUpdate {
   geo_anchor?: GeoAnchor | null;
   /** Underlay intrinsic size (local v1.9) — see BaseNatural. */
   base_natural?: BaseNatural | null;
+  /** Survey checklist (local v1.16) — see SurveyItem. Optional on
+   *  the update body like photos; the editor always sends it. */
+  survey_items?: SurveyItem[];
 }
 
 export interface MapDoc {
@@ -431,6 +456,9 @@ export interface MapDoc {
   /** Underlay intrinsic size (local v1.9): optional on documents
    *  saved before the field existed — read via baseNaturalOf(). */
   base_natural?: BaseNatural | null;
+  /** Survey checklist (local v1.16): optional on documents saved
+   *  before the field existed — read via surveyItemsOf(). */
+  survey_items?: SurveyItem[] | null;
   created_at: string;
   updated_at: string;
 }

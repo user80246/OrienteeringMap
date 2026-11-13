@@ -31,6 +31,24 @@ class Feature(BaseModel):
     photo_id: Optional[str] = None
 
 
+class SurveyItem(BaseModel):
+    """One generator survey-checklist item (local v1.16).
+
+    Persisted on the map document at generation time (lib/genjobs.py
+    reads the engine's ``-survey.json``) so the station-2
+    「发送实勘文件」 flow can assemble the field-survey package the
+    phone app imports. The shape is the package item format exactly.
+    """
+
+    id: str
+    type: str = ""
+    lat: float
+    lon: float
+    grade: str = ""
+    priority: str = "普通"
+    reason: str = ""
+
+
 class GeoAnchor(BaseModel):
     """Geographic anchor of a generated base map (local v1.7).
 
@@ -351,6 +369,10 @@ class MapUpdate(BaseModel):
     photos: list[MapPhoto] = Field(default_factory=list, max_length=500)
     geo_anchor: Optional[GeoAnchor] = None
     base_natural: Optional[BaseNatural] = None
+    # Survey checklist (local v1.16): defaulted like photos — the
+    # editor's update body always carries the live list, so autosave
+    # never wipes what the generation job stored.
+    survey_items: list[SurveyItem] = Field(default_factory=list, max_length=2000)
 
 
 class BaseImageIn(BaseModel):
@@ -378,6 +400,7 @@ class MapOut(BaseModel):
     photos: list[MapPhoto] = Field(default_factory=list)
     geo_anchor: Optional[GeoAnchor] = None
     base_natural: Optional[BaseNatural] = None
+    survey_items: list[SurveyItem] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

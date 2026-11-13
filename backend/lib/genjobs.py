@@ -263,6 +263,31 @@ def _run_job(job: dict) -> None:
                     interval = float(qc_map["interval"])
             except Exception:
                 pass
+        # Survey checklist (local v1.16): the engine writes
+        # ``<stem>-survey.json`` next to the sheet. Normalise its
+        # items into the field-survey package shape here so the map
+        # document (via the registration watcher) and the job result
+        # both carry them — station 2's 「发送实勘文件」 assembles
+        # the phone package from the document.
+        survey_items: list[dict] = []
+        survey_path = Path(str(stem) + "-survey.json")
+        if survey_path.is_file():
+            try:
+                raw_items = json.loads(survey_path.read_text(encoding="utf-8")).get("items") or []
+                for i, it in enumerate(raw_items):
+                    if not isinstance(it, dict) or it.get("lat") is None or it.get("lon") is None:
+                        continue
+                    survey_items.append({
+                        "id": f"s{i + 1}",
+                        "type": str(it.get("type") or "核勘项"),
+                        "lat": float(it["lat"]),
+                        "lon": float(it["lon"]),
+                        "grade": str(it.get("grade") or ""),
+                        "priority": str(it.get("priority") or "普通"),
+                        "reason": str(it.get("reason") or "")[:220],
+                    })
+            except Exception:
+                survey_items = []
     except Exception as e:
         job["status"] = "error"
         job["error"] = f"生成完成但结果处理失败：{e}"
@@ -285,6 +310,7 @@ def _run_job(job: dict) -> None:
             "scale": scale,
             "declination": decl,
         },
+        "survey_items": survey_items,
     }
     job["status"] = "done"
     _prune_job_dirs()
@@ -431,6 +457,10 @@ async def registration_watcher() -> None:
                     # this anchor. Written with the same $set so a
                     # closed tab still leaves a fully anchored map.
                     sets["geo_anchor"] = r["anchor"]
+                if r.get("survey_items") is not None:
+                    # The checklist belongs to THIS base map: a
+                    # regeneration replaces it wholesale (v1.16).
+                    sets["survey_items"] = r["survey_items"]
                 await db.maps.update_one({"id": job["map_id"]}, {"$set": sets})
                 job["registered"] = True
         except asyncio.CancelledError:

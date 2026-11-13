@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  ArrowLeft, Check, CircleAlert, CloudOff, Download, FolderOpen, History, Home, Loader2, Maximize, Minus, Plus, Printer, Redo2, RotateCcw, Save, ShieldAlert, ShieldCheck, TriangleAlert, Undo2,
+  ArrowLeft, Check, CloudOff, Download, FolderOpen, History, Home, Loader2, Maximize, Minus, Plus, Printer, Redo2, RotateCcw, Save, Undo2,
 } from "lucide-react";
 import { MapDefs, MapLayers, MapStatic, FeatureShape, baseTransformOf, pathD } from "@/components/MapSheet";
 import DescriptionSheet from "@/components/DescriptionSheet";
@@ -29,7 +29,6 @@ import { basePlacementRect, placementQuad, planBaseReturn, rotatePt, rotationOf,
 import { rotateMapBody } from "@/lib/sheetOps";
 import { cleanDraftPoints, draftMinPoints, nextControlCode, U_PER_MM } from "@/lib/course";
 import { insertVertexAt, snapPoint } from "@/lib/geometry";
-import { preflight } from "@/lib/preflight";
 import { diffLine, diffSummary } from "@/lib/versions";
 import { exportPdf, exportPng, exportSvg, fileToDataUrl } from "@/lib/exportImage";
 import { SYMBOL_BY_CODE } from "@/lib/symbols";
@@ -42,6 +41,7 @@ import {
   layoutOf,
   photosOf,
   snapshotOf,
+  surveyItemsOf,
   versionsOf,
   type Control,
   type ControlKind,
@@ -116,6 +116,9 @@ const toUpdate = (d: MapDoc): MapUpdate => ({
   // 图白 frame mask and station-4 sheet ops compute placements
   // from it, including in print/export where nothing loads the image.
   base_natural: baseNaturalOf(d),
+  // Survey checklist (local v1.16) rides the same PUT — omitting it
+  // would wipe the generation-stored items on the next autosave.
+  survey_items: surveyItemsOf(d),
 });
 const round = (n: number) => Math.round(n * 10) / 10;
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
@@ -334,6 +337,10 @@ export default function Editor() {
           // registration writes the same value into the stored
           // document independently.
           geo_anchor: r.anchor ?? geoAnchorOf(d),
+          // v1.16: the job's survey checklist becomes the document's
+          // (station 2 sends it to the phone). Older backends omit
+          // the field — then keep whatever the document already had.
+          survey_items: r.survey_items ?? surveyItemsOf(d),
         });
       }
       setBaseMode("upload");
@@ -1199,7 +1206,6 @@ export default function Editor() {
   const docLayout = doc ? layoutOf(doc) : DEFAULT_LAYOUT;
   const layoutActive = hasLayoutContent(docLayout);
   const docVersions = doc ? versionsOf(doc) : [];
-  const pf = doc ? preflight(doc) : null;
   const k = view.k;
   const selFeature = selected?.type === "feature" ? doc?.features.find((f) => f.id === selected.id) : undefined;
   const selControl = selected?.type === "control" ? doc?.controls.find((c) => c.id === selected.id) : undefined;
@@ -1399,44 +1405,9 @@ export default function Editor() {
                 </PopoverContent>
               </Popover>
             )}
-            {doc && pf && (
-              <Popover>
-                <PopoverTrigger
-                  render={
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      data-testid="preflight-badge"
-                      data-level={pf.level}
-                      className={cn(
-                        pf.level === 2 && "border-emerald-300 text-emerald-700",
-                        pf.level === 1 && "border-amber-300 text-amber-700",
-                        pf.level === 0 && "border-slate-300 text-slate-500",
-                      )}
-                    />
-                  }
-                >
-                  {pf.level === 2 ? <ShieldCheck className="size-4" /> : <ShieldAlert className="size-4" />} {pf.levelLabel}
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-80 max-w-[94vw] p-3" data-testid="preflight-panel">
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-slate-500">打印预检（只提示，不拦截打印）</p>
-                    {pf.items.map((it) => (
-                      <p key={it.key} className="flex items-start gap-1.5 text-xs leading-snug text-slate-600" data-testid={`preflight-item-${it.key}`} data-state={it.state}>
-                        {it.state === "ok" ? (
-                          <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
-                        ) : it.state === "warn" ? (
-                          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-500" />
-                        ) : (
-                          <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-red-500" />
-                        )}
-                        <span>{it.label}</span>
-                      </p>
-                    ))}
-                  </div>
-                </PopoverContent>
-              </Popover>
-            )}
+            {/* Print preflight badge + checklist popover removed in
+                local v1.16 (Lijian: the panel need not exist).
+                lib/preflight.ts stays in the tree, unused. */}
             <Button size="sm" onClick={() => window.print()} disabled={!doc} data-testid="print-button">
               <Printer className="size-4" /> 打印出图
             </Button>

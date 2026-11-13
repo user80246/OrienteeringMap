@@ -17,6 +17,7 @@ import {
   baseNaturalOf,
   IDENTITY_BASE_TRANSFORM,
   layoutOf,
+  surveyItemsOf,
   type BaseNatural,
   type BaseTransform,
   type Control,
@@ -24,6 +25,7 @@ import {
   type MapDoc,
   type MapLayout,
   type MapUpdate,
+  type SurveyItem,
   type WhiteoutStroke,
 } from "./types";
 
@@ -48,6 +50,9 @@ export interface MapFilePayload {
   whiteout_strokes: WhiteoutStroke[];
   features: Feature[];
   controls: Control[];
+  /** Survey checklist (local v1.16): travels with the file so a
+   *  re-imported map can still 发送实勘文件 from station 2. */
+  survey_items: SurveyItem[];
 }
 
 /** Body for POST /maps (backend MapCreate — carries paper size and the
@@ -91,6 +96,7 @@ export function mapFilePayload(doc: MapDoc): MapFilePayload {
     whiteout_strokes: doc.whiteout_strokes ?? [],
     features: doc.features,
     controls: doc.controls,
+    survey_items: surveyItemsOf(doc),
   };
 }
 
@@ -196,6 +202,13 @@ export function parseMapFile(text: string): ParsedMapFile {
   if (raw.layout !== undefined) create.layout = layout;
   if (raw.whiteout_strokes !== undefined) create.whiteout_strokes = whiteout;
 
+  let surveyItems: SurveyItem[] | undefined;
+  if (raw.survey_items !== undefined) {
+    if (!Array.isArray(raw.survey_items)) {
+      throw new Error("打开失败：文件中的「实勘清单」格式不正确");
+    }
+    surveyItems = raw.survey_items as SurveyItem[];
+  }
   const update: MapUpdate = {
     name,
     description,
@@ -213,5 +226,6 @@ export function parseMapFile(text: string): ParsedMapFile {
     features: raw.features as Feature[],
     controls: raw.controls as Control[],
   };
+  if (surveyItems !== undefined) update.survey_items = surveyItems;
   return { create, update, baseImage };
 }

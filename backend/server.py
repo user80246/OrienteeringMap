@@ -71,6 +71,13 @@ if LOCAL_MODE:
 
     api_router.include_router(photos_router.router)
 
+    # Survey-package hand-off (v1.16, 发送实勘文件): serves the
+    # assembled package at a token URL the phone browser opens —
+    # likewise a local-edition-only capability.
+    from routers import surveysend as surveysend_router
+
+    api_router.include_router(surveysend_router.router)
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,

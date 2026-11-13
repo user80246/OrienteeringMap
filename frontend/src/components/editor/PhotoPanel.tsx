@@ -1,14 +1,24 @@
-import { useRef, useState } from "react";
-import { Camera, FileJson, ImagePlus, Loader2, MapPin, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Camera, CheckCircle2, FileJson, ImagePlus, Loader2, MapPin, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { nextControlCode } from "@/lib/course";
 import { isOnSheet, matchVerdictImports, mergeVerdictImport, nearestRoadLine, parseVerdictJson, planFeatureApply, planVegetationApply, projectLatLon, CONTROL_ROLES, ROAD_BANDS, SHRUB_BANDS, SIZE_BANDS, VEG_GRADES } from "@/lib/geo";
 import { deletePhotoFile, photoImageUrl, uploadPhotoFile } from "@/lib/photos";
 import { SYMBOL_BY_CODE, SYMBOLS } from "@/lib/symbols";
+import { buildSurveyPackage, startSurveySend, surveySendFetched } from "@/lib/surveySend";
 import {
   geoAnchorOf,
   photosOf,
+  surveyItemsOf,
   type Control,
   type Feature,
   type MapDoc,
@@ -91,6 +101,55 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
   const [radius, setRadius] = useState(25);
   const fileRef = useRef<HTMLInputElement>(null);
   const verdictFileRef = useRef<HTMLInputElement>(null);
+
+  // ---- 发送实勘文件 (local v1.16) --------------------------------------
+  // Assemble the survey package (base image + anchor + the survey
+  // items stored at generation time + symbol palette), hand it to
+  // the backend under a token URL, and wait in a dialog until the
+  // phone browser fetches it. Only station-1-generated maps can
+  // send: no geo anchor (imported base) or no stored checklist
+  // (generated before v1.16) greys the button with the reason.
+  const surveyItems = surveyItemsOf(doc);
+  const canSendSurvey = !!anchor && surveyItems.length > 0;
+  const [sendBusy, setSendBusy] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendAddress, setSendAddress] = useState("");
+  const [sendSent, setSendSent] = useState(false);
+  const sendPollRef = useRef<number | null>(null);
+  const stopSendPoll = () => {
+    if (sendPollRef.current !== null) {
+      window.clearInterval(sendPollRef.current);
+      sendPollRef.current = null;
+    }
+  };
+  useEffect(() => stopSendPoll, []);
+
+  const onSendSurvey = async () => {
+    if (!anchor || sendBusy) return;
+    setSendBusy(true);
+    try {
+      const pkg = await buildSurveyPackage(doc, anchor);
+      const started = await startSurveySend(doc.id, pkg);
+      setSendAddress(started.address);
+      setSendSent(false);
+      setSendOpen(true);
+      stopSendPoll();
+      sendPollRef.current = window.setInterval(() => {
+        void surveySendFetched(started.token)
+          .then((fetched) => {
+            if (fetched) {
+              setSendSent(true);
+              stopSendPoll();
+            }
+          })
+          .catch(() => undefined);
+      }, 2000);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "发送实勘文件失败");
+    } finally {
+      setSendBusy(false);
+    }
+  };
 
   const setPhoto = (id: string, patch: Partial<MapPhoto>) =>
     apply((d) => ({ ...d, photos: photosOf(d).map((p) => (p.id === id ? { ...p, ...patch } : p)) }), false);
@@ -349,6 +408,27 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
           <FileJson className="size-4" /> 判读
         </Button>
       </div>
+      <Button
+        size="sm"
+        variant="outline"
+        className="w-full"
+        disabled={!canSendSurvey || sendBusy}
+        onClick={() => void onSendSurvey()}
+        data-testid="survey-send-button"
+        title="把本图的实勘包（底图 + 实勘清单）发到手机：在手机浏览器打开提示的地址下载，再导入「实勘助手」"
+      >
+        {sendBusy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} 发送实勘文件
+      </Button>
+      {!anchor && (
+        <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="survey-send-no-anchor-note">
+          发送实勘文件不可用：本图没有地理锚点（底图不是在第一站生成的，如导入的成品图）——只有第一站生成的图才能发送实勘包到手机。
+        </p>
+      )}
+      {anchor && surveyItems.length === 0 && (
+        <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="survey-send-no-items-note">
+          发送实勘文件不可用：本图的实勘清单未保存（清单自本地版 v1.16 起随底图生成一起保存）——在第一站重新生成一次底图后即可发送。
+        </p>
+      )}
       <input
         ref={fileRef}
         type="file"
@@ -648,6 +728,50 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
           </Button>
         </div>
       )}
+
+      <Dialog
+        open={sendOpen}
+        onOpenChange={(o) => {
+          setSendOpen(o);
+          if (!o) stopSendPoll();
+        }}
+      >
+        <DialogContent data-testid="survey-send-dialog">
+          <DialogHeader>
+            <DialogTitle>发送实勘文件</DialogTitle>
+            <DialogDescription>
+              在手机浏览器打开下面的地址，下载本图的实勘包；下载完成后，在手机的「实勘助手」里导入该文件即可开始实勘。
+            </DialogDescription>
+          </DialogHeader>
+          {sendSent ? (
+            <div className="flex items-center gap-2 rounded-md bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800" data-testid="survey-send-done">
+              <CheckCircle2 className="size-5 shrink-0" />
+              已发送 — 手机已下载实勘包。
+            </div>
+          ) : (
+            <>
+              <p className="rounded-md bg-slate-100 px-3 py-2.5 font-mono text-base break-all select-all" data-testid="survey-send-address">
+                {sendAddress}
+              </p>
+              <p className="flex items-center gap-2 text-sm text-slate-600" data-testid="survey-send-waiting">
+                <Loader2 className="size-4 shrink-0 animate-spin" />
+                等待手机打开地址下载…（手机需与电脑在同一网络，且 Tailscale 已连接）
+              </p>
+            </>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setSendOpen(false);
+                stopSendPoll();
+              }}
+            >
+              {sendSent ? "完成" : "取消"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {lightbox && sel && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6" onClick={() => setLightbox(false)} data-testid="photo-lightbox">
