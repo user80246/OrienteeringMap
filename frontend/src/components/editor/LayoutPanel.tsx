@@ -133,6 +133,30 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
           </p>
         </div>
 
+        {/* v1.14: base-opacity control at the layout station too,
+            same pattern as the other stations — always visible,
+            greyed out with a 「本图无底图」 hint when this map has
+            no base image. */}
+        <div className={`space-y-2 border-t border-slate-100 pt-3 ${doc.base_image ? "" : "opacity-60"}`} data-testid="base-opacity-block">
+          <div className="flex items-center justify-between text-xs">
+            <Label className="text-slate-500">底图透明度</Label>
+            <span className="font-mono" data-testid="base-image-opacity-value">
+              {doc.base_image ? `${Math.round(doc.base_opacity * 100)}%` : "—"}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={Math.round(doc.base_opacity * 100)}
+            disabled={!doc.base_image}
+            onChange={(e) => apply((d) => ({ ...d, base_opacity: Number(e.target.value) / 100 }), false)}
+            className="w-full accent-[#BE185D] disabled:cursor-not-allowed"
+            data-testid="base-image-opacity-slider"
+          />
+          {!doc.base_image && <p className="text-[11px] leading-snug text-slate-400">本图无底图</p>}
+        </div>
+
         <div className="space-y-2 border-t border-slate-100 pt-3">
           <div className="flex items-center justify-between">
             <Label className="text-slate-600">① 纸张与图面</Label>

@@ -261,23 +261,28 @@ export default function GeneratePanel({
         </div>
       </div>
 
-      {doc.base_image && (
-        <div className="space-y-2 border-t border-slate-100 pt-3" data-testid="base-opacity-block">
-          <div className="flex items-center justify-between text-xs">
-            <Label className="text-slate-500">底图透明度</Label>
-            <span className="font-mono" data-testid="base-image-opacity-value">{Math.round(doc.base_opacity * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={Math.round(doc.base_opacity * 100)}
-            onChange={(e) => apply((d) => ({ ...d, base_opacity: Number(e.target.value) / 100 }), false)}
-            className="w-full accent-[#BE185D]"
-            data-testid="base-image-opacity-slider"
-          />
+      {/* v1.14: always rendered, like the shared Inspector block —
+          with no base image it is greyed out (slider disabled, value
+          "—", hint 「本图无底图」) instead of disappearing. */}
+      <div className={`space-y-2 border-t border-slate-100 pt-3 ${doc.base_image ? "" : "opacity-60"}`} data-testid="base-opacity-block">
+        <div className="flex items-center justify-between text-xs">
+          <Label className="text-slate-500">底图透明度</Label>
+          <span className="font-mono" data-testid="base-image-opacity-value">
+            {doc.base_image ? `${Math.round(doc.base_opacity * 100)}%` : "—"}
+          </span>
         </div>
-      )}
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={Math.round(doc.base_opacity * 100)}
+          disabled={!doc.base_image}
+          onChange={(e) => apply((d) => ({ ...d, base_opacity: Number(e.target.value) / 100 }), false)}
+          className="w-full accent-[#BE185D] disabled:cursor-not-allowed"
+          data-testid="base-image-opacity-slider"
+        />
+        {!doc.base_image && <p className="text-[11px] leading-snug text-slate-400">本图无底图</p>}
+      </div>
 
       <Button className="w-full" disabled={running} onClick={onStart} data-testid="gen-start-button">
         {running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}

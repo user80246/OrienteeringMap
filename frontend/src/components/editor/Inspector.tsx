@@ -651,24 +651,34 @@ export default function Inspector({
   // upload-mode base panel, so with a generated base (or at the
   // survey station) it was unreachable — Lijian asked where it had
   // gone. One shared block, rendered by the base panel, the survey
-  // panel and the generate panel whenever a base image exists.
-  const baseOpacityBlock = doc.base_image ? (
-    <div className="space-y-2" data-testid="base-opacity-block">
+  // panel and the generate panel.
+  // v1.14: the block renders at EVERY station (station 3's desc
+  // panel and station 4's layout panel included) and ALWAYS
+  // renders: with no base image it shows greyed out — slider
+  // disabled, value "—", hint 「本图无底图」 — so "feature missing"
+  // is never confused with "not applicable to this map" (Lijian,
+  // 2026-11-12, on the base-less demo map at station 2).
+  const baseOpacityBlock = (
+    <div className={`space-y-2 ${doc.base_image ? "" : "opacity-60"}`} data-testid="base-opacity-block">
       <div className="flex items-center justify-between text-xs">
         <Label className="text-slate-500">底图透明度</Label>
-        <span className="font-mono" data-testid="base-image-opacity-value">{Math.round(doc.base_opacity * 100)}%</span>
+        <span className="font-mono" data-testid="base-image-opacity-value">
+          {doc.base_image ? `${Math.round(doc.base_opacity * 100)}%` : "—"}
+        </span>
       </div>
       <input
         type="range"
         min={0}
         max={100}
         value={Math.round(doc.base_opacity * 100)}
+        disabled={!doc.base_image}
         onChange={(e) => apply((d) => ({ ...d, base_opacity: Number(e.target.value) / 100 }), false)}
-        className="w-full accent-[#BE185D]"
+        className="w-full accent-[#BE185D] disabled:cursor-not-allowed"
         data-testid="base-image-opacity-slider"
       />
+      {!doc.base_image && <p className="text-[11px] leading-snug text-slate-400">本图无底图</p>}
     </div>
-  ) : null;
+  );
 
   const basePanel = (
     <div className="space-y-3" data-testid="base-panel">
@@ -821,6 +831,7 @@ export default function Inspector({
 
   const descPanel = (
     <div className="space-y-3" data-testid="desc-panel">
+      <div className="border-b border-slate-100 pb-3">{baseOpacityBlock}</div>
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">IOF control descriptions</p>
         <h3 className="font-heading text-base font-semibold">检查点说明表</h3>

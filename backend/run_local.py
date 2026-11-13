@@ -18,7 +18,7 @@ os.environ.setdefault("ORIMAP_DATA_DIR", str(PACKAGE_DIR / "data"))
 os.environ.setdefault("ORIMAP_FRONTEND_DIST", str(PACKAGE_DIR / "frontend-dist"))
 
 PORT = 25117
-VERSION = "本地版 v1.13"
+VERSION = "本地版 v1.14"
 
 if __name__ == "__main__":
     import uvicorn
@@ -31,5 +31,10 @@ if __name__ == "__main__":
     print(" 第一站可直接生成底图——左侧地图上拖紫色框选范围，点「生成底图」即出图落到图纸上（另需首次启动时装一次生成引擎）")
     print(" 演示账号：demo@omap.cn / demo1234（自动登录用的就是它，手动登录页也可用）")
     print(" 关闭本窗口即停止服务；地图数据保存在 data 文件夹里")
+    print(" v1.14 起服务监听所有网卡：同一局域网 / Tailscale 内的设备也能打开本机地址:25117；")
+    print(" 首次启动若 Windows 防火墙弹窗询问 Python 是否允许联网，点「允许」即可。")
     print("=" * 58, flush=True)
-    uvicorn.run("server:app", host="127.0.0.1", port=PORT)
+    # v1.14: bind all interfaces (was 127.0.0.1) so the editor is
+    # reachable from the user's own LAN / Tailscale network — Finch
+    # works on the map data through this port while it runs.
+    uvicorn.run("server:app", host="0.0.0.0", port=PORT)
