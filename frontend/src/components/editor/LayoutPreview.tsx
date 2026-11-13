@@ -281,7 +281,7 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
   return (
     <div
       ref={scrollRef}
-      className="relative min-w-0 flex-1 overflow-auto bg-slate-200"
+      className="relative min-w-0 flex-1 overflow-auto bg-slate-200 max-md:h-[42svh] max-md:flex-none"
       style={{ backgroundImage: "radial-gradient(#94a3b8 0.8px, transparent 0.8px)", backgroundSize: "18px 18px" }}
       data-testid="layout-preview-scroll"
     >

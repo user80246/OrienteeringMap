@@ -28,7 +28,7 @@ export default function StationStepper({
   onStation: (s: Station) => void;
 }) {
   return (
-    <nav aria-label="制作流水线" data-testid="station-stepper" className="flex items-center">
+    <nav aria-label="制作流水线" data-testid="station-stepper" className="flex items-center max-md:w-max">
       {STATIONS.map((s, i) => {
         const state = s.n < station ? "done" : s.n === station ? "current" : "todo";
         return (
@@ -78,7 +78,12 @@ export default function StationStepper({
               </span>
               <span
                 className={cn(
-                  "text-[13px] whitespace-nowrap max-lg:hidden",
+                  // v1.16: station names stay hidden in the mid range
+                  // (768–1023 px, as before) but are shown again on
+                  // phones, where the stepper gets its own full-width
+                  // row — a bare numbered circle was not recognisable
+                  // as a station switcher there.
+                  "text-[13px] whitespace-nowrap md:hidden lg:inline",
                   state === "current" && "font-semibold text-[#BE185D]",
                   state === "done" && "font-medium text-slate-700",
                   state === "todo" && "text-slate-500",

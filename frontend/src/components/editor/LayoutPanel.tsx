@@ -123,7 +123,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
   const ei = layout.event_info;
 
   return (
-    <aside className="flex w-[228px] shrink-0 flex-col border-l border-slate-200 bg-white" data-testid="layout-panel">
+    <aside className="flex w-[228px] shrink-0 flex-col border-l border-slate-200 bg-white max-md:min-h-0 max-md:w-full max-md:flex-1 max-md:border-t max-md:border-l-0" data-testid="layout-panel">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
         <div>
           <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Finished sheet</p>

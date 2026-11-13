@@ -187,7 +187,7 @@ export default function GeneratePanel({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
         <div className="space-y-1">
           <Label className="text-xs text-slate-500">中心纬度</Label>
           <NumField value={center.lat} step={0.0001} testId="gen-lat-input" onCommit={(n) => onCenterChange({ ...center, lat: n })} />
@@ -215,20 +215,20 @@ export default function GeneratePanel({
         <Select value={style} onValueChange={(v) => onStyleChange(v as GenStyle)}>
           <SelectTrigger className="w-full" data-testid="gen-style-select">
             <SelectValue>
-              {(v) => ({ auto: "自动（按范围大小）", forest: "林地", sprint: "短距离" })[v as GenStyle]}
+              {(v) => ({ auto: "自动", forest: "林地", sprint: "短距离" })[v as GenStyle]}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="auto">自动（按范围大小）</SelectItem>
+            <SelectItem value="auto">自动</SelectItem>
             <SelectItem value="forest">林地</SelectItem>
             <SelectItem value="sprint">短距离</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
         <div className="space-y-1">
-          <Label className="text-xs text-slate-500">比例尺（与地图设置共用）</Label>
+          <Label className="text-xs text-slate-500">比例尺</Label>
           <Select value={String(doc.scale)} onValueChange={(v) => apply((d) => rescaleMapBody(d, Number(v), baseNaturalOf(d)))}>
             <SelectTrigger className="w-full" data-testid="gen-scale-select">
               <SelectValue>{(v) => `1:${Number(v).toLocaleString()}`}</SelectValue>
@@ -261,29 +261,9 @@ export default function GeneratePanel({
         </div>
       </div>
 
-      {/* v1.14: always rendered, like the shared Inspector block —
-          with no base image it is greyed out (slider disabled, value
-          "—", hint 「本图无底图」) instead of disappearing. */}
-      <div className={`space-y-2 border-t border-slate-100 pt-3 ${doc.base_image ? "" : "opacity-60"}`} data-testid="base-opacity-block">
-        <div className="flex items-center justify-between text-xs">
-          <Label className="text-slate-500">底图透明度</Label>
-          <span className="font-mono" data-testid="base-image-opacity-value">
-            {doc.base_image ? `${Math.round(doc.base_opacity * 100)}%` : "—"}
-          </span>
-        </div>
-        <input
-          type="range"
-          min={0}
-          max={100}
-          value={Math.round(doc.base_opacity * 100)}
-          disabled={!doc.base_image}
-          onChange={(e) => apply((d) => ({ ...d, base_opacity: Number(e.target.value) / 100 }), false)}
-          className="w-full accent-[#BE185D] disabled:cursor-not-allowed"
-          data-testid="base-image-opacity-slider"
-        />
-        {!doc.base_image && <p className="text-[11px] leading-snug text-slate-400">本图无底图</p>}
-      </div>
-
+      {/* v1.16: the 底图透明度 block no longer lives in the station-1
+          generation panel (Lijian's red-pen marks) — it stays in the
+          Inspector (stations 2/3) and the LayoutPanel (station 4). */}
       <Button className="w-full" disabled={running} onClick={onStart} data-testid="gen-start-button">
         {running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
         {running ? "生成中…" : "生成底图"}

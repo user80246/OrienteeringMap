@@ -1230,7 +1230,7 @@ export default function Editor() {
   return (
     <>
       <div className="flex h-svh flex-col overflow-hidden bg-slate-100 print:hidden">
-        <header className="z-20 flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3">
+        <header className="z-20 flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 max-md:h-auto max-md:flex-wrap max-md:py-1.5">
           <Button variant="ghost" size="sm" onClick={goBack} aria-label="全部地图" data-testid="editor-back-button">
             <ArrowLeft className="size-4" /> 全部地图
           </Button>
@@ -1257,7 +1257,7 @@ export default function Editor() {
           )}
           {me.data?.local_mode && (
             <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700 ring-1 ring-emerald-200" data-testid="editor-version-badge">
-              本地版 v1.15
+              本地版 v1.16
             </span>
           )}
           <span
@@ -1274,11 +1274,15 @@ export default function Editor() {
             {saveState === "error" && <><CloudOff className="size-3.5" />保存失败</>}
           </span>
 
-          <div className="mx-auto shrink-0">
+          {/* v1.16 mobile: on phones the stepper drops to its own
+              full-width row at the bottom of the (wrapping) header —
+              in v1.15 the single-row header overflowed and the four
+              station tabs were pushed off-screen entirely. */}
+          <div className="mx-auto shrink-0 max-md:order-last max-md:mx-0 max-md:w-full max-md:overflow-x-auto max-md:py-0.5">
             <StationStepper station={station} onStation={setStation} />
           </div>
 
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-1 max-md:ml-0 max-md:flex-wrap">
             <Button variant="ghost" size="icon-sm" onClick={undo} disabled={past.current.length === 0} aria-label="撤销" data-testid="undo-button">
               <Undo2 className="size-4" />
             </Button>
@@ -1316,7 +1320,7 @@ export default function Editor() {
               </DropdownMenuContent>
             </DropdownMenu>
             <Button variant="outline" size="sm" onClick={saveToFile} disabled={!doc} data-testid="save-file-button">
-              <Save className="size-4" /> 保存文件
+              <Save className="size-4" /> 保存工程文件
             </Button>
             <Button variant="outline" size="sm" onClick={() => openFileRef.current?.click()} data-testid="open-file-button">
               <FolderOpen className="size-4" /> 打开文件
@@ -1439,9 +1443,9 @@ export default function Editor() {
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 max-md:flex-col">
           {(station === 2 || station === 3) && (
-            <div className="flex shrink-0 flex-col" data-testid="left-column">
+            <div className="flex shrink-0 flex-col max-md:max-h-[32svh] max-md:w-full" data-testid="left-column">
               <SymbolPalette
                 tool={tool}
                 onTool={changeTool}
@@ -1466,7 +1470,7 @@ export default function Editor() {
           {station === 4 && doc ? (
             <LayoutPreview doc={doc} apply={apply} onBeginDrag={() => pushHistory()} selSponsor={selSponsor} onSelSponsor={setSelSponsor} brushMode={brushMode} onBrushModeChange={setBrushMode} brushRadius={brushRadius} zoom={sheetZoom} onZoomChange={setSheetZoom} />
           ) : station === 1 && baseMode === "generate" && genAvailable ? (
-            <div className="relative min-w-0 flex-1" data-testid="base-gen-area">
+            <div className="relative min-w-0 flex-1 max-md:h-[42svh] max-md:flex-none" data-testid="base-gen-area">
               <BaseGenMap
                 center={genCenter}
                 extent={genExtent}
@@ -1480,7 +1484,7 @@ export default function Editor() {
           ) : (
           <div
             ref={wrapRef}
-            className="relative min-w-0 flex-1 overflow-hidden bg-slate-200"
+            className="relative min-w-0 flex-1 overflow-hidden bg-slate-200 max-md:h-[42svh] max-md:flex-none"
             style={{ backgroundImage: "radial-gradient(#94a3b8 0.8px, transparent 0.8px)", backgroundSize: "18px 18px" }}
             data-testid="canvas-viewport"
           >

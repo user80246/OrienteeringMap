@@ -206,7 +206,13 @@ export default function BaseGenMap({ center, extent, onChange, disabled }: Props
           doubleClickZoom: false,
         });
         map.addControl(new ml.NavigationControl(), "top-right");
-        map.addControl(new ml.ScaleControl({ maxWidth: 120 }), "bottom-right");
+        // v1.16: on narrow (phone) screens the scale control moves
+        // to the top-left — at bottom-right its "3 km" chip sat on
+        // top of the bottom-left help card and hid a line of it.
+        // Top-left is otherwise empty (navigation is top-right);
+        // wide screens keep the familiar bottom-right position.
+        const scalePosition = window.innerWidth <= 768 ? "top-left" : "bottom-right";
+        map.addControl(new ml.ScaleControl({ maxWidth: 120 }), scalePosition);
         map.on("load", () => {
           if (cancelled) return;
           map.addSource("extent", {
@@ -381,7 +387,7 @@ export default function BaseGenMap({ center, extent, onChange, disabled }: Props
         </div>
       )}
       {ready && (
-        <div className="pointer-events-none absolute bottom-4 left-4 rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md">
+        <div className="pointer-events-none absolute bottom-4 left-4 rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md max-md:right-4 max-md:bottom-14">
           紫色框 = 出图范围 · 拖动紫色圆点移动范围 · 拖动四角缩放范围 · 双击地图把范围定位到点击处
         </div>
       )}

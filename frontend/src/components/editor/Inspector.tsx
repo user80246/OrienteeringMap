@@ -923,7 +923,7 @@ export default function Inspector({
   }
 
   return (
-    <aside className="flex w-[228px] shrink-0 flex-col border-l border-slate-200 bg-white" data-testid="inspector-panel">
+    <aside className="flex w-[228px] shrink-0 flex-col border-l border-slate-200 bg-white max-md:min-h-0 max-md:w-full max-md:flex-1 max-md:border-t max-md:border-l-0" data-testid="inspector-panel">
       <div className="min-h-0 flex-1 overflow-y-auto p-3">{body}</div>
     </aside>
   );
