@@ -143,7 +143,7 @@ function toolHint(tool: Tool): string {
   if (!def) return "";
   if (def.kind === "point") return `点击放置「${def.name}」`;
   if (def.kind === "text") return "点击放置文字注记，在左下修改文字";
-  return `「${def.name}」：单击逐点绘制，或按住拖动自由绘制 · 双击 / Enter 完成 · Esc 取消`;
+  return `「${def.name}」：单击逐点绘制，或按住拖动自由绘制 · 双击 / Enter 完成 · 右键完成并退出 · Esc 取消`;
 }
 
 export default function Editor() {
@@ -673,6 +673,18 @@ export default function Editor() {
     }
     const f = addFeature(code, clean);
     setSelected({ type: "feature", id: f.id });
+  };
+
+  /** Right-click finish (local v1.17 — Lijian mid-draw: 「鼠标添加
+   * 完成需要增加一项右键退出」「要不停不下来」). finishDraft alone
+   * keeps the sym: tool armed, so the next click immediately starts
+   * a new draft and drawing never stops. A right-click therefore
+   * finishes the draft exactly like Enter / double-click (same
+   * commit path, same below-minimum toast-and-discard) and THEN
+   * leaves the draw tool, back to select. */
+  const finishDraftAndExit = () => {
+    finishDraft();
+    changeTool("select");
   };
 
   // ---- pointer handling ------------------------------------------------
@@ -1263,7 +1275,7 @@ export default function Editor() {
           )}
           {me.data?.local_mode && (
             <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700 ring-1 ring-emerald-200" data-testid="editor-version-badge">
-              本地版 v1.16
+              本地版 v1.17
             </span>
           )}
           <span
@@ -1469,6 +1481,16 @@ export default function Editor() {
               onPointerCancel={onPointerUp}
               onPointerLeave={() => setCursor(null)}
               onDoubleClick={() => draftRef.current && finishDraft()}
+              onContextMenu={(e) => {
+                // v1.17: while a draft is active, right-click =
+                // finish + exit the draw tool; the browser menu is
+                // suppressed so it never pops up mid-draw. With no
+                // draft, right-click keeps its default behaviour.
+                if (draftRef.current) {
+                  e.preventDefault();
+                  finishDraftAndExit();
+                }
+              }}
               data-testid="map-canvas"
             >
               <MapDefs uid="ed" />

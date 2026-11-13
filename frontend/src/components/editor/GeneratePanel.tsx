@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SCALES } from "@/lib/symbols";
 import {
   formatExtent,
   paperMm,
@@ -12,8 +11,7 @@ import {
   type GenStyle,
   type GeoCenter,
 } from "@/lib/baseGen";
-import { rescaleMapBody } from "@/lib/sheetOps";
-import { baseNaturalOf, type MapDoc } from "@/lib/types";
+import type { MapDoc } from "@/lib/types";
 
 export interface GenJobView {
   job_id: string;
@@ -108,8 +106,10 @@ const STATUS_TEXT: Record<GenJobView["status"], string> = {
 /**
  * Station-1 generation form (local v1.6): place search (Nominatim,
  * the same service the generator uses), centre + extent numeric
- * inputs (the left map's purple box is the same state), style,
- * and the shared scale / contour-interval document settings.
+ * inputs (the left map's purple box is the same state) and style.
+ * Scale / contour interval are document settings (doc.scale /
+ * doc.contour_interval) edited only in the Inspector's 「地图设置」
+ * block since v1.17 — generation reads them from the document.
  * Generation itself is a backend job; this panel only starts it and
  * renders its polled state.
  */
@@ -229,40 +229,12 @@ export default function GeneratePanel({
         </Select>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
-        <div className="space-y-1">
-          <Label className="text-xs text-slate-500">比例尺</Label>
-          <Select value={String(doc.scale)} onValueChange={(v) => apply((d) => rescaleMapBody(d, Number(v), baseNaturalOf(d)))}>
-            <SelectTrigger className="w-full" data-testid="gen-scale-select">
-              <SelectValue>{(v) => `1:${Number(v).toLocaleString()}`}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {Array.from(new Set([...SCALES, doc.scale]))
-                .sort((a, b) => a - b)
-                .map((s) => (
-                  <SelectItem key={s} value={String(s)}>
-                    1:{s.toLocaleString()}
-                  </SelectItem>
-                ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1">
-          <Label className="text-xs text-slate-500">等高距（米）</Label>
-          <Input
-            type="number"
-            min={0.5}
-            max={50}
-            step={0.5}
-            value={doc.contour_interval}
-            data-testid="gen-interval-input"
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (v > 0 && v <= 50) apply((d) => ({ ...d, contour_interval: v }), false);
-            }}
-          />
-        </div>
-      </div>
+      {/* v1.17: 比例尺 / 等高距 no longer duplicated here — they are
+          document settings edited in exactly one place, the
+          Inspector's 「地图设置」 block (Lijian: 只留一组）. The
+          extent info line above still shows the current 1:scale,
+          and generation reads doc.scale / doc.contour_interval
+          exactly as before. */}
 
       {/* v1.16: the 底图透明度 block no longer lives in the station-1
           generation panel (Lijian's red-pen marks) — it stays in the

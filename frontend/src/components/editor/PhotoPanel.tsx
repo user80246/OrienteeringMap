@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import QRCode from "qrcode";
 import { Camera, CheckCircle2, FileJson, ImagePlus, Loader2, MapPin, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -116,6 +117,27 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
   const [sendAddress, setSendAddress] = useState("");
   const [sendSent, setSendSent] = useState(false);
   const sendPollRef = useRef<number | null>(null);
+  // v1.17: the dialog shows a QR code of the (now fixed) address —
+  // rendered locally by the bundled `qrcode` lib, no network use.
+  // Drawn from a CALLBACK REF, not an effect: Radix mounts the
+  // dialog content a commit after `open` flips, so an effect keyed
+  // on sendOpen ran while the canvas did not exist yet and never
+  // re-ran (the first v1.17 verification caught a permanently
+  // blank 300x150 canvas). The callback fires the moment the
+  // canvas node actually attaches, and again if the address
+  // changes while it is mounted.
+  const drawSendQr = useCallback(
+    (node: HTMLCanvasElement | null) => {
+      if (node && sendAddress) {
+        void QRCode.toCanvas(node, sendAddress, {
+          width: 248,
+          margin: 2,
+          errorCorrectionLevel: "M",
+        }).catch(() => undefined);
+      }
+    },
+    [sendAddress],
+  );
   const stopSendPoll = () => {
     if (sendPollRef.current !== null) {
       window.clearInterval(sendPollRef.current);
@@ -740,7 +762,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
           <DialogHeader>
             <DialogTitle>发送实勘文件</DialogTitle>
             <DialogDescription>
-              在手机浏览器打开下面的地址，下载本图的实勘包；下载完成后，在手机的「实勘助手」里导入该文件即可开始实勘。
+              用手机扫下面的二维码（或在手机浏览器打开地址）下载本图的实勘包；下载完成后，在手机的「实勘助手」里导入该文件即可开始实勘。
             </DialogDescription>
           </DialogHeader>
           {sendSent ? (
@@ -750,6 +772,10 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
             </div>
           ) : (
             <>
+              <div className="flex flex-col items-center gap-1.5">
+                <canvas ref={drawSendQr} data-testid="survey-send-qr" className="rounded-md bg-white" />
+                <p className="text-xs text-slate-500">手机扫码打开 — 地址固定不变，每次发送都是这个地址</p>
+              </div>
               <p className="rounded-md bg-slate-100 px-3 py-2.5 font-mono text-base break-all select-all" data-testid="survey-send-address">
                 {sendAddress}
               </p>

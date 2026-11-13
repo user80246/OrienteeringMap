@@ -712,16 +712,26 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
           the sheet centre, so when the body is turned to fit the
           paper the arrow turns with it — staying at the body's
           top-right corner and pointing to magnetic north. At
-          rotation 0 it renders exactly where it always did. */}
-      <g transform={bodyRot ? `rotate(${bodyRot} ${W / 2} ${H / 2})` : undefined} data-testid="layout-north-arrow">
-        <g transform={`translate(${W - 56} 44)`}>
-          <circle r={23} fill="#fff" fillOpacity={0.88} />
-          <path d="M0 -17 L6.5 7.5 L0 2.8 L-6.5 7.5 Z" fill={ISOM.black} />
-          <text y={20} fontSize={10} fontWeight={700} textAnchor="middle" fill={ISOM.black}>
-            N
-          </text>
+          rotation 0 it renders exactly where it always did.
+          v1.17: NOT rendered when the map has a visible base image —
+          a generated base already carries the generator's baked
+          north emblem (red/grey dart + green N) inside the map
+          frame, and drawing this black arrow too put TWO different
+          north arrows on the finished sheet (Lijian: 有两个指北针；
+          north elements belong to the base map). Base-less
+          (editor-native) maps keep this arrow — it is their only
+          north reference. */}
+      {!map.base_image || map.base_visible === false ? (
+        <g transform={bodyRot ? `rotate(${bodyRot} ${W / 2} ${H / 2})` : undefined} data-testid="layout-north-arrow">
+          <g transform={`translate(${W - 56} 44)`}>
+            <circle r={23} fill="#fff" fillOpacity={0.88} />
+            <path d="M0 -17 L6.5 7.5 L0 2.8 L-6.5 7.5 Z" fill={ISOM.black} />
+            <text y={20} fontSize={10} fontWeight={700} textAnchor="middle" fill={ISOM.black}>
+              N
+            </text>
+          </g>
         </g>
-      </g>
+      ) : null}
 
       {layout.show_desc && (
         <g data-testid="layout-desc-block">
@@ -810,16 +820,21 @@ function Marginalia({ map }: { map: SheetData }) {
         </text>
       </g>
       {/* North arrow (local v1.13): rotates with the map body like
-          the layout layer's arrow — never fixed to the paper. */}
-      <g transform={bodyRot ? `rotate(${bodyRot} ${map.width / 2} ${map.height / 2})` : undefined} data-testid="marginalia-north-arrow">
-        <g transform={`translate(${map.width - 60} 40)`}>
-          <circle r={24} fill="#fff" fillOpacity={0.88} />
-          <path d="M0 -18 L7 8 L0 3 L-7 8 Z" fill={ISOM.black} />
-          <text y={21} fontSize={10} fontWeight={700} textAnchor="middle" fill={ISOM.black}>
-            N
-          </text>
+          the layout layer's arrow — never fixed to the paper.
+          v1.17: suppressed when a base image is visible, same rule
+          as the layout arrow — the base's baked emblem is the one
+          north arrow (see LayoutLayer). */}
+      {!map.base_image || map.base_visible === false ? (
+        <g transform={bodyRot ? `rotate(${bodyRot} ${map.width / 2} ${map.height / 2})` : undefined} data-testid="marginalia-north-arrow">
+          <g transform={`translate(${map.width - 60} 40)`}>
+            <circle r={24} fill="#fff" fillOpacity={0.88} />
+            <path d="M0 -18 L7 8 L0 3 L-7 8 Z" fill={ISOM.black} />
+            <text y={21} fontSize={10} fontWeight={700} textAnchor="middle" fill={ISOM.black}>
+              N
+            </text>
+          </g>
         </g>
-      </g>
+      ) : null}
       <g transform={`translate(28 ${by})`}>
         <rect x={-6} y={-20} width={226} height={44} fill="#fff" fillOpacity={0.88} />
         {[0, 1, 2, 3].map((i) => (
@@ -938,11 +953,21 @@ export function MapLayers({ map, uid, interactive, hit, showCourse = true, showM
             <FeatureShape f={f} uid={uid} hit={interactive ? hit : undefined} />
           </g>
         ))}
-        <g transform={bodyRot ? `rotate(${bodyRot} ${map.width / 2} ${map.height / 2})` : undefined} data-testid="north-lines">
-          {northLines.map((x) => (
-            <line key={x} x1={x} y1={-map.height} x2={x} y2={map.height * 2} stroke={ISOM.blue} strokeWidth={0.5} opacity={0.55} pointerEvents="none" />
-          ))}
-        </g>
+        {/* v1.17 audit: this editor-drawn grid (fixed 150-unit
+            spacing, ISOM blue) renders ON TOP of everything,
+            including a generated base image — which already has
+            the generator's (red) north lines baked in at its own
+            spacing. Two grids on one map = visible doubling, so
+            the lines follow the same rule as the north arrows:
+            suppressed while a base image is visible; kept for
+            base-less maps, where they are the only north lines. */}
+        {!map.base_image || map.base_visible === false ? (
+          <g transform={bodyRot ? `rotate(${bodyRot} ${map.width / 2} ${map.height / 2})` : undefined} data-testid="north-lines">
+            {northLines.map((x) => (
+              <line key={x} x1={x} y1={-map.height} x2={x} y2={map.height * 2} stroke={ISOM.blue} strokeWidth={0.5} opacity={0.55} pointerEvents="none" />
+            ))}
+          </g>
+        ) : null}
         {showCourse && <CourseLayer controls={map.controls} interactive={interactive} />}
         {/* Whiteout brush (Phase I) — paint order is the contract:
             ALL map content (base image, features, labels, north lines,
