@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-定向越野地图生成器 · 本地网页界面 v6.28
+定向越野地图生成器 · 本地网页界面 v6.33
 布局：左侧 MapLibre 互动地图（选制图范围），右侧参数面板。
 运行：python web_ui.py  然后浏览器打开 http://127.0.0.1:18765
 只监听本机，不对外开放。地图瓦片与数据均为全球服务，本软件全球可用。
@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-PORT = 28117
+PORT = 28317
 
 PAGE = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -164,9 +164,9 @@ PAGE = """<!DOCTYPE html>
     <circle cx="78" cy="31.5" r="1.8" fill="#1a1a1a"/>
     <line x1="5" y1="86" x2="78" y2="92" stroke="#7A4E22" stroke-width="4" stroke-linecap="round"/>
   </svg>
-  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.32 新版</span></h1>
-  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 SRTM） · 版本 v6.32</p>
-  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.32 改进</b>：新增<b>地名注记</b>——图上开始印地名了：湖泊水体名优先，其次海滩/地点名、公园与开阔地名、带名字的纪念物/石堆等显著地物，山顶注记也补上名字（此前只标高程）。同名去重、文本互撞自动跳过、白描边保证压线可读；小水景（&lt;800 m²，如水族馆展池）与小杂地块不标注，免得图面碎。数据来自 OpenStreetMap 的 name 标签：OSM 里有的名字才会印（Stanley 实测：Beaver Lake、Lost Lagoon、Third Beach、Rose Garden 等在图；Prospect Point 等 OSM 无此地物、只有同名小路，属数据缺失）。v6.31 的裁海修复与此前全部改进保留。</p>
+  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.33 新版</span></h1>
+  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 SRTM） · 版本 v6.33</p>
+  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.33 改进</b>（Grousewoods 盲考拆解）：①<b>住宅地按禁入绘制</b>——短距离图上住宅用地改画禁入紫（ISSprOM 520），不再是可通行的浅色铺装；OSM 没标住宅面的小区按建筑密度推定补面（公园等公共地面优先、不会误伤）。②<b>补抓 amenity 场地</b>——停车场、学校、医院等以普通面（way）标注的地面此前抓不到，建筑群只剩楼、没有地面（如 Grouse Mountain 山脚设施区在图上近乎消失），现已补齐。林地式样画法不变。此前全部改进（地名注记、裁海等）保留。
 </header>
 <main>
   <div id="mapWrap">
@@ -1423,8 +1423,8 @@ if __name__ == "__main__":
         raise SystemExit(1)
     url = f"http://127.0.0.1:{port}"
     print("=" * 52)
-    print(f"定向地图生成器 v6.27（取数完整性 + 球场修复）已启动：{url}")
-    print("看到上面这行 v6.27 字样，说明运行的是新版程序。")
+    print(f"定向地图生成器 v6.33 已启动：{url}")
+    print("看到上面这行 v6.33 字样，说明运行的是新版程序。")
     print("（左侧是地图、右侧是参数面板，才是本程序的界面）")
     try:
         webbrowser.open(url)

@@ -108,6 +108,7 @@ AREA_CODES = {
     "under_fight": ["409"],
     "veg_fight": ["410", "411"], "bare_rock": ["213"],
     "scree": ["211", "210", "212"], "paved": ["501"],
+    "residential": ["501"],
 }
 OOB_CODES = {"sprint": ["520", "709"], "forest": ["709", "520"]}
 CONTOUR_CODES = ["101"]
@@ -489,8 +490,10 @@ def export_omap(out_path, ctx):
                         add_area(f"area:{kind}", f"area:{kind}", rq,
                                  AREA_CODES.get(kind, ["401"]))
                 continue
-            add_area(f"area:{kind}", f"area:{kind}", poly,
-                     AREA_CODES.get(kind, ["401"]))
+            _codes = AREA_CODES.get(kind, ["401"])
+            if kind == "residential" and style == "sprint":
+                _codes = ["520"]  # 短距离住宅地 = 禁入（v6.33）
+            add_area(f"area:{kind}", f"area:{kind}", poly, _codes)
     # 3) 禁区
     for poly in ctx["oob"]:
         add_area("oob", "oob", poly, OOB_CODES[style])

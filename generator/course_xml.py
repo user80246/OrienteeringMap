@@ -56,7 +56,7 @@ def export_course_xml(out_path, seq, codes, proj, half_w, half_h,
         "version": "3.0",
         "iofVersion": "3.0",
         "createDateTime": now,
-        "creator": "Finch Orienteering Map Generator v6.12",
+        "creator": "Finch Orienteering Map Generator v6.33",
     })
     event = _el(root, "Event")
     _el(event, "Name", name)

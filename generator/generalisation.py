@@ -177,7 +177,7 @@ def forest_builtup(areas, area_meta, buildings, feature_pts):
     返回 (areas, area_meta, buildings, feature_pts,
           derived_faces, suppressed_count)。
     """
-    paved_parts = [p for k, p in areas if k == "paved"]
+    paved_parts = [p for k, p in areas if k in ("paved", "residential")]
     seed = unary_union(paved_parts) if paved_parts else None
     derived = None
     if buildings:
@@ -238,6 +238,64 @@ def forest_builtup(areas, area_meta, buildings, feature_pts):
                 "confidence": "low", "key": "derived_builtup"}]
             derived_faces.append(sp)
     return areas, area_meta, kept, new_pts, derived_faces, suppressed
+
+
+def infer_sprint_residential(areas, area_meta, buildings):
+    """短距离式样的住宅地补面（v6.33，Grousewoods 盲考）。
+
+    OSM 的 landuse=residential 覆盖常年不足（Grousewoods 框
+    实测仅 3.9%），未被盖住的地块会被林冠刷成可跑绿——私有
+    住宅地读成林地。短距离口径：建筑密度推定住宅面（与
+    forest_builtup 同参数：100 m 格 ≥8 栋、+15 m 粘合），
+    减去既有 residential、paved 与公园/水体等公共面后以
+    residential 类别追加（渲染为禁入紫），并进核勘清单
+    （低可信）。公共面让位是硬规则：公园内的建筑群（温室、
+    亭台）密度再高也不是住宅地（QE 公园山顶实测误报）。
+    与林地式样的区别：不抑制建筑——短距离逐栋上图。
+    返回 (areas, area_meta, faces)。
+    """
+    if not buildings:
+        return areas, area_meta, []
+    counts = {}
+    for b in buildings:
+        c = b.centroid
+        key = (math.floor(c.x / BUILTUP_CELL),
+               math.floor(c.y / BUILTUP_CELL))
+        counts[key] = counts.get(key, 0) + 1
+    hot = [(i, j) for (i, j), n in counts.items()
+           if n >= BUILTUP_MIN_BUILDINGS]
+    if not hot:
+        return areas, area_meta, []
+    try:
+        derived = unary_union([
+            _shp_box(i * BUILTUP_CELL, j * BUILTUP_CELL,
+                     (i + 1) * BUILTUP_CELL, (j + 1) * BUILTUP_CELL)
+            for i, j in hot]).buffer(BUILTUP_BUFFER)
+        if not derived.is_valid:
+            derived = derived.buffer(0)
+        cover = [p for k, p in areas
+                 if k in ("residential", "paved", "park", "water",
+                          "marsh")]
+        if cover:
+            derived = derived.difference(unary_union(cover))
+            if not derived.is_valid:
+                derived = derived.buffer(0)
+    except Exception:
+        return areas, area_meta, []
+    if derived is None or derived.is_empty:
+        return areas, area_meta, []
+    subs = list(derived.geoms) if hasattr(derived, "geoms") \
+        and derived.geom_type == "MultiPolygon" else [derived]
+    faces = []
+    for sp in subs:
+        if sp.is_empty or sp.area < 500:
+            continue
+        areas = areas + [("residential", sp)]
+        area_meta = area_meta + [{
+            "evidence": "建筑密度推断住宅地（100 m 格 ≥8 栋）",
+            "confidence": "low", "key": "derived_residential"}]
+        faces.append(sp)
+    return areas, area_meta, faces
 
 
 def build_survey_items(canopy_records, weak_roads, landform_pts,

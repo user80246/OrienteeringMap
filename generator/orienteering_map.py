@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-自动定向越野地图生成器 v6.20
+自动定向越野地图生成器 v6.33
 ==========================
 输入一个地点（地名或经纬度），自动：
   1. 从 OpenStreetMap（Overpass API）拉取公开地理数据：道路、小径、建筑、水系、植被/土地覆盖；
@@ -121,7 +121,7 @@ PALETTES = {
                "scree": "#DCDCDC", "orchard": "#F2F7E4", "marsh": "#D9ECEA",
                "park": "#FFF0A0", "sand": "#F9EFC4", "water": "#66CCF5",
                "building": "#2B2B2B", "road_fill": "#FFFFFF",
-               "paved": "#F2ECDC"},
+               "paved": "#F2ECDC", "residential": "#F2ECDC"},
     "sprint": {"forest": "#FFFFFF", "open": "#FFC94D",
                "veg_slow": "#B3DFC7", "veg_walk": "#66BF8F",
                "veg_fight": "#009444", "bare_rock": "#BFBFBF",
@@ -129,7 +129,7 @@ PALETTES = {
                "scree": "#DCDCDC", "orchard": "#F2F7E4", "marsh": "#D9ECEA",
                "park": "#FFC94D", "sand": "#F9EFC4", "water": "#66CCF5",
                "building": "#595959", "road_fill": "#E3D0AB",
-               "paved": "#EDDCB6"},
+               "paved": "#EDDCB6", "residential": "#D191FF"},
 }
 
 
@@ -200,6 +200,7 @@ def fetch_osm(south, west, north, east, retries=6):
       way({south},{west},{north},{east})["building"];
       way({south},{west},{north},{east})["natural"~"water|wood|scrub|heath|grassland|beach|sand|bare_rock|scree|wetland"];
       way({south},{west},{north},{east})["landuse"~"forest|grass|meadow|recreation_ground|cemetery|orchard|vineyard|farmland|construction|military|residential|commercial|retail|industrial|education|institutional|religious"];
+      way({south},{west},{north},{east})["amenity"~"parking|university|school|hospital|college"];
       way({south},{west},{north},{east})["railway"~"rail|light_rail|subway|tram"];
       way({south},{west},{north},{east})["power"="line"];
       way({south},{west},{north},{east})["aerialway"];
@@ -996,7 +997,12 @@ def classify_area(tags):
         # 球场本体按开阔地（草坪黄）画，学校其余地面另有
         # 要素承担。
         return "open"
-    if lu in ("residential", "commercial", "retail", "industrial", "education",
+    if lu == "residential":
+        # 住宅用地独立成类（v6.33，Grousewoods 盲考）：短距离
+        # 式样下是禁入私有地（ISSprOM 520），不能与可通行的
+        # 铺装地混同；林地式样仍作建成区底色（调色板同 paved）。
+        return "residential"
+    if lu in ("commercial", "retail", "industrial", "education",
               "institutional", "civic_admin", "religious", "parking") \
             or tags.get("amenity") in ("parking", "university", "school",
                                        "hospital", "college"):
@@ -2222,6 +2228,15 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                 closed=True, facecolor=pal[kind],
                                 edgecolor="none",
                                 zorder=0.4 if _under else 1))
+                            if kind == "residential" and style == "sprint":
+                                # 禁入面收口（v6.33）：与 sprint 禁区
+                                # 同系的细紫边，压在填充之上、道路
+                                # 描边之下。
+                                ax.add_patch(MplPolygon(
+                                    np.asarray(_rp.exterior.coords),
+                                    closed=True, facecolor="none",
+                                    edgecolor=C_COURSE, lw=0.6,
+                                    zorder=1.01))
     # 地物边界：植被界为点线（ISOM），水岸为细线——图面立刻"收口"
     # 水岸线只描「全部水面并集」的轮廓：逐个水面描边时，重叠的
     # 大水面（如海湾 natural=water 面与自建海面）的内边界会以
@@ -3061,12 +3076,23 @@ def main():
                 _fixed.append((_px, _py, _ele, _nm))
         peaks = _fixed
 
+    # 短距离住宅地补面（v6.33）：OSM 住宅面覆盖不足时按建筑
+    # 密度推定，须在冠层抓取之前——推定面一并进冠层掩膜。
+    if style == "sprint":
+        areas, org_meta["area_meta"], _res_faces = \
+            _gen.infer_sprint_residential(areas, org_meta["area_meta"],
+                                          buildings)
+        if _res_faces:
+            print(f"  综合：建筑密度推定住宅地 {len(_res_faces)} 片"
+                  "（OSM 住宅面未覆盖处，短距离禁入画法）")
+
     # 冠层植被分级（HRDEM DSM−DTM）：只作背景层，OSM 植被面优先。
     # 块中心落在建筑面或城区用地（paved）内的块剔除，避免居民区
     # 被 DSM−DTM 的建筑高度差误判成林地。
     canopy, veg_note = [], None
     try:
-        _mask_parts = list(buildings) + [p for k, p in areas if k == "paved"]
+        _mask_parts = list(buildings) + [p for k, p in areas
+                                         if k in ("paved", "residential")]
         _mask = unary_union(_mask_parts) if _mask_parts else None
         canopy, veg_note = fetch_canopy(proj, half_w, half_h, _mask)
     except Exception as e:
@@ -3213,7 +3239,7 @@ def main():
         from shapely.ops import unary_union as _uu_prec
         _cover_parts = [p for _k, p in canopy_draw]
         _cover_kinds = ("forest", "veg_slow", "veg_walk",
-                        "veg_fight", "paved", "orchard", "open",
+                        "veg_fight", "paved", "residential", "orchard", "open",
                         "sand", "bare_rock", "scree", "marsh",
                         "water")
         _cover_parts += [p for _k, p in areas
@@ -3251,7 +3277,8 @@ def main():
             _block_ps = [p for _k, p in canopy_draw]
             _block_ps += [p for _k, p in areas
                           if _k in ("forest", "veg_slow", "veg_walk",
-                                    "veg_fight", "water", "paved")]
+                                    "veg_fight", "water", "paved",
+                                    "residential")]
             _open_ps = [p for _k, p in areas
                         if _k in ("park", "open", "orchard", "sand",
                                   "bare_rock", "scree")]

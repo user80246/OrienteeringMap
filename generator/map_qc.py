@@ -36,6 +36,7 @@ AREA_SYMBOLS = {
     "marsh": ("308", "沼泽"),
     "water": ("301", "水体"),
     "paved": ("501", "铺装面/建成区"),
+    "residential": ("520", "住宅地（短距离禁入）"),
 }
 ROAD_SYMBOLS = {
     "motorway": ("502", "高速公路"), "trunk": ("502", "干道"),
