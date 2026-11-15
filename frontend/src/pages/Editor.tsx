@@ -1288,7 +1288,7 @@ export default function Editor() {
           )}
           {me.data?.local_mode && (
             <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700 ring-1 ring-emerald-200" data-testid="editor-version-badge">
-              {t("本地版 v1.18")}
+              {t("本地版 v1.19")}
             </span>
           )}
           <span

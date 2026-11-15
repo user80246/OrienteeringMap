@@ -5,7 +5,7 @@ export const fragEditor = {
     "全部地图": "All maps",
     "网站首页": "Home page",
     "地图名称": "Map name",
-    "本地版 v1.18": "Local edition v1.18",
+    "本地版 v1.19": "Local edition v1.19",
     "已保存": "Saved",
     "未保存": "Unsaved",
     "保存中…": "Saving…",
