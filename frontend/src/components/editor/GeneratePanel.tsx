@@ -11,6 +11,7 @@ import {
   type GenStyle,
   type GeoCenter,
 } from "@/lib/baseGen";
+import { useLang } from "@/lib/i18n";
 import type { MapDoc } from "@/lib/types";
 
 export interface GenJobView {
@@ -126,6 +127,7 @@ export default function GeneratePanel({
   starting,
   onStart,
 }: Props) {
+  const { t } = useLang();
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [searchMsg, setSearchMsg] = useState("");
@@ -137,20 +139,20 @@ export default function GeneratePanel({
     const q = query.trim();
     if (!q || searching) return;
     setSearching(true);
-    setSearchMsg("正在搜索…");
+    setSearchMsg(t("正在搜索…"));
     try {
       const r = await fetch(
         `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`,
       );
       const data = (await r.json()) as Array<{ lat: string; lon: string; display_name: string }>;
       if (!data.length) {
-        setSearchMsg("没找到这个地点，换个名字试试。");
+        setSearchMsg(t("没找到这个地点，换个名字试试。"));
         return;
       }
       onCenterChange({ lat: Number(data[0].lat), lon: Number(data[0].lon) });
-      setSearchMsg(`已定位：${data[0].display_name}`);
+      setSearchMsg(t("已定位：{name}", { name: data[0].display_name }));
     } catch {
-      setSearchMsg("搜索出错：网络不通或服务忙，请稍后再试，或直接填经纬度。");
+      setSearchMsg(t("搜索出错：网络不通或服务忙，请稍后再试，或直接填经纬度。"));
     } finally {
       setSearching(false);
     }
@@ -160,26 +162,25 @@ export default function GeneratePanel({
     <div className="space-y-3" data-testid="generate-panel">
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Generate base</p>
-        <h3 className="font-heading text-base font-semibold">生成底图</h3>
+        <h3 className="font-heading text-base font-semibold">{t("生成底图")}</h3>
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
-          在左侧地图上拖动紫色框选好范围（圆点移动、四角缩放），点生成；底图由内置生成引擎按
-          OpenStreetMap 与高程数据自动绘制，完成后直接落到图纸上。
+          {t("在左侧地图上拖动紫色框选好范围（圆点移动、四角缩放），点生成；底图由内置生成引擎按 OpenStreetMap 与高程数据自动绘制，完成后直接落到图纸上。")}
         </p>
       </div>
 
       <div className="space-y-1">
-        <Label className="text-xs text-slate-500">地点搜索</Label>
+        <Label className="text-xs text-slate-500">{t("地点搜索")}</Label>
         <div className="flex gap-1.5">
           <Input
             value={query}
-            placeholder="如 Queen Elizabeth Park"
+            placeholder={t("如 Queen Elizabeth Park")}
             data-testid="gen-search-input"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void doSearch();
             }}
           />
-          <Button variant="outline" size="icon" onClick={() => void doSearch()} disabled={searching} data-testid="gen-search-button" aria-label="搜索地点">
+          <Button variant="outline" size="icon" onClick={() => void doSearch()} disabled={searching} data-testid="gen-search-button" aria-label={t("搜索地点")}>
             {searching ? <Loader2 className="size-4 animate-spin" /> : <Search className="size-4" />}
           </Button>
         </div>
@@ -192,39 +193,39 @@ export default function GeneratePanel({
 
       <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
         <div className="space-y-1">
-          <Label className="text-xs text-slate-500">中心纬度</Label>
+          <Label className="text-xs text-slate-500">{t("中心纬度")}</Label>
           <NumField value={center.lat} step={0.0001} testId="gen-lat-input" onCommit={(n) => onCenterChange({ ...center, lat: n })} />
         </div>
         <div className="space-y-1">
-          <Label className="text-xs text-slate-500">中心经度</Label>
+          <Label className="text-xs text-slate-500">{t("中心经度")}</Label>
           <NumField value={center.lon} step={0.0001} testId="gen-lon-input" onCommit={(n) => onCenterChange({ ...center, lon: n })} />
         </div>
         <div className="space-y-1">
-          <Label className="text-xs text-slate-500">范围宽（米）</Label>
+          <Label className="text-xs text-slate-500">{t("范围宽（米）")}</Label>
           <NumField value={Math.round(extent.w)} step={50} testId="gen-extent-w-input" onCommit={(n) => onExtentChange({ ...extent, w: n })} />
         </div>
         <div className="space-y-1">
-          <Label className="text-xs text-slate-500">范围高（米）</Label>
+          <Label className="text-xs text-slate-500">{t("范围高（米）")}</Label>
           <NumField value={Math.round(extent.h)} step={50} testId="gen-extent-h-input" onCommit={(n) => onExtentChange({ ...extent, h: n })} />
         </div>
       </div>
       <p className="flex items-center gap-1 text-[11px] leading-snug text-slate-400" data-testid="gen-extent-info">
         <MapPin className="size-3 shrink-0" />
-        范围 {formatExtent(extent)} · 1:{doc.scale.toLocaleString()} 时图面约 {paper.w} × {paper.h} mm
+        {t("范围 {extent} · 1:{scale} 时图面约 {w} × {h} mm", { extent: formatExtent(extent), scale: doc.scale.toLocaleString(), w: paper.w, h: paper.h })}
       </p>
 
       <div className="space-y-1">
-        <Label className="text-xs text-slate-500">图式</Label>
+        <Label className="text-xs text-slate-500">{t("图式")}</Label>
         <Select value={style} onValueChange={(v) => onStyleChange(v as GenStyle)}>
           <SelectTrigger className="w-full" data-testid="gen-style-select">
             <SelectValue>
-              {(v) => ({ auto: "自动", forest: "林地", sprint: "短距离" })[v as GenStyle]}
+              {(v) => t(({ auto: "自动", forest: "林地", sprint: "短距离" })[v as GenStyle])}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="auto">自动</SelectItem>
-            <SelectItem value="forest">林地</SelectItem>
-            <SelectItem value="sprint">短距离</SelectItem>
+            <SelectItem value="auto">{t("自动")}</SelectItem>
+            <SelectItem value="forest">{t("林地")}</SelectItem>
+            <SelectItem value="sprint">{t("短距离")}</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -241,20 +242,20 @@ export default function GeneratePanel({
           Inspector (stations 2/3) and the LayoutPanel (station 4). */}
       <Button className="w-full" disabled={running} onClick={onStart} data-testid="gen-start-button">
         {running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-        {running ? "生成中…" : "生成底图"}
+        {running ? t("生成中…") : t("生成底图")}
       </Button>
       <p className="text-[11px] leading-snug text-slate-400">
-        生成需要联网抓取地图与高程数据，通常要一到三分钟，大范围会更久；生成期间可以切换工位，任务不会中断。
+        {t("生成需要联网抓取地图与高程数据，通常要一到三分钟，大范围会更久；生成期间可以切换工位，任务不会中断。")}
       </p>
 
       {job && (
         <div className="space-y-1.5 rounded-lg bg-slate-50 p-3" data-testid="gen-job-status" data-status={job.status}>
           <p className="text-xs font-medium text-slate-700">
-            {STATUS_TEXT[job.status]}
+            {t(STATUS_TEXT[job.status])}
             {(job.status === "running" || job.status === "queued") && (
-              <span className="ml-1 font-mono text-slate-400">已用 {Math.round(job.elapsed_s)} 秒</span>
+              <span className="ml-1 font-mono text-slate-400">{t("已用 {n} 秒", { n: Math.round(job.elapsed_s) })}</span>
             )}
-            {job.status === "done" && <span className="ml-1 font-mono text-slate-400">用时 {Math.round(job.elapsed_s)} 秒</span>}
+            {job.status === "done" && <span className="ml-1 font-mono text-slate-400">{t("用时 {n} 秒", { n: Math.round(job.elapsed_s) })}</span>}
           </p>
           {job.status === "error" && job.error && (
             <p className="text-xs leading-relaxed text-red-600" data-testid="gen-job-error">

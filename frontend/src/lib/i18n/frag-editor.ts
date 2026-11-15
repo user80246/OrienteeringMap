@@ -1,0 +1,88 @@
+// i18n fragment: pages/Editor.tsx (header, toasts, hints, versions).
+export const fragEditor = {
+  zh: {},
+  en: {
+    "全部地图": "All maps",
+    "网站首页": "Home page",
+    "地图名称": "Map name",
+    "本地版 v1.18": "Local edition v1.18",
+    "已保存": "Saved",
+    "未保存": "Unsaved",
+    "保存中…": "Saving…",
+    "保存失败": "Save failed",
+    "撤销": "Undo",
+    "重做": "Redo",
+    "缩小": "Zoom out",
+    "放大": "Zoom in",
+    "适应窗口": "Fit to window",
+    "导出": "Export",
+    "PNG 图片（高清）": "PNG image (high resolution)",
+    "SVG 矢量": "SVG vector",
+    "PDF 文档（打印版）": "PDF document (print edition)",
+    "保存工程文件": "Save project file",
+    "打开文件": "Open file",
+    "版本": "Versions",
+    "版本快照（手动保存整张图的完整状态，最多 {n} 个，旧的自动让位）":
+      "Version snapshots (a manual freeze of the whole map; up to {n} kept, oldest gives way)",
+    "备注（可空，如：实勘前）": "Note (optional, e.g. before survey)",
+    "存为版本": "Save as version",
+    "还没有版本。重要节点（如实勘前、定稿前）存一个，出问题随时恢复。":
+      "No versions yet. Save one at important milestones (before a survey, before finalising) so you can always roll back.",
+    "恢复": "Restore",
+    "与当前差异：": "Difference from current: ",
+    "恢复前会自动把当前状态存为一个版本，不会丢。差异为计数与名称摘要，不提供图形叠加对比。":
+      "The current state is auto-saved as a version before restoring, so nothing is lost. Differences are counts and names only — no graphical overlay comparison.",
+    "打印出图": "Print map",
+    "未命名地图": "Untitled map",
+    "检查点": "Control",
+    "终点": "Finish",
+    "点击选择并拖动移动 · Shift+点选或框选多选 · 拖动空白处平移 · Delete 删除":
+      "Click to select, drag to move · Shift+click or rubber-band for multi-select · Drag empty space to pan · Delete removes",
+    "拖动平移画布 · 滚轮缩放": "Drag to pan · Scroll to zoom",
+    "节点编辑：先点选线/面地物 · 点边线插入节点 · 点节点删除 · 拖动节点移位":
+      "Node editing: select a line/area feature · Click an edge to insert a node · Click a node to delete it · Drag a node to move it",
+    "点击放置{name} · 拖动已有点调整位置": "Click to place the {name} · Drag placed points to adjust",
+    "点击放置「{name}」": "Click to place “{name}”",
+    "点击放置文字注记，在左下修改文字": "Click to place a text note; edit the text at bottom left",
+    "「{name}」：单击逐点绘制，或按住拖动自由绘制 · 双击 / Enter 完成 · 右键完成并退出 · Esc 取消":
+      "“{name}”: click point by point, or hold and drag to draw freehand · Double-click / Enter to finish · Right-click to finish and exit · Esc cancels",
+    "「{name}」至少需要 {min} 个节点": "“{name}” needs at least {min} nodes",
+    "地名": "Place name",
+    "面地物至少保留 3 个节点": "An area feature must keep at least 3 nodes",
+    "线地物至少保留 2 个节点": "A line feature must keep at least 2 nodes",
+    "底图生成完成，已放入图纸：比例尺 1:{scale}、等高距 {interval} 米{decl}{rot}":
+      "Base map generated and placed on the sheet: scale 1:{scale}, contour interval {interval} m{decl}{rot}",
+    "、磁偏角 {d}° 已同步": ", magnetic declination {d}° synced",
+    "；图面转角已归零，实勘要素随之回正": "; the map-body rotation was reset to zero and survey features turned back with it",
+    "底图生成失败": "Base map generation failed",
+    "已开始生成底图，完成后会自动放入图纸": "Base map generation started — it will be placed on the sheet when done",
+    "生成任务启动失败": "Could not start the generation job",
+    "保存失败，请检查网络": "Save failed — please check the connection",
+    "底图已上传，可调整透明度、位置与大小后开始描绘": "Base map uploaded — adjust its opacity, position and size, then start tracing",
+    "底图上传失败": "Base map upload failed",
+    "新图宽高比与原底图不同（可能在 OOM 里被裁过）：已按宽度对齐、左上角锚定，请检查边缘是否对齐":
+      "The new image's aspect ratio differs from the old base map (it may have been cropped in OOM): aligned by width and anchored top-left — please check the edges line up",
+    "精修图已导入：没有旧底图，已按纸面宽度居中放入，可再微调":
+      "Refined image imported: there was no previous base map, so it was placed centred at sheet width — fine-tune as needed",
+    "精修图已导入，并自动对齐到原底图的位置与大小": "Refined image imported and auto-aligned to the original base map's position and size",
+    "精修图导入失败": "Refined image import failed",
+    "底图已移除": "Base map removed",
+    "已导出 {fmt}": "Exported {fmt}",
+    "导出失败": "Export failed",
+    "已保存为文件，之后可用顶栏「打开文件」在任一工位重新打开修改":
+      "Saved to a file — reopen it any time from “Open file” in the top bar, at any station",
+    "已存为版本（在顶栏「版本」里可查看差异与恢复）": "Saved as a version (see “Versions” in the top bar for differences and restore)",
+    "恢复前自动保存": "Auto-saved before restore",
+    "已恢复到所选版本（恢复前的状态已自动存为版本，可再恢复回来）":
+      "Restored to the selected version (the pre-restore state was auto-saved as a version, so you can go back)",
+    "打开失败：文件无法解析": "Open failed: the file could not be parsed",
+    "打开失败：文件内容未通过校验，未创建地图": "Open failed: the file content failed validation — no map was created",
+    "已打开文件「{name}」，已存入图库": "Opened file “{name}” and saved it to the library",
+    "底图（拖动移动）": "Base map (drag to move)",
+    "地图不存在或无法加载": "This map does not exist or could not be loaded",
+    "返回我的地图": "Back to my maps",
+    "底图调整中：在画布上拖动可移动底图 · 大小在右侧面板调整 · Esc 退出":
+      "Adjusting the base map: drag on the canvas to move it · Size is set in the right panel · Esc to exit",
+    "· {n} 节点": "· {n} nodes",
+  },
+};

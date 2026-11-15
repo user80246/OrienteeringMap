@@ -6,6 +6,7 @@
 // <https://github.com/petergolde/PurplePen>, Copyright (c) 2006-2008,
 // BSD 3-Clause-style terms - see the attribution header in iof-symbols.ts.
 
+import { getLang, tNow } from "@/lib/i18n";
 import { IOF_SYMBOLS, type IofSymbolEntry } from "./iof-symbols";
 import { DESC_C, DESC_D, DESC_E, DESC_G, DESC_H } from "./symbols";
 import type { Control } from "./types";
@@ -35,6 +36,19 @@ const BY_ID = new Map<string, IofSymbolEntry>();
 
 export function getIofSymbol(id: string): IofSymbolEntry | undefined {
   return BY_ID.get(id);
+}
+
+/**
+ * Localised display name for an IOF description symbol (v1.18): the
+ * English name in en mode, the Chinese name otherwise; an unknown id
+ * falls back to the id itself. (Defined here, beside the canonical
+ * BY_ID lookup, rather than in the generated iof-symbols.ts.)
+ */
+export function iofSymbolName(id: string | undefined): string {
+  if (!id) return "";
+  const entry = getIofSymbol(id);
+  if (!entry) return id;
+  return getLang() === "en" ? entry.name_en : entry.name_zh_cn;
 }
 
 export type DescColumn = "c" | "d" | "e" | "f" | "g" | "h";
@@ -101,7 +115,7 @@ export function cellTextValue(control: Control, col: DescColumn): string {
   const v = control[col];
   if (v) return v;
   const id = cellSymbolId(control, col);
-  return id ? (getIofSymbol(id)?.name_zh_cn ?? "") : "";
+  return id ? iofSymbolName(id) : "";
 }
 
 /**
@@ -172,8 +186,8 @@ export function paletteFor(col: PictorialColumn): PaletteGroup[] {
       return [{ symbols: uniqueSymbolsByKind("D") }];
     case "e":
       return [
-        { title: "外形", symbols: uniqueSymbolsByKind("E") },
-        { title: "第二特征", symbols: uniqueSymbolsByKind("D") },
+        { title: tNow("外形"), symbols: uniqueSymbolsByKind("E") },
+        { title: tNow("第二特征"), symbols: uniqueSymbolsByKind("D") },
       ];
     case "g":
       return [{ symbols: uniqueSymbolsByKind("G") }];

@@ -6,6 +6,7 @@
 
 import { SYMBOL_BY_CODE } from "./symbols";
 import type { Feature, Pt } from "./types";
+import { tNow } from "@/lib/i18n";
 
 /** Distance from p to segment a→b, with the closest point on the
  *  segment and the parameter t along it (0 at a, 1 at b). */
@@ -211,7 +212,7 @@ function ringSelfIntersects(ring: Pt[]): boolean {
 
 /** Validate one input ring; returns a user-facing error or null. */
 function validateRing(ring: Pt[]): string | null {
-  if (ring.length < 3) return "面地物至少需要 3 个节点";
+  if (ring.length < 3) return tNow("面地物至少需要 3 个节点");
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i];
     const b = ring[(i + 1) % ring.length];
@@ -302,9 +303,9 @@ function markEntries(nodes: GNode[], other: Pt[]) {
  */
 export function booleanOp(aIn: Pt[], bIn: Pt[], op: "union" | "difference"): BooleanResult {
   const errA = validateRing(aIn);
-  if (errA) return { ok: false, error: `第一个面：${errA}` };
+  if (errA) return { ok: false, error: tNow("第一个面：{e}", { e: errA }) };
   const errB = validateRing(bIn);
-  if (errB) return { ok: false, error: `第二个面：${errB}` };
+  if (errB) return { ok: false, error: tNow("第二个面：{e}", { e: errB }) };
   if (ringsTouchDegenerate(aIn, bIn)) {
     return { ok: false, error: "两个面的边界有顶点落在对方边上、共用顶点或共线重叠，布尔运算会出错；请先微调节点位置再试" };
   }

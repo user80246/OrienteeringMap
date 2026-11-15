@@ -31,7 +31,9 @@ import { cleanDraftPoints, draftMinPoints, nextControlCode, U_PER_MM } from "@/l
 import { insertVertexAt, snapPoint } from "@/lib/geometry";
 import { diffLine, diffSummary } from "@/lib/versions";
 import { exportPdf, exportPng, exportSvg, fileToDataUrl } from "@/lib/exportImage";
-import { SYMBOL_BY_CODE } from "@/lib/symbols";
+import { SYMBOL_BY_CODE, symbolName } from "@/lib/symbols";
+import { tNow, useLang } from "@/lib/i18n";
+import { LangToggle } from "@/components/LangToggle";
 import {
   DEFAULT_LAYOUT,
   IDENTITY_BASE_TRANSFORM,
@@ -90,7 +92,7 @@ const SHORTCUTS: Record<string, Tool> = {
 };
 
 const toUpdate = (d: MapDoc): MapUpdate => ({
-  name: d.name.trim() || "未命名地图",
+  name: d.name.trim() || tNow("未命名地图"),
   description: d.description,
   scale: d.scale,
   width: d.width,
@@ -135,18 +137,19 @@ const loadImageSize = (src: string): Promise<{ w: number; h: number }> =>
   });
 
 function toolHint(tool: Tool): string {
-  if (tool === "select") return "点击选择并拖动移动 · Shift+点选或框选多选 · 拖动空白处平移 · Delete 删除";
-  if (tool === "pan") return "拖动平移画布 · 滚轮缩放";
-  if (tool === "nodes") return "节点编辑：先点选线/面地物 · 点边线插入节点 · 点节点删除 · 拖动节点移位";
-  if (tool.startsWith("course:")) return `点击放置${COURSE_NAMES[tool.slice(7) as ControlKind]} · 拖动已有点调整位置`;
+  if (tool === "select") return tNow("点击选择并拖动移动 · Shift+点选或框选多选 · 拖动空白处平移 · Delete 删除");
+  if (tool === "pan") return tNow("拖动平移画布 · 滚轮缩放");
+  if (tool === "nodes") return tNow("节点编辑：先点选线/面地物 · 点边线插入节点 · 点节点删除 · 拖动节点移位");
+  if (tool.startsWith("course:")) return tNow("点击放置{name} · 拖动已有点调整位置", { name: tNow(COURSE_NAMES[tool.slice(7) as ControlKind]) });
   const def = SYMBOL_BY_CODE[tool.slice(4)];
   if (!def) return "";
-  if (def.kind === "point") return `点击放置「${def.name}」`;
-  if (def.kind === "text") return "点击放置文字注记，在左下修改文字";
-  return `「${def.name}」：单击逐点绘制，或按住拖动自由绘制 · 双击 / Enter 完成 · 右键完成并退出 · Esc 取消`;
+  if (def.kind === "point") return tNow("点击放置「{name}」", { name: symbolName(def.code) });
+  if (def.kind === "text") return tNow("点击放置文字注记，在左下修改文字");
+  return tNow("「{name}」：单击逐点绘制，或按住拖动自由绘制 · 双击 / Enter 完成 · 右键完成并退出 · Esc 取消", { name: symbolName(def.code) });
 }
 
 export default function Editor() {
+  const { t, lang } = useLang();
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -345,13 +348,16 @@ export default function Editor() {
       }
       setBaseMode("upload");
       toast.success(
-        `底图生成完成，已放入图纸：比例尺 1:${r.scale.toLocaleString()}、等高距 ${r.interval} 米` +
-          (r.declination != null ? `、磁偏角 ${r.declination}° 已同步` : "") +
-          (hadRotation ? "；图面转角已归零，实勘要素随之回正" : ""),
+        t("底图生成完成，已放入图纸：比例尺 1:{scale}、等高距 {interval} 米{decl}{rot}", {
+          scale: r.scale.toLocaleString(),
+          interval: r.interval,
+          decl: r.declination != null ? t("、磁偏角 {d}° 已同步", { d: r.declination }) : "",
+          rot: hadRotation ? t("；图面转角已归零，实勘要素随之回正") : "",
+        }),
       );
     } else if (genJob.status === "error") {
       genHandledJob.current = genJobId;
-      toast.error(genJob.error || "底图生成失败");
+      toast.error(genJob.error || t("底图生成失败"));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [genJob, genJobId]);
@@ -371,11 +377,11 @@ export default function Editor() {
       const r = await apiPost<{ job_id: string; status: string }>(`/maps/${id}/generate-base`, payload);
       genHandledJob.current = null;
       setGenJobId(r.job_id);
-      toast.success("已开始生成底图，完成后会自动放入图纸");
+      toast.success(t("已开始生成底图，完成后会自动放入图纸"));
     } catch (e) {
       const detail = e instanceof ApiError ? (e.body as { detail?: unknown } | null)?.detail : undefined;
       toast.error(
-        typeof detail === "string" ? detail : e instanceof Error ? e.message : "生成任务启动失败",
+        typeof detail === "string" ? detail : e instanceof Error ? e.message : t("生成任务启动失败"),
       );
     } finally {
       setGenStarting(false);
@@ -392,7 +398,7 @@ export default function Editor() {
     },
     onError: () => {
       setSaveState("error");
-      toast.error("保存失败，请检查网络");
+      toast.error(t("保存失败，请检查网络"));
     },
   });
 
@@ -435,9 +441,9 @@ export default function Editor() {
       // image's calibration must not leak onto a different image.
       if (d) replaceDoc({ ...d, base_image: m.base_image, base_visible: true, base_transform: IDENTITY_BASE_TRANSFORM });
       qc.invalidateQueries({ queryKey: ["maps"] });
-      toast.success("底图已上传，可调整透明度、位置与大小后开始描绘");
+      toast.success(t("底图已上传，可调整透明度、位置与大小后开始描绘"));
     },
-    onError: () => toast.error("底图上传失败"),
+    onError: () => toast.error(t("底图上传失败")),
   });
   // Local v1.4 · 回程自动对齐: import the image exported back from
   // OpenOrienteering Mapper after refinement and land it exactly on
@@ -474,14 +480,14 @@ export default function Editor() {
       if (d) replaceDoc({ ...d, base_image: dataUrl, base_visible: true, base_transform: { ...plan.transform, rotation: rotationOf(baseTransformOf(d)) } });
       qc.invalidateQueries({ queryKey: ["maps"] });
       if (plan.mode === "width-anchor") {
-        toast.warning("新图宽高比与原底图不同（可能在 OOM 里被裁过）：已按宽度对齐、左上角锚定，请检查边缘是否对齐");
+        toast.warning(t("新图宽高比与原底图不同（可能在 OOM 里被裁过）：已按宽度对齐、左上角锚定，请检查边缘是否对齐"));
       } else if (plan.mode === "fallback") {
-        toast.success("精修图已导入：没有旧底图，已按纸面宽度居中放入，可再微调");
+        toast.success(t("精修图已导入：没有旧底图，已按纸面宽度居中放入，可再微调"));
       } else {
-        toast.success("精修图已导入，并自动对齐到原底图的位置与大小");
+        toast.success(t("精修图已导入，并自动对齐到原底图的位置与大小"));
       }
     },
-    onError: () => toast.error("精修图导入失败"),
+    onError: () => toast.error(t("精修图导入失败")),
   });
   const removeBase = useMutation({
     mutationFn: () => apiPut<MapDoc>(`/maps/${id}/base-image`, { base_image: null }),
@@ -493,7 +499,7 @@ export default function Editor() {
         setDoc(next);
       }
       qc.invalidateQueries({ queryKey: ["maps"] });
-      toast.success("底图已移除");
+      toast.success(t("底图已移除"));
     },
   });
 
@@ -668,7 +674,7 @@ export default function Editor() {
     const clean = cleanDraftPoints(pts, 2 / viewRef.current.k);
     const min = def ? draftMinPoints(def.kind) : 2;
     if (clean.length < min) {
-      toast(`「${def?.name}」至少需要 ${min} 个节点`);
+      toast(t("「{name}」至少需要 {min} 个节点", { name: symbolName(def?.code), min }));
       return;
     }
     const f = addFeature(code, clean);
@@ -815,7 +821,7 @@ export default function Editor() {
       return;
     }
     if (def.kind === "text") {
-      const f = addFeature(code, [pp], "地名");
+      const f = addFeature(code, [pp], t("地名"));
       select({ type: "feature", id: f.id });
       return;
     }
@@ -981,7 +987,7 @@ export default function Editor() {
             features: dd.features.map((x) => (x.id === f.id ? { ...x, points: x.points.filter((_, i) => i !== a.idx) } : x)),
           }));
         } else {
-          toast(kind === "area" ? "面地物至少保留 3 个节点" : "线地物至少保留 2 个节点");
+          toast(kind === "area" ? t("面地物至少保留 3 个节点") : t("线地物至少保留 2 个节点"));
         }
       }
       return;
@@ -1103,9 +1109,9 @@ export default function Editor() {
       if (fmt === "png") await exportPng(svg, `${doc.name}.png`);
       else if (fmt === "pdf") await exportPdf(svg, doc, `${doc.name}.pdf`);
       else exportSvg(svg, `${doc.name}.svg`);
-      toast.success(`已导出 ${fmt.toUpperCase()}`);
+      toast.success(t("已导出 {fmt}", { fmt: fmt.toUpperCase() }));
     } catch {
-      toast.error("导出失败");
+      toast.error(t("导出失败"));
     }
   };
 
@@ -1125,7 +1131,7 @@ export default function Editor() {
     const d = docRef.current;
     if (!d) return;
     downloadTextFile(mapFileName(d.name), serializeMapFile(d));
-    toast.success("已保存为文件，之后可用顶栏「打开文件」在任一工位重新打开修改");
+    toast.success(t("已保存为文件，之后可用顶栏「打开文件」在任一工位重新打开修改"));
   };
 
   // Version snapshots (Phase K3): manual freezes of the whole
@@ -1147,7 +1153,7 @@ export default function Editor() {
     };
     apply((dd) => ({ ...dd, versions: [v, ...versionsOf(dd)].slice(0, MAX_VERSIONS) }), false);
     setVersionLabel("");
-    toast.success("已存为版本（在顶栏「版本」里可查看差异与恢复）");
+    toast.success(t("已存为版本（在顶栏「版本」里可查看差异与恢复）"));
   };
 
   const restoreVersion = (v: MapVersion) => {
@@ -1156,7 +1162,7 @@ export default function Editor() {
     const guard: MapVersion = {
       id: crypto.randomUUID(),
       created_at: new Date().toISOString(),
-      label: "恢复前自动保存",
+      label: t("恢复前自动保存"),
       snapshot: snapshotOf(d),
     };
     const s = v.snapshot;
@@ -1183,7 +1189,7 @@ export default function Editor() {
     );
     setSelected(null);
     setMultiSel(new Set());
-    toast.success("已恢复到所选版本（恢复前的状态已自动存为版本，可再恢复回来）");
+    toast.success(t("已恢复到所选版本（恢复前的状态已自动存为版本，可再恢复回来）"));
   };
 
   const openFromFile = async (file: File) => {
@@ -1191,7 +1197,7 @@ export default function Editor() {
     try {
       parsed = parseMapFile(await file.text());
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "打开失败：文件无法解析");
+      toast.error(err instanceof Error ? err.message : t("打开失败：文件无法解析"));
       return;
     }
     let newId: string | null = null;
@@ -1206,11 +1212,11 @@ export default function Editor() {
       // Validation failed at a backend step: remove the half-created
       // map so a bad file never leaves anything behind in the library.
       if (newId) await apiDelete(`/maps/${newId}`).catch(() => undefined);
-      toast.error("打开失败：文件内容未通过校验，未创建地图");
+      toast.error(t("打开失败：文件内容未通过校验，未创建地图"));
       return;
     }
     qc.invalidateQueries({ queryKey: ["maps"] });
-    toast.success(`已打开文件「${parsed.create.name}」，已存入图库`);
+    toast.success(t("已打开文件「{name}」，已存入图库", { name: parsed.create.name }));
     navigate(`/maps/${newId}`);
   };
 
@@ -1248,24 +1254,31 @@ export default function Editor() {
   return (
     <>
       <div className="flex h-svh flex-col overflow-hidden bg-slate-100 print:hidden">
-        <header className="z-20 flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 max-md:h-auto max-md:flex-wrap max-md:py-1.5">
-          <Button variant="ghost" size="sm" onClick={goBack} aria-label="全部地图" data-testid="editor-back-button">
-            <ArrowLeft className="size-4" /> 全部地图
+        {/* v1.18: the header wraps at EVERY width (was: fixed h-14
+            single row above md). The full action set — back, home,
+            name, stepper, undo/zoom, export, save/open file, versions,
+            print, language — is ~1900 px wide, so below that the old
+            header clipped its right edge off-screen and Lijian could
+            not find 保存工程文件. Wrapping keeps every action visible
+            and reachable at 900 px and at phone widths alike. */}
+        <header className="z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
+          <Button variant="ghost" size="sm" onClick={goBack} aria-label={t("全部地图")} data-testid="editor-back-button">
+            <ArrowLeft className="size-4" /> {t("全部地图")}
           </Button>
           {/* Local edition: view the product's shop window (the
               landing page in preview form at /welcome); online
               visitors reach it at "/" anyway. */}
           {me.data?.local_mode && (
             <Link to="/welcome" className={buttonVariants({ variant: "ghost", size: "sm" })} data-testid="editor-welcome-link">
-              <Home className="size-4" /> 网站首页
+              <Home className="size-4" /> {t("网站首页")}
             </Link>
           )}
           <div className="h-6 w-px bg-slate-200" />
           <input
             value={doc?.name ?? ""}
             onChange={(e) => apply((d) => ({ ...d, name: e.target.value.slice(0, 80) }), false)}
-            placeholder="地图名称"
-            className="w-44 rounded-md bg-transparent px-2 py-1 font-heading text-[15px] font-semibold text-slate-900 transition-[background-color,box-shadow] duration-150 outline-none hover:bg-slate-100 focus:bg-white focus:ring-2 focus:ring-pink-200 xl:w-56"
+            placeholder={t("地图名称")}
+            className="w-40 min-w-24 rounded-md bg-transparent px-2 py-1 font-heading text-[15px] font-semibold text-slate-900 transition-[background-color,box-shadow] duration-150 outline-none hover:bg-slate-100 focus:bg-white focus:ring-2 focus:ring-pink-200 xl:w-56"
             data-testid="editor-map-name-input"
           />
           {doc && (
@@ -1275,7 +1288,7 @@ export default function Editor() {
           )}
           {me.data?.local_mode && (
             <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700 ring-1 ring-emerald-200" data-testid="editor-version-badge">
-              本地版 v1.17
+              {t("本地版 v1.18")}
             </span>
           )}
           <span
@@ -1286,62 +1299,63 @@ export default function Editor() {
             data-testid="save-status"
             data-state={saveState}
           >
-            {saveState === "saved" && <><Check className="size-3.5" />已保存</>}
-            {saveState === "pending" && "未保存"}
-            {saveState === "saving" && <><Loader2 className="size-3.5 animate-spin" />保存中…</>}
-            {saveState === "error" && <><CloudOff className="size-3.5" />保存失败</>}
+            {saveState === "saved" && <><Check className="size-3.5" />{t("已保存")}</>}
+            {saveState === "pending" && t("未保存")}
+            {saveState === "saving" && <><Loader2 className="size-3.5 animate-spin" />{t("保存中…")}</>}
+            {saveState === "error" && <><CloudOff className="size-3.5" />{t("保存失败")}</>}
           </span>
 
           {/* v1.16 mobile: on phones the stepper drops to its own
               full-width row at the bottom of the (wrapping) header —
               in v1.15 the single-row header overflowed and the four
               station tabs were pushed off-screen entirely. */}
-          <div className="mx-auto shrink-0 max-md:order-last max-md:mx-0 max-md:w-full max-md:overflow-x-auto max-md:py-0.5">
+          <div className="mx-auto min-w-0 shrink overflow-x-auto max-md:order-last max-md:mx-0 max-md:w-full max-md:py-0.5">
             <StationStepper station={station} onStation={setStation} />
           </div>
 
-          <div className="ml-auto flex items-center gap-1 max-md:ml-0 max-md:flex-wrap">
-            <Button variant="ghost" size="icon-sm" onClick={undo} disabled={past.current.length === 0} aria-label="撤销" data-testid="undo-button">
+          <div className="ml-auto flex flex-wrap items-center gap-1 max-md:ml-0">
+            <Button variant="ghost" size="icon-sm" onClick={undo} disabled={past.current.length === 0} aria-label={t("撤销")} data-testid="undo-button">
               <Undo2 className="size-4" />
             </Button>
-            <Button variant="ghost" size="icon-sm" onClick={redo} disabled={future.current.length === 0} aria-label="重做" data-testid="redo-button">
+            <Button variant="ghost" size="icon-sm" onClick={redo} disabled={future.current.length === 0} aria-label={t("重做")} data-testid="redo-button">
               <Redo2 className="size-4" />
             </Button>
             <div className="mx-1 h-6 w-px bg-slate-200" />
-            <Button variant="ghost" size="icon-sm" onClick={() => zoomStep(0.8)} aria-label="缩小" data-testid="canvas-zoom-out">
+            <Button variant="ghost" size="icon-sm" onClick={() => zoomStep(0.8)} aria-label={t("缩小")} data-testid="canvas-zoom-out">
               <Minus className="size-4" />
             </Button>
             <span className="w-12 text-center font-mono text-xs text-slate-600" data-testid="canvas-zoom-level">
               {station === 4 ? Math.round(sheetZoom * 100) : Math.round(k * 100)}%
             </span>
-            <Button variant="ghost" size="icon-sm" onClick={() => zoomStep(1.25)} aria-label="放大" data-testid="canvas-zoom-in">
+            <Button variant="ghost" size="icon-sm" onClick={() => zoomStep(1.25)} aria-label={t("放大")} data-testid="canvas-zoom-in">
               <Plus className="size-4" />
             </Button>
-            <Button variant="ghost" size="icon-sm" onClick={fitActive} aria-label="适应窗口" data-testid="canvas-zoom-fit">
+            <Button variant="ghost" size="icon-sm" onClick={fitActive} aria-label={t("适应窗口")} data-testid="canvas-zoom-fit">
               <Maximize className="size-4" />
             </Button>
             <div className="mx-1 h-6 w-px bg-slate-200" />
+            <LangToggle />
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" size="sm" data-testid="export-menu-button" disabled={!doc} />}>
-                <Download className="size-4" /> 导出
+                <Download className="size-4" /> {t("导出")}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={() => doExport("png")} data-testid="export-png-btn">
-                  PNG 图片（高清）
+                  {t("PNG 图片（高清）")}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => doExport("svg")} data-testid="export-svg-btn">
-                  SVG 矢量
+                  {t("SVG 矢量")}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => doExport("pdf")} data-testid="export-pdf-btn">
-                  PDF 文档（打印版）
+                  {t("PDF 文档（打印版）")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
             <Button variant="outline" size="sm" onClick={saveToFile} disabled={!doc} data-testid="save-file-button">
-              <Save className="size-4" /> 保存工程文件
+              <Save className="size-4" /> {t("保存工程文件")}
             </Button>
             <Button variant="outline" size="sm" onClick={() => openFileRef.current?.click()} data-testid="open-file-button">
-              <FolderOpen className="size-4" /> 打开文件
+              <FolderOpen className="size-4" /> {t("打开文件")}
             </Button>
             <input
               ref={openFileRef}
@@ -1358,29 +1372,29 @@ export default function Editor() {
             {doc && (
               <Popover>
                 <PopoverTrigger render={<Button variant="outline" size="sm" data-testid="versions-button" />}>
-                  <History className="size-4" /> 版本
+                  <History className="size-4" /> {t("版本")}
                   {docVersions.length > 0 && (
                     <span className="rounded-full bg-slate-100 px-1.5 font-mono text-[10px] text-slate-600">{docVersions.length}</span>
                   )}
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-96 max-w-[94vw] p-3" data-testid="versions-panel">
                   <div className="space-y-2">
-                    <p className="text-xs font-medium text-slate-500">版本快照（手动保存整张图的完整状态，最多 {MAX_VERSIONS} 个，旧的自动让位）</p>
+                    <p className="text-xs font-medium text-slate-500">{t("版本快照（手动保存整张图的完整状态，最多 {n} 个，旧的自动让位）", { n: MAX_VERSIONS })}</p>
                     <div className="flex gap-1.5">
                       <input
                         value={versionLabel}
                         onChange={(e) => setVersionLabel(e.target.value.slice(0, 40))}
-                        placeholder="备注（可空，如：实勘前）"
+                        placeholder={t("备注（可空，如：实勘前）")}
                         className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 px-2 text-sm outline-none focus:ring-2 focus:ring-pink-200"
                         data-testid="version-label-input"
                       />
                       <Button size="sm" onClick={saveVersion} data-testid="version-save">
-                        <Save className="size-4" /> 存为版本
+                        <Save className="size-4" /> {t("存为版本")}
                       </Button>
                     </div>
                     {docVersions.length === 0 ? (
                       <p className="py-2 text-xs text-slate-400" data-testid="versions-empty">
-                        还没有版本。重要节点（如实勘前、定稿前）存一个，出问题随时恢复。
+                        {t("还没有版本。重要节点（如实勘前、定稿前）存一个，出问题随时恢复。")}
                       </p>
                     ) : (
                       <ul className="max-h-72 space-y-1.5 overflow-y-auto" data-testid="versions-list">
@@ -1390,7 +1404,7 @@ export default function Editor() {
                             <li key={v.id} className="rounded-md bg-slate-50 px-2.5 py-2" data-testid={`version-item-${v.id}`}>
                               <div className="flex items-center gap-2">
                                 <span className="text-xs font-medium text-slate-700">
-                                  {new Date(v.created_at).toLocaleString("zh-CN", { hour12: false })}
+                                  {new Date(v.created_at).toLocaleString(lang === "en" ? "en-CA" : "zh-CN", { hour12: false })}
                                 </span>
                                 {v.label && <span className="truncate text-xs text-slate-500">{v.label}</span>}
                                 <Button
@@ -1400,11 +1414,11 @@ export default function Editor() {
                                   onClick={() => restoreVersion(v)}
                                   data-testid={`version-restore-${v.id}`}
                                 >
-                                  <RotateCcw className="size-3" /> 恢复
+                                  <RotateCcw className="size-3" /> {t("恢复")}
                                 </Button>
                               </div>
                               <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
-                                与当前差异：{diffLine(d)}
+                                {t("与当前差异：")}{diffLine(d)}
                                 {d.changedNames.length > 0 && <span className="text-slate-400">（{d.changedNames.join("、")}{d.totalChanges > d.changedNames.length ? " …" : ""}）</span>}
                               </p>
                             </li>
@@ -1412,7 +1426,7 @@ export default function Editor() {
                         })}
                       </ul>
                     )}
-                    <p className="text-[11px] leading-snug text-slate-400">恢复前会自动把当前状态存为一个版本，不会丢。差异为计数与名称摘要，不提供图形叠加对比。</p>
+                    <p className="text-[11px] leading-snug text-slate-400">{t("恢复前会自动把当前状态存为一个版本，不会丢。差异为计数与名称摘要，不提供图形叠加对比。")}</p>
                   </div>
                 </PopoverContent>
               </Popover>
@@ -1421,7 +1435,7 @@ export default function Editor() {
                 local v1.16 (Lijian: the panel need not exist).
                 lib/preflight.ts stays in the tree, unused. */}
             <Button size="sm" onClick={() => window.print()} disabled={!doc} data-testid="print-button">
-              <Printer className="size-4" /> 打印出图
+              <Printer className="size-4" /> {t("打印出图")}
             </Button>
           </div>
         </header>
@@ -1605,7 +1619,7 @@ export default function Editor() {
                         fontWeight={600}
                         fill={SKY}
                       >
-                        底图（拖动移动）
+                        {t("底图（拖动移动）")}
                       </text>
                     </g>
                   )}
@@ -1617,9 +1631,9 @@ export default function Editor() {
               <div className="absolute inset-0 flex items-center justify-center" data-testid="editor-loading">
                 {mapQ.isError ? (
                   <div className="rounded-xl bg-white p-8 text-center shadow-lg">
-                    <p className="font-heading text-lg font-semibold">地图不存在或无法加载</p>
+                    <p className="font-heading text-lg font-semibold">{t("地图不存在或无法加载")}</p>
                     <Link to="/maps" className={cn(buttonVariants({ variant: "outline" }), "mt-4")} data-testid="editor-error-back">
-                      返回我的地图
+                      {t("返回我的地图")}
                     </Link>
                   </div>
                 ) : (
@@ -1630,8 +1644,8 @@ export default function Editor() {
 
             <div className="pointer-events-none absolute bottom-4 left-4 right-4 flex justify-start">
               <div className="rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md" data-testid="tool-hint">
-                {baseAdjust ? "底图调整中：在画布上拖动可移动底图 · 大小在右侧面板调整 · Esc 退出" : toolHint(tool)}
-                {draft && <span className="ml-2 font-mono text-sky-700">· {draft.length} 节点</span>}
+                {baseAdjust ? t("底图调整中：在画布上拖动可移动底图 · 大小在右侧面板调整 · Esc 退出") : toolHint(tool)}
+                {draft && <span className="ml-2 font-mono text-sky-700">{t("· {n} 节点", { n: draft.length })}</span>}
               </div>
             </div>
           </div>

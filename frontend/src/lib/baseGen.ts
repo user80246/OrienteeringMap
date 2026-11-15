@@ -14,6 +14,8 @@
  * (scripts/prove-base-gen.test.tsx).
  */
 
+import { tNow } from "@/lib/i18n";
+
 export interface GeoCenter {
   lat: number;
   lon: number;
@@ -126,23 +128,23 @@ export function buildGeneratePayload(input: {
 }): GeneratePayload {
   const { center, extent, scale, interval, style } = input;
   if (!Number.isFinite(center.lat) || center.lat < -90 || center.lat > 90) {
-    throw new Error("纬度不合理（应在 -90 到 90 之间）");
+    throw new Error(tNow("纬度不合理（应在 -90 到 90 之间）"));
   }
   if (!Number.isFinite(center.lon) || center.lon < -180 || center.lon > 180) {
-    throw new Error("经度不合理（应在 -180 到 180 之间）");
+    throw new Error(tNow("经度不合理（应在 -180 到 180 之间）"));
   }
   if (!Number.isInteger(scale) || scale < 1000 || scale > 30000) {
-    throw new Error("比例尺不合理（分母应在 1000 到 30000 之间）");
+    throw new Error(tNow("比例尺不合理（分母应在 1000 到 30000 之间）"));
   }
   if (!Number.isFinite(interval) || interval <= 0 || interval > 50) {
-    throw new Error("等高距不合理（应在 0 到 50 米之间）");
+    throw new Error(tNow("等高距不合理（应在 0 到 50 米之间）"));
   }
   if (style !== "auto" && style !== "forest" && style !== "sprint") {
-    throw new Error("图式不合理");
+    throw new Error(tNow("图式不合理"));
   }
   const e = clampExtent(extent);
   if (!Number.isFinite(e.w) || !Number.isFinite(e.h)) {
-    throw new Error("范围大小不合理");
+    throw new Error(tNow("范围大小不合理"));
   }
   return {
     lat: Math.round(center.lat * 1e6) / 1e6,

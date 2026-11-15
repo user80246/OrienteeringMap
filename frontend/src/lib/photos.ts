@@ -5,6 +5,7 @@
  */
 
 import { apiDelete, apiPost } from "@/lib/api";
+import { tNow } from "@/lib/i18n";
 import { parseExif, type ExifData } from "@/lib/exif";
 import type { MapPhoto } from "@/lib/types";
 
@@ -15,7 +16,7 @@ export function photoImageUrl(mapId: string, photoId: string): string {
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.onerror = () => reject(new Error(tNow("读取文件失败")));
     reader.onload = () => resolve(reader.result as string);
     reader.readAsDataURL(file);
   });

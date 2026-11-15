@@ -25,6 +25,7 @@
 
 import { basePlacementRect, rotatePt, rotationOf, type SheetRect } from "@/lib/basePlacement";
 import { SYMBOL_BY_CODE } from "@/lib/symbols";
+import { tNow } from "@/lib/i18n";
 import {
   EMPTY_VERDICT,
   type BaseTransform,
@@ -287,25 +288,25 @@ export function parseVerdictJson(text: string): { entries: VerdictImportEntry[];
   try {
     data = JSON.parse(text);
   } catch {
-    return { entries: [], errors: ["文件不是合法 JSON"] };
+    return { entries: [], errors: [tNow("文件不是合法 JSON")] };
   }
-  if (!Array.isArray(data)) return { entries: [], errors: ["JSON 顶层必须是数组"] };
+  if (!Array.isArray(data)) return { entries: [], errors: [tNow("JSON 顶层必须是数组")] };
   const entries: VerdictImportEntry[] = [];
   data.forEach((raw, i) => {
-    const at = `第 ${i + 1} 条`;
+    const at = tNow("第 {n} 条", { n: i + 1 });
     if (!raw || typeof raw !== "object") {
-      errors.push(`${at}：不是对象，已跳过`);
+      errors.push(tNow("{at}：不是对象，已跳过", { at }));
       return;
     }
     const r = raw as Record<string, unknown>;
     const file = typeof r.file === "string" ? r.file : "";
     if (!file) {
-      errors.push(`${at}：缺 file（文件名），已跳过`);
+      errors.push(tNow("{at}：缺 file（文件名），已跳过", { at }));
       return;
     }
     const kind = typeof r.kind === "string" ? r.kind : "";
     if (!KIND_SET.has(kind)) {
-      errors.push(`${at}（${file}）：kind 必须是 vegetation/feature/road/control，已跳过`);
+      errors.push(tNow("{at}（{file}）：kind 必须是 vegetation/feature/road/control，已跳过", { at, file }));
       return;
     }
     const patch: Partial<PhotoVerdict> = { kind: kind as PhotoVerdict["kind"] };

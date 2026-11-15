@@ -1,7 +1,9 @@
 import { Link } from "react-router-dom";
+import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export default function Logo({ className, dark }: { className?: string; dark?: boolean }) {
+  const { t } = useLang();
   return (
     <Link to="/" data-testid="brand-logo" className={cn("group inline-flex items-center gap-2.5", className)}>
       <svg viewBox="0 0 32 32" className="size-8 transition-transform duration-300 group-hover:rotate-12">
@@ -11,7 +13,7 @@ export default function Logo({ className, dark }: { className?: string; dark?: b
       </svg>
       <span className="leading-none">
         <span className={cn("block font-heading text-[17px] font-bold tracking-tight", dark ? "text-white" : "text-slate-900")}>
-          定向制图室
+          {t("定向制图室")}
         </span>
         <span className={cn("block font-mono text-[10px] tracking-[0.18em] uppercase", dark ? "text-slate-400" : "text-slate-500")}>
           O-Map Studio

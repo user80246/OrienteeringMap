@@ -6,6 +6,7 @@ import {
   type Extent,
   type GeoCenter,
 } from "@/lib/baseGen";
+import { tNow, useLang } from "@/lib/i18n";
 import { loadMapLibre, type MlMap, type MlMarker } from "@/lib/maplibreLoader";
 
 interface Props {
@@ -95,7 +96,7 @@ function cornerEl(): HTMLDivElement {
 
 function centreEl(): HTMLDivElement {
   const el = document.createElement("div");
-  el.title = "拖动移动范围";
+  el.title = tNow("拖动移动范围");
   Object.assign(el.style, {
     width: "18px",
     height: "18px",
@@ -118,6 +119,7 @@ function centreEl(): HTMLDivElement {
  * inputs still drive generation.
  */
 export default function BaseGenMap({ center, extent, onChange, disabled }: Props) {
+  const { t } = useLang();
   const containerRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<LiveMap | null>(null);
   const propsRef = useRef({ center, extent, onChange });
@@ -343,7 +345,7 @@ export default function BaseGenMap({ center, extent, onChange, disabled }: Props
       <div ref={containerRef} className="h-full w-full" data-testid="base-gen-map" />
       {!ready && !failed && (
         <div className="absolute inset-0 flex items-center justify-center bg-slate-100 text-sm text-slate-500">
-          地图加载中…
+          {t("地图加载中…")}
         </div>
       )}
       {failed && (
@@ -352,10 +354,9 @@ export default function BaseGenMap({ center, extent, onChange, disabled }: Props
           data-testid="base-gen-map-fallback"
         >
           <div className="max-w-md rounded-xl bg-white p-6 text-center shadow">
-            <p className="font-heading text-base font-semibold text-slate-800">地图没能加载出来</p>
+            <p className="font-heading text-base font-semibold text-slate-800">{t("地图没能加载出来")}</p>
             <p className="mt-2 text-sm leading-relaxed text-slate-500">
-              选范围的地图需要联网加载地图组件与 OpenStreetMap 瓦片，请检查网络后重新打开本工位。
-              也可以直接在右侧面板填写经纬度与范围大小，照样能点「生成底图」。
+              {t("选范围的地图需要联网加载地图组件与 OpenStreetMap 瓦片，请检查网络后重新打开本工位。也可以直接在右侧面板填写经纬度与范围大小，照样能点「生成底图」。")}
             </p>
           </div>
         </div>
@@ -371,8 +372,8 @@ export default function BaseGenMap({ center, extent, onChange, disabled }: Props
         >
           <span>
             {tileState === "failed"
-              ? "地图瓦片加载失败（网络不通）：紫色范围框仍可用，右侧填经纬度也能生成。"
-              : "OpenStreetMap 瓦片加载失败，已自动切换备用瓦片源。"}
+              ? t("地图瓦片加载失败（网络不通）：紫色范围框仍可用，右侧填经纬度也能生成。")
+              : t("OpenStreetMap 瓦片加载失败，已自动切换备用瓦片源。")}
           </span>
           <button
             type="button"
@@ -382,13 +383,13 @@ export default function BaseGenMap({ center, extent, onChange, disabled }: Props
               if (live) void checkTiles(live.map);
             }}
           >
-            重试
+            {t("重试")}
           </button>
         </div>
       )}
       {ready && (
         <div className="pointer-events-none absolute bottom-4 left-4 rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md max-md:right-4 max-md:bottom-14">
-          紫色框 = 出图范围 · 拖动紫色圆点移动范围 · 拖动四角缩放范围 · 双击地图把范围定位到点击处
+          {t("紫色框 = 出图范围 · 拖动紫色圆点移动范围 · 拖动四角缩放范围 · 双击地图把范围定位到点击处")}
         </div>
       )}
     </div>

@@ -17,7 +17,8 @@
 // against the anchor extent).
 
 import { apiGet, apiPost } from "./api";
-import { SYMBOLS } from "./symbols";
+import { tNow } from "@/lib/i18n";
+import { SYMBOLS, symbolName } from "./symbols";
 import { surveyItemsOf, type GeoAnchor, type MapDoc, type SurveyItem } from "./types";
 
 export interface SurveyPackage {
@@ -52,7 +53,7 @@ export function surveyPalette(): SurveyPackage["symbols"] {
   return SYMBOLS.filter((s) => s.kind === "point" || EXTRA_CODES.has(s.code)).map((s) => ({
     code: s.code,
     isom: s.isom,
-    name: s.name,
+    name: symbolName(s.code),
     kind: s.kind,
   }));
 }
@@ -61,7 +62,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("底图读取失败，无法组装实勘包"));
+    img.onerror = () => reject(new Error(tNow("底图读取失败，无法组装实勘包")));
     img.src = src;
   });
 }
@@ -84,7 +85,7 @@ export async function detectFramePx(
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("浏览器无法读取底图（canvas 不可用）");
+  if (!ctx) throw new Error(tNow("浏览器无法读取底图（canvas 不可用）"));
   ctx.drawImage(img, 0, 0);
   const data = ctx.getImageData(0, 0, W, H).data;
   const dark = (x: number, y: number): boolean => {
@@ -109,13 +110,13 @@ export async function detectFramePx(
       fy2 = y;
     }
   }
-  if (fx < 0 || fy < 0) throw new Error("底图中未找到地图边框，无法组装实勘包");
+  if (fx < 0 || fy < 0) throw new Error(tNow("底图中未找到地图边框，无法组装实勘包"));
   const fw = fx2 - fx + 1;
   const fh = fy2 - fy + 1;
-  if (fw < W * 0.2 || fh < H * 0.2) throw new Error("底图边框识别异常，无法组装实勘包");
+  if (fw < W * 0.2 || fh < H * 0.2) throw new Error(tNow("底图边框识别异常，无法组装实勘包"));
   const sx = fw / extentW;
   const sy = fh / extentH;
-  if (Math.abs(sx - sy) / sx > 0.03) throw new Error("底图边框与范围比例不符，无法组装实勘包");
+  if (Math.abs(sx - sy) / sx > 0.03) throw new Error(tNow("底图边框与范围比例不符，无法组装实勘包"));
   return { x: fx, y: fy, w: fw, h: fh };
 }
 
@@ -123,7 +124,7 @@ export async function detectFramePx(
  *  guarantees the document has a geo anchor, a base image and at
  *  least one survey item (the button's disabled states). */
 export async function buildSurveyPackage(doc: MapDoc, anchor: GeoAnchor): Promise<SurveyPackage> {
-  if (!doc.base_image) throw new Error("本图没有底图，无法组装实勘包");
+  if (!doc.base_image) throw new Error(tNow("本图没有底图，无法组装实勘包"));
   const img = await loadImage(doc.base_image);
   const framePx = await detectFramePx(img, anchor.extent_w, anchor.extent_h);
   return {

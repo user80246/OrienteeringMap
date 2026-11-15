@@ -5,6 +5,8 @@
 // by hand and the original 25 had no glyph for them). Sheet units:
 // 5 units = 1 mm on paper; rendering geometry/line weights in
 // MapSheet.tsx follow ISOM 2017-2 magnitudes.
+import { getLang } from "@/lib/i18n";
+
 export type SymbolKind = "point" | "line" | "area" | "text";
 export type CategoryKey = "landform" | "rock" | "water" | "vegetation" | "manmade" | "text";
 
@@ -25,63 +27,64 @@ export interface SymbolDef {
   code: string;
   isom: string;
   name: string;
+  nameEn: string;
   kind: SymbolKind;
   category: CategoryKey;
   /** draw order: lower first */
   z: number;
 }
 
-export const CATEGORIES: { key: CategoryKey; name: string; color: string }[] = [
-  { key: "landform", name: "地貌 · 等高线", color: ISOM.brown },
-  { key: "rock", name: "岩石与石块", color: ISOM.black },
-  { key: "water", name: "水系与湿地", color: ISOM.blue },
-  { key: "vegetation", name: "植被与开阔地", color: ISOM.green3 },
-  { key: "manmade", name: "人工地物", color: ISOM.black },
-  { key: "text", name: "注记", color: ISOM.black },
+export const CATEGORIES: { key: CategoryKey; name: string; nameEn: string; color: string }[] = [
+  { key: "landform", name: "地貌 · 等高线", nameEn: "Landform", color: ISOM.brown },
+  { key: "rock", name: "岩石与石块", nameEn: "Rock & boulders", color: ISOM.black },
+  { key: "water", name: "水系与湿地", nameEn: "Water & marsh", color: ISOM.blue },
+  { key: "vegetation", name: "植被与开阔地", nameEn: "Vegetation & open land", color: ISOM.green3 },
+  { key: "manmade", name: "人工地物", nameEn: "Man-made features", color: ISOM.black },
+  { key: "text", name: "注记", nameEn: "Text", color: ISOM.black },
 ];
 
 export const SYMBOLS: SymbolDef[] = [
-  { code: "contour", isom: "101", name: "等高线", kind: "line", category: "landform", z: 40 },
-  { code: "index_contour", isom: "102", name: "计曲线", kind: "line", category: "landform", z: 40 },
-  { code: "form_line", isom: "103", name: "辅助等高线", kind: "line", category: "landform", z: 40 },
-  { code: "knoll", isom: "112", name: "小丘", kind: "point", category: "landform", z: 70 },
-  { code: "depression", isom: "116", name: "小凹地", kind: "point", category: "landform", z: 70 },
-  { code: "cliff", isom: "201", name: "陡崖", kind: "line", category: "rock", z: 50 },
-  { code: "boulder", isom: "204", name: "石块", kind: "point", category: "rock", z: 70 },
-  { code: "boulder_field", isom: "208", name: "石块群", kind: "point", category: "rock", z: 70 },
-  { code: "stony_ground", isom: "210", name: "石质地", kind: "area", category: "rock", z: 30 },
-  { code: "lake", isom: "301", name: "湖泊/池塘", kind: "area", category: "water", z: 25 },
-  { code: "water_hole", isom: "303", name: "水坑", kind: "point", category: "water", z: 70 },
-  { code: "stream", isom: "305", name: "小溪", kind: "line", category: "water", z: 45 },
-  { code: "marsh", isom: "308", name: "沼泽", kind: "area", category: "water", z: 28 },
-  { code: "open_land", isom: "401", name: "开阔地", kind: "area", category: "vegetation", z: 10 },
-  { code: "rough_open", isom: "403", name: "半开阔地", kind: "area", category: "vegetation", z: 10 },
+  { code: "contour", isom: "101", name: "等高线", nameEn: "Contour", kind: "line", category: "landform", z: 40 },
+  { code: "index_contour", isom: "102", name: "计曲线", nameEn: "Index contour", kind: "line", category: "landform", z: 40 },
+  { code: "form_line", isom: "103", name: "辅助等高线", nameEn: "Form line", kind: "line", category: "landform", z: 40 },
+  { code: "knoll", isom: "112", name: "小丘", nameEn: "Small knoll", kind: "point", category: "landform", z: 70 },
+  { code: "depression", isom: "116", name: "小凹地", nameEn: "Small depression", kind: "point", category: "landform", z: 70 },
+  { code: "cliff", isom: "201", name: "陡崖", nameEn: "Cliff", kind: "line", category: "rock", z: 50 },
+  { code: "boulder", isom: "204", name: "石块", nameEn: "Boulder", kind: "point", category: "rock", z: 70 },
+  { code: "boulder_field", isom: "208", name: "石块群", nameEn: "Boulder field", kind: "point", category: "rock", z: 70 },
+  { code: "stony_ground", isom: "210", name: "石质地", nameEn: "Stony ground", kind: "area", category: "rock", z: 30 },
+  { code: "lake", isom: "301", name: "湖泊/池塘", nameEn: "Lake", kind: "area", category: "water", z: 25 },
+  { code: "water_hole", isom: "303", name: "水坑", nameEn: "Waterhole", kind: "point", category: "water", z: 70 },
+  { code: "stream", isom: "305", name: "小溪", nameEn: "Stream", kind: "line", category: "water", z: 45 },
+  { code: "marsh", isom: "308", name: "沼泽", nameEn: "Marsh", kind: "area", category: "water", z: 28 },
+  { code: "open_land", isom: "401", name: "开阔地", nameEn: "Open land", kind: "area", category: "vegetation", z: 10 },
+  { code: "rough_open", isom: "403", name: "半开阔地", nameEn: "Rough open land", kind: "area", category: "vegetation", z: 10 },
   // 405 / 407 / 409 joined in local v1.7: the field-photo verdict
   // panel grades vegetation in all six ISOM runnability grades, and
   // the survey palette needs the same three for hand-drawn survey
   // corrections. 405 renders white (runnable forest IS white on the
   // sheet); 407/409 render as green vertical-stripe screens over
   // white (MapSheet patterns ug1/ug2).
-  { code: "forest_runnable", isom: "405", name: "可通行林地", kind: "area", category: "vegetation", z: 11 },
-  { code: "forest_slow", isom: "406", name: "跑动较慢林", kind: "area", category: "vegetation", z: 12 },
-  { code: "undergrowth_slow", isom: "407", name: "灌木慢行地", kind: "area", category: "vegetation", z: 12 },
-  { code: "forest_difficult", isom: "408", name: "难跑林", kind: "area", category: "vegetation", z: 13 },
-  { code: "undergrowth_difficult", isom: "409", name: "灌木难行地", kind: "area", category: "vegetation", z: 13 },
-  { code: "vegetation_impassable", isom: "410", name: "不可通行植被", kind: "area", category: "vegetation", z: 14 },
-  { code: "paved_area", isom: "501", name: "铺装地面", kind: "area", category: "manmade", z: 20 },
-  { code: "road", isom: "502", name: "公路", kind: "line", category: "manmade", z: 55 },
-  { code: "track", isom: "505", name: "车行小道", kind: "line", category: "manmade", z: 55 },
-  { code: "footpath", isom: "506", name: "小径", kind: "line", category: "manmade", z: 55 },
-  { code: "powerline", isom: "511", name: "电力线", kind: "line", category: "manmade", z: 58 },
-  { code: "wall", isom: "513", name: "石墙", kind: "line", category: "manmade", z: 58 },
-  { code: "fence", isom: "516", name: "围栏", kind: "line", category: "manmade", z: 58 },
-  { code: "building", isom: "521", name: "建筑物", kind: "area", category: "manmade", z: 60 },
-  { code: "cairn", isom: "526", name: "石标（纪念碑）", kind: "point", category: "manmade", z: 70 },
-  { code: "monument", isom: "530", name: "人工标志物", kind: "point", category: "manmade", z: 70 },
-  { code: "tower", isom: "535", name: "高塔", kind: "point", category: "manmade", z: 70 },
-  { code: "spring", isom: "309", name: "泉/水井", kind: "point", category: "water", z: 70 },
-  { code: "vegetation_boundary", isom: "416", name: "植被边界", kind: "line", category: "vegetation", z: 35 },
-  { code: "label", isom: "—", name: "文字注记", kind: "text", category: "text", z: 90 },
+  { code: "forest_runnable", isom: "405", name: "可通行林地", nameEn: "Forest: easy running", kind: "area", category: "vegetation", z: 11 },
+  { code: "forest_slow", isom: "406", name: "跑动较慢林", nameEn: "Forest: slow running", kind: "area", category: "vegetation", z: 12 },
+  { code: "undergrowth_slow", isom: "407", name: "灌木慢行地", nameEn: "Undergrowth: slow running", kind: "area", category: "vegetation", z: 12 },
+  { code: "forest_difficult", isom: "408", name: "难跑林", nameEn: "Forest: difficult to run", kind: "area", category: "vegetation", z: 13 },
+  { code: "undergrowth_difficult", isom: "409", name: "灌木难行地", nameEn: "Undergrowth: difficult to run", kind: "area", category: "vegetation", z: 13 },
+  { code: "vegetation_impassable", isom: "410", name: "不可通行植被", nameEn: "Vegetation: impassable", kind: "area", category: "vegetation", z: 14 },
+  { code: "paved_area", isom: "501", name: "铺装地面", nameEn: "Paved area", kind: "area", category: "manmade", z: 20 },
+  { code: "road", isom: "502", name: "公路", nameEn: "Road", kind: "line", category: "manmade", z: 55 },
+  { code: "track", isom: "505", name: "车行小道", nameEn: "Vehicle track", kind: "line", category: "manmade", z: 55 },
+  { code: "footpath", isom: "506", name: "小径", nameEn: "Footpath", kind: "line", category: "manmade", z: 55 },
+  { code: "powerline", isom: "511", name: "电力线", nameEn: "Power line", kind: "line", category: "manmade", z: 58 },
+  { code: "wall", isom: "513", name: "石墙", nameEn: "Wall", kind: "line", category: "manmade", z: 58 },
+  { code: "fence", isom: "516", name: "围栏", nameEn: "Fence", kind: "line", category: "manmade", z: 58 },
+  { code: "building", isom: "521", name: "建筑物", nameEn: "Building", kind: "area", category: "manmade", z: 60 },
+  { code: "cairn", isom: "526", name: "石标（纪念碑）", nameEn: "Cairn", kind: "point", category: "manmade", z: 70 },
+  { code: "monument", isom: "530", name: "人工标志物", nameEn: "Prominent man-made feature", kind: "point", category: "manmade", z: 70 },
+  { code: "tower", isom: "535", name: "高塔", nameEn: "High tower", kind: "point", category: "manmade", z: 70 },
+  { code: "spring", isom: "309", name: "泉/水井", nameEn: "Spring", kind: "point", category: "water", z: 70 },
+  { code: "vegetation_boundary", isom: "416", name: "植被边界", nameEn: "Vegetation boundary", kind: "line", category: "vegetation", z: 35 },
+  { code: "label", isom: "—", name: "文字注记", nameEn: "Text note", kind: "text", category: "text", z: 90 },
 ];
 
 /**
@@ -119,6 +122,23 @@ export const SURVEY_GROUPS: { key: string; name: string; color: string; codes: s
 export const SYMBOL_BY_CODE: Record<string, SymbolDef> = Object.fromEntries(
   SYMBOLS.map((s) => [s.code, s]),
 );
+
+/** Localised display name for a symbol code (v1.18): the ISOM
+ *  English name in en mode, the Chinese name otherwise; an unknown
+ *  code falls back to the code itself. */
+export function symbolName(code: string | undefined): string {
+  if (!code) return "";
+  const def = SYMBOL_BY_CODE[code];
+  if (!def) return code;
+  return getLang() === "en" ? def.nameEn : def.name;
+}
+
+/** Localised display name for a symbol category key (v1.18). */
+export function categoryName(key: string): string {
+  const cat = CATEGORIES.find((c) => c.key === key);
+  if (!cat) return key;
+  return getLang() === "en" ? cat.nameEn : cat.name;
+}
 
 // IOF control description options (columns C–H), Chinese labels.
 export const DESC_C = ["北", "东北", "东", "东南", "南", "西南", "西", "西北", "上", "中", "下"];

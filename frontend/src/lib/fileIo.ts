@@ -13,6 +13,7 @@
 // and the base image — so a round trip loses nothing. Server-owned
 // fields (id / owner / timestamps) are deliberately not exported.
 
+import { tNow } from "@/lib/i18n";
 import {
   baseNaturalOf,
   IDENTITY_BASE_TRANSFORM,
@@ -107,7 +108,7 @@ export function serializeMapFile(doc: MapDoc): string {
 /** Download filename for a map, with path-hostile characters stripped. */
 export function mapFileName(name: string): string {
   const clean = name.replace(/[\\/:*?"<>|]/g, "_").trim();
-  return `${clean || "未命名地图"}.orimap.json`;
+  return `${clean || tNow("未命名地图")}.orimap.json`;
 }
 
 export function downloadTextFile(filename: string, text: string): void {
@@ -134,28 +135,28 @@ export function parseMapFile(text: string): ParsedMapFile {
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new Error("打开失败：文件不是有效的 JSON 格式");
+    throw new Error(tNow("打开失败：文件不是有效的 JSON 格式"));
   }
-  if (!isRecord(raw)) throw new Error("打开失败：文件内容不是一张地图的数据");
+  if (!isRecord(raw)) throw new Error(tNow("打开失败：文件内容不是一张地图的数据"));
   if (typeof raw.name !== "string" || !raw.name.trim()) {
-    throw new Error("打开失败：文件缺少地图名称");
+    throw new Error(tNow("打开失败：文件缺少地图名称"));
   }
   if (!Array.isArray(raw.features)) {
-    throw new Error("打开失败：文件缺少地物数据（features）");
+    throw new Error(tNow("打开失败：文件缺少地物数据（features）"));
   }
   if (!Array.isArray(raw.controls)) {
-    throw new Error("打开失败：文件缺少检查点数据（controls）");
+    throw new Error(tNow("打开失败：文件缺少检查点数据（controls）"));
   }
   const num = (v: unknown, field: string): number | undefined => {
     if (v === undefined) return undefined;
     if (typeof v !== "number" || !Number.isFinite(v)) {
-      throw new Error(`打开失败：文件中的「${field}」不是数字`);
+      throw new Error(tNow("打开失败：文件中的「{field}」不是数字", { field }));
     }
     return v;
   };
   const obj = (v: unknown, field: string): Record<string, unknown> | undefined => {
     if (v === undefined) return undefined;
-    if (!isRecord(v)) throw new Error(`打开失败：文件中的「${field}」格式不正确`);
+    if (!isRecord(v)) throw new Error(tNow("打开失败：文件中的「{field}」格式不正确", { field }));
     return v;
   };
 
@@ -164,32 +165,32 @@ export function parseMapFile(text: string): ParsedMapFile {
   // Resolved values mirror the backend defaults (MapCreate / _new_doc),
   // so the follow-up PUT (whose model has no defaults) sends the same
   // numbers the create step used when the file omits them.
-  const scale = num(raw.scale, "比例尺") ?? 10000;
-  const contour = num(raw.contour_interval, "等高距") ?? 5;
-  const baseTransform = (obj(raw.base_transform, "底图配准") as BaseTransform | undefined) ?? IDENTITY_BASE_TRANSFORM;
-  const layout = layoutOf({ layout: obj(raw.layout, "版面布局") as MapLayout | undefined });
+  const scale = num(raw.scale, tNow("比例尺")) ?? 10000;
+  const contour = num(raw.contour_interval, tNow("等高距")) ?? 5;
+  const baseTransform = (obj(raw.base_transform, tNow("底图配准")) as BaseTransform | undefined) ?? IDENTITY_BASE_TRANSFORM;
+  const layout = layoutOf({ layout: obj(raw.layout, tNow("版面布局")) as MapLayout | undefined });
   let whiteout: WhiteoutStroke[] = [];
   if (raw.whiteout_strokes !== undefined) {
     if (!Array.isArray(raw.whiteout_strokes)) {
-      throw new Error("打开失败：文件中的「刷白笔迹」格式不正确");
+      throw new Error(tNow("打开失败：文件中的「{field}」格式不正确", { field: tNow("刷白笔迹") }));
     }
     whiteout = raw.whiteout_strokes as WhiteoutStroke[];
   }
   let baseImage: string | null = null;
   if (raw.base_image !== undefined && raw.base_image !== null) {
     if (typeof raw.base_image !== "string") {
-      throw new Error("打开失败：文件中的底图数据格式不正确");
+      throw new Error(tNow("打开失败：文件中的底图数据格式不正确"));
     }
     baseImage = raw.base_image;
   }
 
-  const declination: number | null = raw.declination === null || raw.declination === undefined ? null : (num(raw.declination, "磁偏角") ?? null);
+  const declination: number | null = raw.declination === null || raw.declination === undefined ? null : (num(raw.declination, tNow("磁偏角")) ?? null);
   if (declination !== null && (declination < -180 || declination > 180)) {
-    throw new Error("打开失败：文件中的磁偏角超出范围（-180° ~ 180°）");
+    throw new Error(tNow("打开失败：文件中的磁偏角超出范围（-180° ~ 180°）"));
   }
   const create: MapFileCreateBody = { name, description, scale, contour_interval: contour, declination };
-  const width = num(raw.width, "纸宽");
-  const height = num(raw.height, "纸高");
+  const width = num(raw.width, tNow("纸宽"));
+  const height = num(raw.height, tNow("纸高"));
   if (width !== undefined) create.width = width;
   if (height !== undefined) create.height = height;
   if (raw.base_transform !== undefined) create.base_transform = baseTransform;
@@ -205,7 +206,7 @@ export function parseMapFile(text: string): ParsedMapFile {
   let surveyItems: SurveyItem[] | undefined;
   if (raw.survey_items !== undefined) {
     if (!Array.isArray(raw.survey_items)) {
-      throw new Error("打开失败：文件中的「实勘清单」格式不正确");
+      throw new Error(tNow("打开失败：文件中的「{field}」格式不正确", { field: tNow("实勘清单") }));
     }
     surveyItems = raw.survey_items as SurveyItem[];
   }
@@ -217,7 +218,7 @@ export function parseMapFile(text: string): ParsedMapFile {
     height: height ?? 1485,
     contour_interval: contour,
     declination,
-    base_opacity: num(raw.base_opacity, "底图透明度") ?? 0.6,
+    base_opacity: num(raw.base_opacity, tNow("底图透明度")) ?? 0.6,
     base_visible: typeof raw.base_visible === "boolean" ? raw.base_visible : true,
     base_transform: baseTransform,
     base_natural: fileNat,

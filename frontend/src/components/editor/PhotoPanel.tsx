@@ -11,10 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useLang } from "@/lib/i18n";
 import { nextControlCode } from "@/lib/course";
 import { isOnSheet, matchVerdictImports, mergeVerdictImport, nearestRoadLine, parseVerdictJson, planFeatureApply, planVegetationApply, projectLatLon, CONTROL_ROLES, ROAD_BANDS, SHRUB_BANDS, SIZE_BANDS, VEG_GRADES } from "@/lib/geo";
 import { deletePhotoFile, photoImageUrl, uploadPhotoFile } from "@/lib/photos";
-import { SYMBOL_BY_CODE, SYMBOLS } from "@/lib/symbols";
+import { SYMBOL_BY_CODE, SYMBOLS, symbolName } from "@/lib/symbols";
 import { buildSurveyPackage, startSurveySend, surveySendFetched } from "@/lib/surveySend";
 import {
   geoAnchorOf,
@@ -94,6 +95,7 @@ interface Props {
 }
 
 export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSelectPhoto, onSelectSel }: Props) {
+  const { t } = useLang();
   const photos = photosOf(doc);
   const anchor = geoAnchorOf(doc);
   const sel = photos.find((p) => p.id === selPhotoId) ?? null;
@@ -167,7 +169,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
           .catch(() => undefined);
       }, 2000);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "发送实勘文件失败");
+      toast.error(e instanceof Error ? e.message : t("发送实勘文件失败"));
     } finally {
       setSendBusy(false);
     }
@@ -231,11 +233,16 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
     }
     setImporting(false);
     if (firstId) onSelectPhoto(firstId);
-    if (gpsCount > 0) toast.success(`已导入 ${gpsCount + unlocated} 张照片：${gpsCount} 张按 GPS 落位${unlocated ? `，${unlocated} 张未定位` : ""}`);
-    else if (unlocated > 0) toast.success(`已导入 ${unlocated} 张照片（未定位，在下方列表逐张落位）`);
-    if (outside > 0) toast.warning(`${outside} 张照片的 GPS 在本地图范围之外，已放进未定位列表`);
-    if (heic) toast.warning("有照片是 iPhone 的 HEIC 格式：读不出 GPS，也可能显示不出来——请在相机设置里改「兼容性」拍摄，或先导出为 JPEG 再导入");
-    if (failed > 0) toast.error(`${failed} 张照片导入失败`);
+    if (gpsCount > 0)
+      toast.success(
+        unlocated
+          ? t("已导入 {total} 张照片：{gps} 张按 GPS 落位，{unlocated} 张未定位", { total: gpsCount + unlocated, gps: gpsCount, unlocated })
+          : t("已导入 {total} 张照片：{gps} 张按 GPS 落位", { total: gpsCount + unlocated, gps: gpsCount }),
+      );
+    else if (unlocated > 0) toast.success(t("已导入 {n} 张照片（未定位，在下方列表逐张落位）", { n: unlocated }));
+    if (outside > 0) toast.warning(t("{n} 张照片的 GPS 在本地图范围之外，已放进未定位列表", { n: outside }));
+    if (heic) toast.warning(t("有照片是 iPhone 的 HEIC 格式：读不出 GPS，也可能显示不出来——请在相机设置里改「兼容性」拍摄，或先导出为 JPEG 再导入"));
+    if (failed > 0) toast.error(t("{n} 张照片导入失败", { n: failed }));
   };
 
   const importVerdicts = async (file: File) => {
@@ -254,13 +261,13 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
         );
         const first = photosOf(doc).find((p) => matches.has(p.id));
         if (first) onSelectPhoto(first.id);
-        toast.success(`判读结果已预填 ${matches.size} 张照片`);
+        toast.success(t("判读结果已预填 {n} 张照片", { n: matches.size }));
       } else {
-        toast.warning("判读文件里没有与已导入照片同名的条目");
+        toast.warning(t("判读文件里没有与已导入照片同名的条目"));
       }
       if (errors.length > 0) toast.error(errors[0]);
     } catch {
-      toast.error("判读文件读取失败");
+      toast.error(t("判读文件读取失败"));
     }
   };
 
@@ -278,9 +285,9 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
     if (selPhotoId === photo.id) onSelectPhoto(null);
     try {
       await deletePhotoFile(doc.id, photo.id);
-      toast.success("照片已删除");
+      toast.success(t("照片已删除"));
     } catch {
-      toast.error("照片记录已移除，但文件删除失败");
+      toast.error(t("照片记录已移除，但文件删除失败"));
     }
   };
 
@@ -305,7 +312,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
     };
     apply((d) => linkVerdict({ ...d, features: [...d.features, f] }, photo.id, f.id));
     onSelectSel({ type: "feature", id: f.id });
-    toast.success(`已生成植被面（${SYMBOL_BY_CODE[plan.symbol]?.name ?? plan.symbol}），可在图上继续改形`);
+    toast.success(t("已生成植被面（{name}），可在图上继续改形", { name: symbolName(plan.symbol) }));
   };
 
   const applyFeature = (photo: MapPhoto) => {
@@ -321,14 +328,14 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
     };
     apply((d) => linkVerdict({ ...d, features: [...d.features, f] }, photo.id, f.id));
     onSelectSel({ type: "feature", id: f.id });
-    toast.success(`已添加地物（${SYMBOL_BY_CODE[plan.symbol]?.name ?? plan.symbol}）`);
+    toast.success(t("已添加地物（{name}）", { name: symbolName(plan.symbol) }));
   };
 
   const applyRoad = (photo: MapPhoto) => {
     if (photo.x === null || photo.y === null || !photo.verdict.width) return;
     const near = nearestRoadLine(doc.features, [photo.x, photo.y], 60);
     if (!near) {
-      toast.error("照片附近 12 mm 内没有道路线地物——请先在图上把这条路画出来，再应用道路判读");
+      toast.error(t("照片附近 12 mm 内没有道路线地物——请先在图上把这条路画出来，再应用道路判读"));
       return;
     }
     const target = photo.verdict.width;
@@ -340,7 +347,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
       ),
     );
     onSelectSel({ type: "feature", id: near.feature.id });
-    toast.success(`已把最近的道路改为「${ROAD_BANDS.find((b) => b.symbol === target)?.name ?? target}」`);
+    toast.success(t("已把最近的道路改为「{name}」", { name: ROAD_BANDS.find((b) => b.symbol === target)?.name ?? target }));
   };
 
   const applyControl = (photo: MapPhoto) => {
@@ -377,10 +384,17 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
       return linkVerdict({ ...d, controls: [...d.controls, c] }, photo.id, c.id);
     });
     if (targetId) onSelectSel({ type: "control", id: targetId });
+    const hadRole = doc.controls.some((c) => c.kind === role);
     toast.success(
       role === "control"
-        ? "已设检查点（到第三站「线路设计」里可以改编号、补说明表）"
-        : `已${doc.controls.some((c) => c.kind === role) ? "把" : "设"}${role === "start" ? "起点 ▲" : "终点 ◎"}${doc.controls.some((c) => c.kind === role) ? "移到照片位置" : ""}`,
+        ? t("已设检查点（到第三站「线路设计」里可以改编号、补说明表）")
+        : role === "start"
+          ? hadRole
+            ? t("已把起点 ▲移到照片位置")
+            : t("已设起点 ▲")
+          : hadRole
+            ? t("已把终点 ◎移到照片位置")
+            : t("已设终点 ◎"),
     );
   };
 
@@ -416,18 +430,18 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
     <div className="space-y-3" data-testid="photo-panel">
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Field photos</p>
-        <h3 className="font-heading text-base font-semibold">现场照片修图</h3>
+        <h3 className="font-heading text-base font-semibold">{t("现场照片修图")}</h3>
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
-          导入带 GPS 的现场照片：有地理锚点的图会自动落位（林下 GPS 有 5–15 米误差，图上拖动标记修正）；逐张判读后一键应用成植被面、地物、道路等级或起点/终点/检查点。
+          {t("导入带 GPS 的现场照片：有地理锚点的图会自动落位（林下 GPS 有 5–15 米误差，图上拖动标记修正）；逐张判读后一键应用成植被面、地物、道路等级或起点/终点/检查点。")}
         </p>
       </div>
 
       <div className="flex gap-1.5">
         <Button size="sm" className="flex-1" disabled={importing} onClick={() => fileRef.current?.click()} data-testid="photo-import-button">
-          {importing ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />} 导入照片
+          {importing ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />} {t("导入照片")}
         </Button>
-        <Button size="sm" variant="outline" onClick={() => verdictFileRef.current?.click()} data-testid="photo-verdict-import-button" title="导入判读结果 JSON（按文件名预填）">
-          <FileJson className="size-4" /> 判读
+        <Button size="sm" variant="outline" onClick={() => verdictFileRef.current?.click()} data-testid="photo-verdict-import-button" title={t("导入判读结果 JSON（按文件名预填）")}>
+          <FileJson className="size-4" /> {t("判读")}
         </Button>
       </div>
       <Button
@@ -437,18 +451,18 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
         disabled={!canSendSurvey || sendBusy}
         onClick={() => void onSendSurvey()}
         data-testid="survey-send-button"
-        title="把本图的实勘包（底图 + 实勘清单）发到手机：在手机浏览器打开提示的地址下载，再导入「实勘助手」"
+        title={t("把本图的实勘包（底图 + 实勘清单）发到手机：在手机浏览器打开提示的地址下载，再导入「实勘助手」")}
       >
-        {sendBusy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} 发送实勘文件
+        {sendBusy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} {t("发送实勘文件")}
       </Button>
       {!anchor && (
         <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="survey-send-no-anchor-note">
-          发送实勘文件不可用：本图没有地理锚点（底图不是在第一站生成的，如导入的成品图）——只有第一站生成的图才能发送实勘包到手机。
+          {t("发送实勘文件不可用：本图没有地理锚点（底图不是在第一站生成的，如导入的成品图）——只有第一站生成的图才能发送实勘包到手机。")}
         </p>
       )}
       {anchor && surveyItems.length === 0 && (
         <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="survey-send-no-items-note">
-          发送实勘文件不可用：本图的实勘清单未保存（清单自本地版 v1.16 起随底图生成一起保存）——在第一站重新生成一次底图后即可发送。
+          {t("发送实勘文件不可用：本图的实勘清单未保存（清单自本地版 v1.16 起随底图生成一起保存）——在第一站重新生成一次底图后即可发送。")}
         </p>
       )}
       <input
@@ -479,12 +493,12 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
 
       {!anchor && (
         <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="photo-no-anchor-note">
-          本图没有地理锚点（底图不是在第一站生成的）：照片不会自动落位，导入后在列表里点「放到图中央」，再在图上把标记拖到正确位置。
+          {t("本图没有地理锚点（底图不是在第一站生成的）：照片不会自动落位，导入后在列表里点「放到图中央」，再在图上把标记拖到正确位置。")}
         </p>
       )}
       {anchor && anchor.declination === null && (
         <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="photo-no-decl-note">
-          本图锚点缺磁偏角数据，照片不会自动落位（落位需手动，见上）。
+          {t("本图锚点缺磁偏角数据，照片不会自动落位（落位需手动，见上）。")}
         </p>
       )}
 
@@ -505,11 +519,11 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
                   <img src={photoImageUrl(doc.id, p.id)} alt="" className="size-8 shrink-0 rounded object-cover" loading="lazy" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">
-                      {i + 1}. {p.filename || "照片"}
+                      {i + 1}. {p.filename || t("照片")}
                     </span>
                     <span className="block text-[10px] text-slate-400">
-                      {placed ? (p.placed === "gps" ? "GPS 落位" : "手动落位") : "未定位"}
-                      {p.verdict.applied_feature_id ? " · 已应用" : p.verdict.kind ? " · 已判读" : ""}
+                      {placed ? (p.placed === "gps" ? t("GPS 落位") : t("手动落位")) : t("未定位")}
+                      {p.verdict.applied_feature_id ? t(" · 已应用") : p.verdict.kind ? t(" · 已判读") : ""}
                     </span>
                   </span>
                 </button>
@@ -519,41 +533,46 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
         </ul>
       )}
       {photos.length === 0 && (
-        <p className="px-1 text-xs text-slate-400" data-testid="photo-empty">还没有导入照片。实勘时用手机拍照（开定位），回来在这里导入。</p>
+        <p className="px-1 text-xs text-slate-400" data-testid="photo-empty">{t("还没有导入照片。实勘时用手机拍照（开定位），回来在这里导入。")}</p>
       )}
 
       {sel && (
         <div className="space-y-2.5 border-t border-slate-100 pt-3" data-testid="photo-detail">
           <div className="flex items-start gap-2">
-            <button type="button" onClick={() => setLightbox(true)} className="shrink-0" title="点击放大" data-testid="photo-thumb">
+            <button type="button" onClick={() => setLightbox(true)} className="shrink-0" title={t("点击放大")} data-testid="photo-thumb">
               <img src={photoImageUrl(doc.id, sel.id)} alt={sel.filename} className="h-20 w-24 rounded-md object-cover ring-1 ring-slate-200" />
             </button>
             <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-slate-500">
               <p className="truncate font-medium text-slate-700" data-testid="photo-filename">
-                {selIdx + 1}. {sel.filename || "照片"}
+                {selIdx + 1}. {sel.filename || t("照片")}
               </p>
               <p data-testid="photo-meta-coords">
-                {sel.lat !== null && sel.lon !== null ? `GPS ${sel.lat.toFixed(6)}, ${sel.lon.toFixed(6)}` : "无 GPS 坐标"}
-                {sel.heading !== null ? ` · 朝向 ${Math.round(sel.heading)}°` : ""}
+                {sel.lat !== null && sel.lon !== null ? `GPS ${sel.lat.toFixed(6)}, ${sel.lon.toFixed(6)}` : t("无 GPS 坐标")}
+                {sel.heading !== null ? t(" · 朝向 {deg}°", { deg: Math.round(sel.heading) }) : ""}
               </p>
-              <p>{sel.taken_at ? `拍摄 ${sel.taken_at.replace("T", " ")}` : "无拍摄时间"}</p>
+              <p>{sel.taken_at ? t("拍摄 {time}", { time: sel.taken_at.replace("T", " ") }) : t("无拍摄时间")}</p>
               <p data-testid="photo-meta-pos">
                 {sel.x !== null && sel.y !== null
-                  ? `图上位置 ${sel.x}, ${sel.y}（${sel.placed === "gps" ? "GPS 投影，可拖动修正" : "手动落位"}）`
-                  : "尚未落位"}
+                  ? sel.placed === "gps"
+                    ? t("图上位置 {x}, {y}（GPS 投影，可拖动修正）", { x: sel.x, y: sel.y })
+                    : t("图上位置 {x}, {y}（手动落位）", { x: sel.x, y: sel.y })
+                  : t("尚未落位")}
               </p>
               {sel.verdict.applied_feature_id && (
                 <p className="font-semibold text-emerald-600" data-testid="photo-applied-chip">
-                  已应用
                   {appliedTarget && "symbol" in appliedTarget
-                    ? `：${SYMBOL_BY_CODE[(appliedTarget as Feature).symbol]?.name ?? ""}`
+                    ? t("已应用：{name}", { name: symbolName((appliedTarget as Feature).symbol) })
                     : appliedTarget
-                      ? `：${(appliedTarget as Control).kind === "control" ? `检查点 ${(appliedTarget as Control).code ?? ""}` : (appliedTarget as Control).kind === "start" ? "起点 ▲" : "终点 ◎"}`
-                      : ""}
+                      ? (appliedTarget as Control).kind === "control"
+                        ? t("已应用：检查点 {code}", { code: (appliedTarget as Control).code ?? "" })
+                        : (appliedTarget as Control).kind === "start"
+                          ? t("已应用：起点 ▲")
+                          : t("已应用：终点 ◎")
+                      : t("已应用")}
                 </p>
               )}
             </div>
-            <Button size="icon-sm" variant="ghost" onClick={() => void deletePhoto(sel)} title="删除这张照片" data-testid="photo-delete">
+            <Button size="icon-sm" variant="ghost" onClick={() => void deletePhoto(sel)} title={t("删除这张照片")} data-testid="photo-delete">
               <Trash2 className="size-4 text-slate-400" />
             </Button>
           </div>
@@ -566,13 +585,13 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
               data-testid="photo-place-center"
               onClick={() => setPhoto(sel.id, { x: round1(doc.width / 2), y: round1(doc.height / 2), placed: "manual" })}
             >
-              <MapPin className="size-4" /> 放到图中央（再到图上拖到正确位置）
+              <MapPin className="size-4" /> {t("放到图中央（再到图上拖到正确位置）")}
             </Button>
           ) : null}
 
           <div>
-            <p className="mb-1.5 text-xs font-medium text-slate-500">判读类型</p>
-            <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="判读类型">
+            <p className="mb-1.5 text-xs font-medium text-slate-500">{t("判读类型")}</p>
+            <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label={t("判读类型")}>
               {(
                 [
                   ["vegetation", "植被"],
@@ -592,7 +611,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
                     sel.verdict.kind === kind ? "bg-[#BE185D] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
                 >
-                  {name}
+                  {t(name)}
                 </button>
               ))}
             </div>
@@ -601,9 +620,9 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
           {sel.verdict.kind === "vegetation" && (
             <div className="space-y-2" data-testid="photo-verdict-vegetation">
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-slate-500">植被等级</span>
+                <span className="mb-1 block text-xs font-medium text-slate-500">{t("植被等级")}</span>
                 <select className={selCls} value={sel.verdict.grade ?? ""} onChange={(e) => setVerdict(sel.id, { grade: e.target.value || null })} data-testid="photo-grade-select">
-                  <option value="">选择等级…</option>
+                  <option value="">{t("选择等级…")}</option>
                   {VEG_GRADES.map((g) => (
                     <option key={g.grade} value={g.grade}>
                       {g.name}
@@ -612,9 +631,9 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
                 </select>
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-slate-500">灌木高度（判读依据）</span>
+                <span className="mb-1 block text-xs font-medium text-slate-500">{t("灌木高度（判读依据）")}</span>
                 <select className={selCls} value={sel.verdict.shrub ?? ""} onChange={(e) => setVerdict(sel.id, { shrub: e.target.value || null })} data-testid="photo-shrub-select">
-                  <option value="">未记录</option>
+                  <option value="">{t("未记录")}</option>
                   {SHRUB_BANDS.map((s) => (
                     <option key={s} value={s}>
                       {s}
@@ -623,7 +642,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
                 </select>
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-slate-500">生成面半径（图上单位，5 = 1 mm）</span>
+                <span className="mb-1 block text-xs font-medium text-slate-500">{t("生成面半径（图上单位，5 = 1 mm）")}</span>
                 <input type="number" min={5} max={200} step={5} className={selCls} value={radius} onChange={(e) => setRadius(Number(e.target.value) || 25)} data-testid="photo-radius-input" />
               </label>
             </div>
@@ -632,18 +651,18 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
           {sel.verdict.kind === "feature" && (
             <div className="space-y-2" data-testid="photo-verdict-feature">
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-slate-500">地物类型</span>
+                <span className="mb-1 block text-xs font-medium text-slate-500">{t("地物类型")}</span>
                 <select className={selCls} value={sel.verdict.symbol ?? ""} onChange={(e) => setVerdict(sel.id, { symbol: e.target.value || null })} data-testid="photo-symbol-select">
-                  <option value="">选择地物…</option>
+                  <option value="">{t("选择地物…")}</option>
                   {FEATURE_SYMBOL_CODES.map((code) => (
                     <option key={code} value={code}>
-                      {SYMBOL_BY_CODE[code]?.name ?? code}（{SYMBOL_BY_CODE[code]?.isom ?? ""}）
+                      {symbolName(code)}（{SYMBOL_BY_CODE[code]?.isom ?? ""}）
                     </option>
                   ))}
                 </select>
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-slate-500">大小</span>
+                <span className="mb-1 block text-xs font-medium text-slate-500">{t("大小")}</span>
                 <select className={selCls} value={sel.verdict.size ?? "中"} onChange={(e) => setVerdict(sel.id, { size: e.target.value })} data-testid="photo-size-select">
                   {SIZE_BANDS.map((s) => (
                     <option key={s} value={s}>
@@ -652,14 +671,14 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
                   ))}
                 </select>
               </label>
-              <p className="text-[11px] leading-snug text-slate-400">点符号按 ISOM 标准尺寸绘制，大小档记入判读；建筑物按大小档生成方形草稿，可继续改形。</p>
+              <p className="text-[11px] leading-snug text-slate-400">{t("点符号按 ISOM 标准尺寸绘制，大小档记入判读；建筑物按大小档生成方形草稿，可继续改形。")}</p>
             </div>
           )}
 
           {sel.verdict.kind === "road" && (
             <div className="space-y-2" data-testid="photo-verdict-road">
-              <p className="text-xs font-medium text-slate-500">道路宽窄</p>
-              <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="道路宽窄">
+              <p className="text-xs font-medium text-slate-500">{t("道路宽窄")}</p>
+              <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label={t("道路宽窄")}>
                 {ROAD_BANDS.map((b) => (
                   <button
                     key={b.symbol}
@@ -678,18 +697,18 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
               </div>
               <p className="text-[11px] leading-snug text-slate-400" data-testid="photo-road-near">
                 {sel.x === null || sel.y === null
-                  ? "照片落位后，应用会改离它最近的一条道路线。"
+                  ? t("照片落位后，应用会改离它最近的一条道路线。")
                   : selRoadNear
-                    ? `将改最近的道路：${SYMBOL_BY_CODE[selRoadNear.feature.symbol]?.name ?? selRoadNear.feature.symbol}（距照片约 ${(selRoadNear.dist / 5).toFixed(1)} mm）`
-                    : "照片附近 12 mm 内没有道路线地物——先在图上画出这条路，再应用。"}
+                    ? t("将改最近的道路：{name}（距照片约 {mm} mm）", { name: symbolName(selRoadNear.feature.symbol), mm: (selRoadNear.dist / 5).toFixed(1) })
+                    : t("照片附近 12 mm 内没有道路线地物——先在图上画出这条路，再应用。")}
               </p>
             </div>
           )}
 
           {sel.verdict.kind === "control" && (
             <div className="space-y-2" data-testid="photo-verdict-control">
-              <p className="text-xs font-medium text-slate-500">这个位置是</p>
-              <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="设点用途">
+              <p className="text-xs font-medium text-slate-500">{t("这个位置是")}</p>
+              <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label={t("设点用途")}>
                 {CONTROL_ROLES.map((r) => (
                   <button
                     key={r.role}
@@ -708,31 +727,31 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
               </div>
               {sel.verdict.role === "control" && (
                 <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-slate-500">检查点编号（可空，第三站可补）</span>
+                  <span className="mb-1 block text-xs font-medium text-slate-500">{t("检查点编号（可空，第三站可补）")}</span>
                   <input
                     type="number"
                     min={1}
                     max={999}
                     className={selCls}
                     value={sel.verdict.code ?? ""}
-                    placeholder="留空自动编号"
+                    placeholder={t("留空自动编号")}
                     onChange={(e) => setVerdict(sel.id, { code: e.target.value ? Number(e.target.value) : null })}
                     data-testid="photo-code-input"
                   />
                 </label>
               )}
               <p className="text-[11px] leading-snug text-slate-400">
-                应用后写入本图的检查点数据（与第三站「线路设计」同一套）：第三站能直接改编号、补说明表、连线。起点/终点已有时，应用会把它移到照片位置。
+                {t("应用后写入本图的检查点数据（与第三站「线路设计」同一套）：第三站能直接改编号、补说明表、连线。起点/终点已有时，应用会把它移到照片位置。")}
               </p>
             </div>
           )}
 
           <label className="block">
-            <span className="mb-1 block text-xs font-medium text-slate-500">备注</span>
+            <span className="mb-1 block text-xs font-medium text-slate-500">{t("备注")}</span>
             <textarea
               className="min-h-12 w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs outline-none focus:ring-2 focus:ring-pink-200"
               value={sel.verdict.note}
-              placeholder="现场备注，如：倒木旁的大石，约 1.2 米高"
+              placeholder={t("现场备注，如：倒木旁的大石，约 1.2 米高")}
               onChange={(e) => setVerdict(sel.id, { note: e.target.value })}
               data-testid="photo-note-input"
             />
@@ -746,7 +765,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
             data-testid="photo-apply"
           >
             <Camera className="size-4" />
-            {sel.verdict.applied_feature_id !== null ? "已应用到地图" : sel.x === null || sel.y === null ? "先落位再应用" : "应用到地图"}
+            {sel.verdict.applied_feature_id !== null ? t("已应用到地图") : sel.x === null || sel.y === null ? t("先落位再应用") : t("应用到地图")}
           </Button>
         </div>
       )}
@@ -760,28 +779,28 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
       >
         <DialogContent data-testid="survey-send-dialog">
           <DialogHeader>
-            <DialogTitle>发送实勘文件</DialogTitle>
+            <DialogTitle>{t("发送实勘文件")}</DialogTitle>
             <DialogDescription>
-              用手机扫下面的二维码（或在手机浏览器打开地址）下载本图的实勘包；下载完成后，在手机的「实勘助手」里导入该文件即可开始实勘。
+              {t("用手机扫下面的二维码（或在手机浏览器打开地址）下载本图的实勘包；下载完成后，在手机的「实勘助手」里导入该文件即可开始实勘。")}
             </DialogDescription>
           </DialogHeader>
           {sendSent ? (
             <div className="flex items-center gap-2 rounded-md bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800" data-testid="survey-send-done">
               <CheckCircle2 className="size-5 shrink-0" />
-              已发送 — 手机已下载实勘包。
+              {t("已发送 — 手机已下载实勘包。")}
             </div>
           ) : (
             <>
               <div className="flex flex-col items-center gap-1.5">
                 <canvas ref={drawSendQr} data-testid="survey-send-qr" className="rounded-md bg-white" />
-                <p className="text-xs text-slate-500">手机扫码打开 — 地址固定不变，每次发送都是这个地址</p>
+                <p className="text-xs text-slate-500">{t("手机扫码打开 — 地址固定不变，每次发送都是这个地址")}</p>
               </div>
               <p className="rounded-md bg-slate-100 px-3 py-2.5 font-mono text-base break-all select-all" data-testid="survey-send-address">
                 {sendAddress}
               </p>
               <p className="flex items-center gap-2 text-sm text-slate-600" data-testid="survey-send-waiting">
                 <Loader2 className="size-4 shrink-0 animate-spin" />
-                等待手机打开地址下载…（手机需与电脑在同一网络，且 Tailscale 已连接）
+                {t("等待手机打开地址下载…（手机需与电脑在同一网络，且 Tailscale 已连接）")}
               </p>
             </>
           )}
@@ -793,7 +812,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
                 stopSendPoll();
               }}
             >
-              {sendSent ? "完成" : "取消"}
+              {sendSent ? t("完成") : t("取消")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -802,7 +821,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
       {lightbox && sel && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6" onClick={() => setLightbox(false)} data-testid="photo-lightbox">
           <img src={photoImageUrl(doc.id, sel.id)} alt={sel.filename} className="max-h-full max-w-full rounded-lg object-contain" />
-          <button type="button" className="absolute right-4 top-4 rounded-full bg-white/90 p-1.5 text-slate-700" onClick={() => setLightbox(false)} aria-label="关闭大图">
+          <button type="button" className="absolute right-4 top-4 rounded-full bg-white/90 p-1.5 text-slate-700" onClick={() => setLightbox(false)} aria-label={t("关闭大图")}>
             <X className="size-5" />
           </button>
         </div>

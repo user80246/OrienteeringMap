@@ -2,9 +2,10 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { zhCN } from "date-fns/locale";
+import { enUS, zhCN } from "date-fns/locale";
 import { Copy, Home, ImageIcon, Loader2, LogOut, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { LangToggle } from "@/components/LangToggle";
 import Logo from "@/components/Logo";
 import { MapStatic } from "@/components/MapSheet";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -14,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiDelete, apiGet, apiPost } from "@/lib/api";
+import { useLang } from "@/lib/i18n";
 import { endSession } from "@/lib/session";
 import { useMe } from "@/lib/useMe";
 import { PAPERS, SCALES } from "@/lib/symbols";
@@ -21,6 +23,7 @@ import { courseLengthMeters, formatDistance } from "@/lib/course";
 import type { MapCreate, MapDoc, MapSummary } from "@/lib/types";
 
 export default function Dashboard() {
+  const { t, lang } = useLang();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const me = useMe();
@@ -38,13 +41,13 @@ export default function Dashboard() {
       qc.invalidateQueries({ queryKey: ["maps"] });
       navigate(`/maps/${m.id}`);
     },
-    onError: () => toast.error("创建失败"),
+    onError: () => toast.error(t("创建失败")),
   });
   const duplicate = useMutation({
     mutationFn: (id: string) => apiPost<MapSummary>(`/maps/${id}/duplicate`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["maps"] });
-      toast.success("已复制地图");
+      toast.success(t("已复制地图"));
     },
   });
   const remove = useMutation({
@@ -52,7 +55,7 @@ export default function Dashboard() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["maps"] });
       setToDelete(null);
-      toast.success("地图已删除");
+      toast.success(t("地图已删除"));
     },
   });
 
@@ -61,7 +64,7 @@ export default function Dashboard() {
     const p = PAPERS.find((x) => x.key === paper) ?? PAPERS[0];
     const ci = Number(contourInterval);
     create.mutate({
-      name: name.trim() || "未命名地图",
+      name: name.trim() || t("未命名地图"),
       scale: Number(scale),
       width: p.width,
       height: p.height,
@@ -84,9 +87,10 @@ export default function Dashboard() {
                 online visitors reach it at "/" anyway. */}
             {me.data?.local_mode && (
               <Link to="/welcome" className={buttonVariants({ variant: "ghost", size: "sm" })} data-testid="dashboard-welcome-link">
-                <Home className="size-4" /> 网站首页
+                <Home className="size-4" /> {t("网站首页")}
               </Link>
             )}
+            <LangToggle />
             <span className="hidden text-sm text-slate-600 sm:inline" data-testid="user-name">
               {me.data?.name}
             </span>
@@ -94,7 +98,7 @@ export default function Dashboard() {
                 so 退出 would bounce straight back in — hide it there. */}
             {!me.data?.local_mode && (
               <Button variant="ghost" size="sm" onClick={() => endSession("/")} data-testid="logout-button">
-                <LogOut className="size-4" /> 退出
+                <LogOut className="size-4" /> {t("退出")}
               </Button>
             )}
           </div>
@@ -105,10 +109,10 @@ export default function Dashboard() {
         <div className="flex flex-wrap items-end justify-between gap-6">
           <div>
             <p className="font-mono text-xs tracking-[0.2em] text-slate-500 uppercase">Workspace</p>
-            <h1 className="mt-2 font-heading text-4xl font-bold tracking-tight text-slate-900">我的地图</h1>
+            <h1 className="mt-2 font-heading text-4xl font-bold tracking-tight text-slate-900">{t("我的地图")}</h1>
           </div>
           <Button size="lg" className="h-11 px-5" onClick={() => setCreateOpen(true)} data-testid="new-map-button">
-            <Plus className="size-4" /> 新建地图
+            <Plus className="size-4" /> {t("新建地图")}
           </Button>
         </div>
 
@@ -119,7 +123,7 @@ export default function Dashboard() {
             ["地物符号", totalFeatures, "stat-features"],
           ].map(([l, v, id]) => (
             <div key={id} className="px-6 py-5">
-              <p className="text-xs text-slate-500">{l}</p>
+              <p className="text-xs text-slate-500">{t(l as string)}</p>
               <p className="mt-1 font-heading text-3xl font-bold text-slate-900" data-testid={id}>
                 {v}
               </p>
@@ -135,10 +139,10 @@ export default function Dashboard() {
 
         {!maps.isPending && list.length === 0 && (
           <div className="mt-10 rounded-xl border-2 border-dashed border-slate-300 p-16 text-center" data-testid="maps-empty">
-            <p className="font-heading text-xl font-semibold">还没有地图</p>
-            <p className="mt-2 text-sm text-slate-600">新建一张空白地图，或上传底图开始描绘。</p>
+            <p className="font-heading text-xl font-semibold">{t("还没有地图")}</p>
+            <p className="mt-2 text-sm text-slate-600">{t("新建一张空白地图，或上传底图开始描绘。")}</p>
             <Button className="mt-6" onClick={() => setCreateOpen(true)} data-testid="empty-new-map-button">
-              <Plus className="size-4" /> 新建地图
+              <Plus className="size-4" /> {t("新建地图")}
             </Button>
           </div>
         )}
@@ -164,27 +168,27 @@ export default function Dashboard() {
                   <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                     <span className="font-mono">1:{m.scale.toLocaleString()}</span>
                     <span>·</span>
-                    <span>{m.controls.filter((c) => c.kind === "control").length} 个检查点</span>
+                    <span>{t("{n} 个检查点", { n: m.controls.filter((c) => c.kind === "control").length })}</span>
                     <span>·</span>
                     <span>{formatDistance(courseLengthMeters(m.controls, m.scale))}</span>
-                    {m.has_base_image && <ImageIcon className="size-3 text-sky-600" aria-label="含底图" />}
+                    {m.has_base_image && <ImageIcon className="size-3 text-sky-600" aria-label={t("含底图")} />}
                   </p>
                   <p className="mt-1 text-xs text-slate-400">
-                    {formatDistanceToNow(new Date(m.updated_at), { addSuffix: true, locale: zhCN })}更新
+                    {formatDistanceToNow(new Date(m.updated_at), { addSuffix: true, locale: lang === "en" ? enUS : zhCN })}{t("更新")}
                   </p>
                 </div>
                 <DropdownMenu>
                   <DropdownMenuTrigger
-                    render={<Button variant="ghost" size="icon-sm" data-testid={`map-card-menu-${m.id}`} aria-label="更多操作" />}
+                    render={<Button variant="ghost" size="icon-sm" data-testid={`map-card-menu-${m.id}`} aria-label={t("更多操作")} />}
                   >
                     <MoreHorizontal className="size-4" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem onClick={() => duplicate.mutate(m.id)} data-testid={`map-card-duplicate-${m.id}`}>
-                      <Copy className="size-4" /> 复制
+                      <Copy className="size-4" /> {t("复制")}
                     </DropdownMenuItem>
                     <DropdownMenuItem variant="destructive" onClick={() => setToDelete(m)} data-testid={`map-card-delete-${m.id}`}>
-                      <Trash2 className="size-4" /> 删除
+                      <Trash2 className="size-4" /> {t("删除")}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -198,16 +202,16 @@ export default function Dashboard() {
         <DialogContent data-testid="create-map-dialog">
           <form onSubmit={submitCreate} className="space-y-5">
             <DialogHeader>
-              <DialogTitle className="font-heading">新建地图</DialogTitle>
-              <DialogDescription>选择比例尺和纸张，创建后可在编辑器中上传底图。</DialogDescription>
+              <DialogTitle className="font-heading">{t("新建地图")}</DialogTitle>
+              <DialogDescription>{t("选择比例尺和纸张，创建后可在编辑器中上传底图。")}</DialogDescription>
             </DialogHeader>
             <div className="grid grid-cols-[1fr_7rem] gap-4">
               <div className="space-y-2">
-                <Label htmlFor="map-name">地图名称</Label>
-                <Input id="map-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="例如：森林公园中距离" data-testid="create-map-name-input" />
+                <Label htmlFor="map-name">{t("地图名称")}</Label>
+                <Input id="map-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={t("例如：森林公园中距离")} data-testid="create-map-name-input" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="map-contour">等高距（米）</Label>
+                <Label htmlFor="map-contour">{t("等高距（米）")}</Label>
                 <Input
                   id="map-contour"
                   type="number"
@@ -222,7 +226,7 @@ export default function Dashboard() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>比例尺</Label>
+                <Label>{t("比例尺")}</Label>
                 <Select value={scale} onValueChange={setScale}>
                   <SelectTrigger className="w-full" data-testid="create-map-scale-select">
                     <SelectValue>{(v) => `1:${Number(v).toLocaleString()}`}</SelectValue>
@@ -237,7 +241,7 @@ export default function Dashboard() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>纸张</Label>
+                <Label>{t("纸张")}</Label>
                 <Select value={paper} onValueChange={setPaper}>
                   <SelectTrigger className="w-full" data-testid="create-map-paper-select">
                     <SelectValue>{(v) => PAPERS.find((p) => p.key === v)?.name}</SelectValue>
@@ -254,10 +258,10 @@ export default function Dashboard() {
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)} data-testid="create-map-cancel">
-                取消
+                {t("取消")}
               </Button>
               <Button type="submit" disabled={create.isPending} data-testid="create-map-submit">
-                {create.isPending && <Loader2 className="size-4 animate-spin" />}创建并打开
+                {create.isPending && <Loader2 className="size-4 animate-spin" />}{t("创建并打开")}
               </Button>
             </DialogFooter>
           </form>
@@ -267,15 +271,15 @@ export default function Dashboard() {
       <Dialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
         <DialogContent data-testid="delete-map-dialog">
           <DialogHeader>
-            <DialogTitle className="font-heading">删除地图？</DialogTitle>
-            <DialogDescription>「{toDelete?.name}」将被永久删除，无法恢复。</DialogDescription>
+            <DialogTitle className="font-heading">{t("删除地图？")}</DialogTitle>
+            <DialogDescription>{t("「{name}」将被永久删除，无法恢复。", { name: toDelete?.name ?? "" })}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setToDelete(null)} data-testid="delete-map-cancel">
-              取消
+              {t("取消")}
             </Button>
             <Button variant="destructive" disabled={remove.isPending} onClick={() => toDelete && remove.mutate(toDelete.id)} data-testid="delete-map-confirm">
-              删除
+              {t("删除")}
             </Button>
           </DialogFooter>
         </DialogContent>

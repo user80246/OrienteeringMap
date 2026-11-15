@@ -1,4 +1,5 @@
 import { Check } from "lucide-react";
+import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export type Station = 1 | 2 | 3 | 4;
@@ -27,8 +28,9 @@ export default function StationStepper({
   station: Station;
   onStation: (s: Station) => void;
 }) {
+  const { t } = useLang();
   return (
-    <nav aria-label="制作流水线" data-testid="station-stepper" className="flex items-center max-md:w-max">
+    <nav aria-label={t("制作流水线")} data-testid="station-stepper" className="flex items-center max-md:w-max">
       {STATIONS.map((s, i) => {
         const state = s.n < station ? "done" : s.n === station ? "current" : "todo";
         return (
@@ -57,7 +59,7 @@ export default function StationStepper({
               data-testid={`station-${s.n}`}
               data-state={state}
               aria-current={state === "current" ? "step" : undefined}
-              title={`${s.name} · ${s.hint}（可自由跳转）`}
+              title={`${t(s.name)} · ${t(s.hint)}${t("（可自由跳转）")}`}
               className={cn(
                 "group flex items-center gap-1.5 rounded-full py-1 pr-2.5 pl-1 transition-colors duration-150",
                 state === "current" ? "bg-pink-50" : "hover:bg-slate-100",
@@ -89,7 +91,7 @@ export default function StationStepper({
                   state === "todo" && "text-slate-500",
                 )}
               >
-                {s.name}
+                {t(s.name)}
               </span>
             </button>
           </div>

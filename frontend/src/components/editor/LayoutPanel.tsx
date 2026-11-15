@@ -11,6 +11,7 @@ import { fileToDataUrl } from "@/lib/exportImage";
 import { overflowOf, resizePaper, rotateMapBody, swapPaperOrientation } from "@/lib/sheetOps";
 import { PAPERS } from "@/lib/symbols";
 import { baseNaturalOf, hasLayoutContent, IDENTITY_BASE_TRANSFORM, layoutOf, whiteoutStrokesOf, type BaseNatural, type MapDoc, type MapLayout, type SponsorMark } from "@/lib/types";
+import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 type Apply = (fn: (d: MapDoc) => MapDoc, record?: boolean) => void;
@@ -58,6 +59,7 @@ const newSponsor = (patch: Partial<SponsorMark>): SponsorMark => ({
  * the legacy one; the note at the bottom says which mode will print.
  */
 export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius, onBrushRadiusChange }: Props) {
+  const { t } = useLang();
   const layout = layoutOf(doc);
   const strokes = whiteoutStrokesOf(doc);
   const nat = baseNatural ?? baseNaturalOf(doc);
@@ -69,12 +71,12 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
   const mm = (u: number) => Math.round(u / 5);
 
   const applyAngle = (target: number) => {
-    const t = Math.max(-90, Math.min(90, Math.round(target * 10) / 10));
-    const delta = Math.round((t - curRot) * 10) / 10;
+    const targetDeg = Math.max(-90, Math.min(90, Math.round(target * 10) / 10));
+    const delta = Math.round((targetDeg - curRot) * 10) / 10;
     setAngleDraft(null);
     if (delta === 0) return;
     onSheetOp((d) => rotateMapBody(d, delta, nat));
-    toast.success(`图面已整体旋转到 ${t}°（底图＋实勘＋线路一起转，比例尺不变）`);
+    toast.success(t("图面已整体旋转到 {deg}°（底图＋实勘＋线路一起转，比例尺不变）", { deg: targetDeg }));
   };
   const fileRef = useRef<HTMLInputElement>(null);
   const logoTarget = useRef<string | "__new__">("__new__");
@@ -127,9 +129,9 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
         <div>
           <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Finished sheet</p>
-          <h3 className="font-heading text-base font-semibold">版面设计</h3>
+          <h3 className="font-heading text-base font-semibold">{t("版面设计")}</h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            顺序：先选纸、转图，再图白修边，最后放名称、主办与徽标。中间是真实纸面比例预览，徽标、标题块、说明表都可直接拖动。
+            {t("顺序：先选纸、转图，再图白修边，最后放名称、主办与徽标。中间是真实纸面比例预览，徽标、标题块、说明表都可直接拖动。")}
           </p>
         </div>
 
@@ -139,7 +141,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
             no base image. */}
         <div className={`space-y-2 border-t border-slate-100 pt-3 ${doc.base_image ? "" : "opacity-60"}`} data-testid="base-opacity-block">
           <div className="flex items-center justify-between text-xs">
-            <Label className="text-slate-500">底图透明度</Label>
+            <Label className="text-slate-500">{t("底图透明度")}</Label>
             <span className="font-mono" data-testid="base-image-opacity-value">
               {doc.base_image ? `${Math.round(doc.base_opacity * 100)}%` : "—"}
             </span>
@@ -154,16 +156,16 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
             className="w-full accent-[#BE185D] disabled:cursor-not-allowed"
             data-testid="base-image-opacity-slider"
           />
-          {!doc.base_image && <p className="text-[11px] leading-snug text-slate-400">本图无底图</p>}
+          {!doc.base_image && <p className="text-[11px] leading-snug text-slate-400">{t("本图无底图")}</p>}
         </div>
 
         <div className="space-y-2 border-t border-slate-100 pt-3">
           <div className="flex items-center justify-between">
-            <Label className="text-slate-600">① 纸张与图面</Label>
-            <span className="text-[11px] text-slate-400">先选纸 · 放不下再转图</span>
+            <Label className="text-slate-600">{t("① 纸张与图面")}</Label>
+            <span className="text-[11px] text-slate-400">{t("先选纸 · 放不下再转图")}</span>
           </div>
           <p className="text-[11px] leading-relaxed text-slate-500">
-            纸 {mm(doc.width)} × {mm(doc.height)} mm（{isLandscape ? "横版" : doc.width === doc.height ? "方形" : "竖版"}）。先让图北朝上、北线贴纸边平齐放下；狭长、斜向的异形测区放不下时，再整体转图面——转图是刚性旋转，比例尺不变，北线随图转、依然如实指磁北。
+            {t("纸 {w} × {h} mm（{orient}）。先让图北朝上、北线贴纸边平齐放下；狭长、斜向的异形测区放不下时，再整体转图面——转图是刚性旋转，比例尺不变，北线随图转、依然如实指磁北。", { w: mm(doc.width), h: mm(doc.height), orient: t(isLandscape ? "横版" : doc.width === doc.height ? "方形" : "竖版") })}
           </p>
           <div className="flex gap-2">
             <Button
@@ -174,11 +176,11 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
               onClick={() => {
                 if (isLandscape) {
                   onSheetOp((d) => swapPaperOrientation(d, nat));
-                  toast.success("已换竖版纸（图面大小、比例尺不变）");
+                  toast.success(t("已换竖版纸（图面大小、比例尺不变）"));
                 }
               }}
             >
-              <RectangleVertical className="size-3.5" /> 竖版
+              <RectangleVertical className="size-3.5" /> {t("竖版")}
             </Button>
             <Button
               variant={isLandscape ? "default" : "outline"}
@@ -188,11 +190,11 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
               onClick={() => {
                 if (!isLandscape && doc.width !== doc.height) {
                   onSheetOp((d) => swapPaperOrientation(d, nat));
-                  toast.success("已换横版纸（图面大小、比例尺不变）");
+                  toast.success(t("已换横版纸（图面大小、比例尺不变）"));
                 }
               }}
             >
-              <RectangleHorizontal className="size-3.5" /> 横版
+              <RectangleHorizontal className="size-3.5" /> {t("横版")}
             </Button>
           </div>
           <div className="flex gap-2">
@@ -216,7 +218,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                     const w = isLandscape ? s.p.height : s.p.width;
                     const h = isLandscape ? s.p.width : s.p.height;
                     onSheetOp((d) => resizePaper(d, w, h, nat));
-                    toast.success(`已换 ${s.name} 纸（图面大小、比例尺不变）`);
+                    toast.success(t("已换 {name} 纸（图面大小、比例尺不变）", { name: s.name }));
                   }}
                 >
                   {s.name}
@@ -225,11 +227,11 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
             })}
           </div>
           <p className="text-[11px] leading-snug text-slate-400">
-            纸张只有 A4 / A3 / Letter 三种，与比例尺互相独立：换纸只换纸框，改比例尺（地图设置里）只缩放图面。
+            {t("纸张只有 A4 / A3 / Letter 三种，与比例尺互相独立：换纸只换纸框，改比例尺（地图设置里）只缩放图面。")}
           </p>
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span>图面旋转角（整体转）</span>
+              <span>{t("图面旋转角（整体转）")}</span>
               <span className="flex items-center gap-1">
                 <Input
                   value={angleShown}
@@ -259,7 +261,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
               data-testid="layout-rotate-slider"
             />
             <div className="flex items-center justify-between">
-              <span className="text-[10px] text-slate-400">顺时针为正 · 家具（名称/说明表）不转</span>
+              <span className="text-[10px] text-slate-400">{t("顺时针为正 · 家具（名称/说明表）不转")}</span>
               <Button
                 variant="ghost"
                 size="sm"
@@ -267,30 +269,30 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                 data-testid="layout-rotate-zero"
                 onClick={() => applyAngle(0)}
               >
-                <RotateCw className="size-3" /> 归零
+                <RotateCw className="size-3" /> {t("归零")}
               </Button>
             </div>
           </div>
           {overflow && (
             <p className="rounded-lg bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-700 ring-1 ring-amber-200" data-testid="layout-overflow-warning">
-              图面内容超出纸面（
-              {[
-                overflow.left > 1 ? `左 ${mm(overflow.left)}mm` : "",
-                overflow.top > 1 ? `上 ${mm(overflow.top)}mm` : "",
-                overflow.right > 1 ? `右 ${mm(overflow.right)}mm` : "",
-                overflow.bottom > 1 ? `下 ${mm(overflow.bottom)}mm` : "",
-              ]
-                .filter(Boolean)
-                .join("、")}
-              ）。换个方向或更大的纸，或调整转角——不要缩放图，比例尺会失真。
+              {t("图面内容超出纸面（{parts}）。换个方向或更大的纸，或调整转角——不要缩放图，比例尺会失真。", {
+                parts: [
+                  overflow.left > 1 ? t("左 {n}mm", { n: mm(overflow.left) }) : "",
+                  overflow.top > 1 ? t("上 {n}mm", { n: mm(overflow.top) }) : "",
+                  overflow.right > 1 ? t("右 {n}mm", { n: mm(overflow.right) }) : "",
+                  overflow.bottom > 1 ? t("下 {n}mm", { n: mm(overflow.bottom) }) : "",
+                ]
+                  .filter(Boolean)
+                  .join(t("、")),
+              })}
             </p>
           )}
         </div>
 
         <div className="space-y-2 border-t border-slate-100 pt-3">
           <div className="flex items-center justify-between">
-            <Label className="text-slate-600">② 图白修边</Label>
-            <span className="text-[11px] text-slate-400">腾出放家具的白场</span>
+            <Label className="text-slate-600">{t("② 图白修边")}</Label>
+            <span className="text-[11px] text-slate-400">{t("腾出放家具的白场")}</span>
           </div>
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
@@ -298,13 +300,13 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
               onCheckedChange={(v) => setLayout({ frame_whiteout: !!v })}
               data-testid="layout-frame-whiteout"
             />
-            图幅外自动修白（图白）
+            {t("图幅外自动修白（图白）")}
           </label>
           <p className="text-[11px] leading-relaxed text-slate-500">
-            把底图图幅之外（转图后露出的边角）一键盖白成干净白场，家具都落在白场上。{doc.base_image && !nat ? "底图尺寸读取中，稍候生效。" : ""}局部再用下面的刷子细修。
+            {t("把底图图幅之外（转图后露出的边角）一键盖白成干净白场，家具都落在白场上。")}{doc.base_image && !nat ? t("底图尺寸读取中，稍候生效。") : ""}{t("局部再用下面的刷子细修。")}
           </p>
           <p className="text-[11px] leading-relaxed text-slate-500">
-            在中间预览上按住拖动，把地图边缘刷白（笔迹平滑、无锯齿）。刷白只盖住地图内容，徽标和文字永远在刷白之上，不会被刷掉。
+            {t("在中间预览上按住拖动，把地图边缘刷白（笔迹平滑、无锯齿）。刷白只盖住地图内容，徽标和文字永远在刷白之上，不会被刷掉。")}
           </p>
           <Button
             variant={brushMode ? "default" : "outline"}
@@ -314,12 +316,12 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
             onClick={() => onBrushModeChange(!brushMode)}
           >
             <Paintbrush className="size-3.5" />
-            {brushMode ? "退出刷白" : "开始刷白"}
+            {brushMode ? t("退出刷白") : t("开始刷白")}
           </Button>
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span>笔尖大小</span>
-              <span className="font-mono">直径 ≈ {((brushRadius * 2) / 5).toFixed(1)} mm</span>
+              <span>{t("笔尖大小")}</span>
+              <span className="font-mono">{t("直径 ≈ {d} mm", { d: ((brushRadius * 2) / 5).toFixed(1) })}</span>
             </div>
             <input
               type="range"
@@ -332,20 +334,20 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
               data-testid="layout-brush-size"
             />
             <div className="flex justify-between text-[10px] text-slate-400">
-              <span>小 · 修细节</span>
-              <span>中 · 刷边角</span>
-              <span>大 · 整片清场</span>
+              <span>{t("小 · 修细节")}</span>
+              <span>{t("中 · 刷边角")}</span>
+              <span>{t("大 · 整片清场")}</span>
             </div>
           </div>
           {brushMode && (
             <p className="text-[11px] leading-relaxed text-slate-400" data-testid="layout-brush-hint">
-              在中间预览上按住拖动刷白，松手即成一笔；Esc 退出刷白。
+              {t("在中间预览上按住拖动刷白，松手即成一笔；Esc 退出刷白。")}
             </p>
           )}
           {strokes.length > 0 && (
             <div className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5">
               <span className="text-[11px] text-slate-600" data-testid="layout-brush-status">
-                已刷 {strokes.length} 笔
+                {t("已刷 {n} 笔", { n: strokes.length })}
               </span>
               <span className="flex gap-1">
                 <Button
@@ -355,7 +357,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                   data-testid="layout-brush-undo"
                   onClick={() => apply((d) => ({ ...d, whiteout_strokes: whiteoutStrokesOf(d).slice(0, -1) }))}
                 >
-                  撤销上一笔
+                  {t("撤销上一笔")}
                 </Button>
                 <Button
                   variant="ghost"
@@ -364,10 +366,10 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                   data-testid="layout-brush-clear"
                   onClick={() => {
                     apply((d) => ({ ...d, whiteout_strokes: [] }));
-                    toast.success("已清除全部刷白，地图内容恢复");
+                    toast.success(t("已清除全部刷白，地图内容恢复"));
                   }}
                 >
-                  全部清除
+                  {t("全部清除")}
                 </Button>
               </span>
             </div>
@@ -375,28 +377,28 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
         </div>
 
         <div className="space-y-3 border-t border-slate-100 pt-3">
-          <Label className="text-slate-600">③ 赛事名称与信息</Label>
+          <Label className="text-slate-600">{t("③ 赛事名称与信息")}</Label>
           <div className="space-y-1">
-            <Label className="text-xs text-slate-500">比赛名称</Label>
+            <Label className="text-xs text-slate-500">{t("比赛名称")}</Label>
             <Input
               value={layout.event_name}
               maxLength={80}
-              placeholder="留空则用地图名"
+              placeholder={t("留空则用地图名")}
               data-testid="layout-event-name"
               onChange={(e) => setLayout({ event_name: e.target.value }, false)}
             />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs text-slate-500">主办单位</Label>
+            <Label className="text-xs text-slate-500">{t("主办单位")}</Label>
             <Input
               value={layout.organizer}
               maxLength={120}
-              placeholder="如：市定向运动协会"
+              placeholder={t("如：市定向运动协会")}
               data-testid="layout-organizer"
               onChange={(e) => setLayout({ organizer: e.target.value }, false)}
             />
             <p className="text-[11px] text-slate-500" data-testid="layout-org-pos-status">
-              主办单位位置：{layout.org_pos ? "已定位（可拖动）" : "跟随底部"}
+              {t("主办单位位置：{status}", { status: t(layout.org_pos ? "已定位（可拖动）" : "跟随底部") })}
             </p>
             {layout.org_pos && (
               <div className="flex justify-end">
@@ -407,7 +409,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                   data-testid="layout-org-pos-reset"
                   onClick={() => setLayout({ org_pos: null })}
                 >
-                  恢复默认位置
+                  {t("恢复默认位置")}
                 </Button>
               </div>
             )}
@@ -418,24 +420,24 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
               onCheckedChange={(v) => setInfo({ show: !!v })}
               data-testid="layout-info-show"
             />
-            赛事信息（跟随说明表下方，随说明表一起拖）
+            {t("赛事信息（跟随说明表下方，随说明表一起拖）")}
           </label>
           {ei.show && (
             <div className="space-y-2">
               <div className="space-y-1">
-                <Label className="text-xs text-slate-500">集合点</Label>
+                <Label className="text-xs text-slate-500">{t("集合点")}</Label>
                 <Input value={ei.meeting_point} maxLength={120} className="h-8" data-testid="layout-info-meeting" onChange={(e) => setInfo({ meeting_point: e.target.value }, false)} />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs text-slate-500">出发间隔</Label>
-                <Input value={ei.start_interval} maxLength={120} className="h-8" placeholder="如：1 分钟 · 首发 10:00" data-testid="layout-info-interval" onChange={(e) => setInfo({ start_interval: e.target.value }, false)} />
+                <Label className="text-xs text-slate-500">{t("出发间隔")}</Label>
+                <Input value={ei.start_interval} maxLength={120} className="h-8" placeholder={t("如：1 分钟 · 首发 10:00")} data-testid="layout-info-interval" onChange={(e) => setInfo({ start_interval: e.target.value }, false)} />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs text-slate-500">关门时间</Label>
-                <Input value={ei.closing_time} maxLength={120} className="h-8" placeholder="如：出发后 60 分钟" data-testid="layout-info-closing" onChange={(e) => setInfo({ closing_time: e.target.value }, false)} />
+                <Label className="text-xs text-slate-500">{t("关门时间")}</Label>
+                <Input value={ei.closing_time} maxLength={120} className="h-8" placeholder={t("如：出发后 60 分钟")} data-testid="layout-info-closing" onChange={(e) => setInfo({ closing_time: e.target.value }, false)} />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs text-slate-500">安全提示</Label>
+                <Label className="text-xs text-slate-500">{t("安全提示")}</Label>
                 <Textarea value={ei.safety} maxLength={400} rows={3} data-testid="layout-info-safety" onChange={(e) => setInfo({ safety: e.target.value }, false)} />
               </div>
             </div>
@@ -444,8 +446,8 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
 
         <div className="space-y-2 border-t border-slate-100 pt-3">
           <div className="flex items-center justify-between">
-            <Label className="text-slate-600">④ 赞助徽标</Label>
-            <span className="text-[11px] text-slate-400">名称 / 徽标，可多个</span>
+            <Label className="text-slate-600">{t("④ 赞助徽标")}</Label>
+            <span className="text-[11px] text-slate-400">{t("名称 / 徽标，可多个")}</span>
           </div>
           <input
             ref={fileRef}
@@ -474,13 +476,13 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                   <img src={s.logo} alt="" className="h-8 w-12 shrink-0 rounded bg-white object-contain ring-1 ring-slate-200" />
                 ) : (
                   <span className="flex h-8 w-12 shrink-0 items-center justify-center rounded bg-slate-50 text-[10px] text-slate-400 ring-1 ring-slate-200">
-                    无徽标
+                    {t("无徽标")}
                   </span>
                 )}
                 <Input
                   value={s.name}
                   maxLength={80}
-                  placeholder="赞助单位名称"
+                  placeholder={t("赞助单位名称")}
                   className="h-8"
                   data-testid={`layout-sponsor-name-${s.id}`}
                   onChange={(e) => setSponsor(s.id, { name: e.target.value }, false)}
@@ -489,7 +491,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                   variant="ghost"
                   size="icon-sm"
                   className="shrink-0 text-red-500"
-                  aria-label="删除赞助"
+                  aria-label={t("删除赞助")}
                   data-testid={`layout-sponsor-delete-${s.id}`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -502,7 +504,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
               </div>
               <div className="flex items-center gap-2">
                 <Button variant="outline" size="sm" className="h-7 flex-1 text-xs" data-testid={`layout-sponsor-logo-${s.id}`} onClick={() => pickLogo(s.id)}>
-                  <ImagePlus className="size-3.5" /> {s.logo ? "更换徽标" : "上传徽标"}
+                  <ImagePlus className="size-3.5" /> {s.logo ? t("更换徽标") : t("上传徽标")}
                 </Button>
                 {s.logo && (
                   <Button
@@ -512,16 +514,16 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                     data-testid={`layout-sponsor-logo-remove-${s.id}`}
                     onClick={() => setSponsor(s.id, { logo: null })}
                   >
-                    去徽标
+                    {t("去徽标")}
                   </Button>
                 )}
               </div>
               {s.logo && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>徽标大小</span>
+                    <span>{t("徽标大小")}</span>
                     <span className="font-mono">
-                      {Math.round(s.scale * 100)}% · 位置 {Math.round(s.x * 100)}%, {Math.round(s.y * 100)}%
+                      {t("{scale}% · 位置 {x}%, {y}%", { scale: Math.round(s.scale * 100), x: Math.round(s.x * 100), y: Math.round(s.y * 100) })}
                     </span>
                   </div>
                   <input
@@ -534,7 +536,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                     className="w-full accent-[#BE185D]"
                     data-testid={`layout-sponsor-scale-${s.id}`}
                   />
-                  <p className="text-[11px] text-slate-400">在中间预览里拖动徽标即可移动位置。</p>
+                  <p className="text-[11px] text-slate-400">{t("在中间预览里拖动徽标即可移动位置。")}</p>
                 </div>
               )}
             </div>
@@ -551,30 +553,30 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
                 onSelSponsor(s.id);
               }}
             >
-              <Plus className="size-3.5" /> 添加名称
+              <Plus className="size-3.5" /> {t("添加名称")}
             </Button>
             <Button variant="outline" size="sm" className="h-8 flex-1 text-xs" data-testid="layout-sponsor-add-logo" onClick={() => pickLogo("__new__")}>
-              <ImagePlus className="size-3.5" /> 上传徽标
+              <ImagePlus className="size-3.5" /> {t("上传徽标")}
             </Button>
           </div>
         </div>
 
         <div className="space-y-2 border-t border-slate-100 pt-3">
-          <Label className="text-slate-600">⑤ 其余版面项</Label>
+          <Label className="text-slate-600">{t("⑤ 其余版面项")}</Label>
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={layout.show_desc}
               onCheckedChange={(v) => setLayout({ show_desc: !!v })}
               data-testid="layout-show-desc"
             />
-            图上检查点说明表（右侧栏 · 纯符号 · 可拖动）
+            {t("图上检查点说明表（右侧栏 · 纯符号 · 可拖动）")}
           </label>
           <p className="rounded-lg bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-500" data-testid="layout-print-note">
             {hasLayoutContent(layout)
               ? layout.show_desc
-                ? "打印出图：将按此版面印成品图（说明表已在图上，不再单独成页）；PDF 导出同理为单页成品图。"
-                : "打印出图：将按此版面印成品图，说明表另附一页；PDF 导出同理。"
-              : "版面尚未填写内容：打印出图仍按旧版式（图纸 + 单独一页说明表）。填入比赛名称、主办单位或赞助后即启用成品图版面。"}
+                ? t("打印出图：将按此版面印成品图（说明表已在图上，不再单独成页）；PDF 导出同理为单页成品图。")
+                : t("打印出图：将按此版面印成品图，说明表另附一页；PDF 导出同理。")
+              : t("版面尚未填写内容：打印出图仍按旧版式（图纸 + 单独一页说明表）。填入比赛名称、主办单位或赞助后即启用成品图版面。")}
           </p>
         </div>
       </div>

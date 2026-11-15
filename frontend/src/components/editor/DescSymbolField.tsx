@@ -16,10 +16,12 @@ import {
   SYM_FIELD,
   cellSymbolId,
   cellTextValue,
+  iofSymbolName,
   paletteFor,
   vocabLabelForSymbol,
   type PictorialColumn,
 } from "@/lib/iofDesc";
+import { useLang } from "@/lib/i18n";
 import type { IofSymbolEntry } from "@/lib/iof-symbols";
 import type { Control } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,7 @@ interface Props {
 }
 
 export default function DescSymbolField({ label, col, control, onChange, testId }: Props) {
+  const { t } = useLang();
   const [open, setOpen] = useState(false);
   const currentId = cellSymbolId(control, col);
   const currentText = cellTextValue(control, col);
@@ -85,13 +88,13 @@ export default function DescSymbolField({ label, col, control, onChange, testId 
                 !currentId && !currentText && "bg-pink-50 ring-1 ring-[#BE185D]/40",
               )}
             >
-              <Eraser className="size-3.5" /> 清除（空）
+              <Eraser className="size-3.5" /> {t("清除（空）")}
             </button>
             {groups.map((group, gi) => (
               <div key={gi} className="mt-1">
                 {group.title && (
                   <p className="px-0.5 pt-1 pb-1 font-mono text-[10px] tracking-widest text-slate-400 uppercase">
-                    {group.title}
+                    {t(group.title)}
                   </p>
                 )}
                 <div className="grid grid-cols-8 gap-1">
@@ -101,7 +104,7 @@ export default function DescSymbolField({ label, col, control, onChange, testId 
                       <button
                         key={entry.id}
                         type="button"
-                        title={`${entry.id} ${entry.name_zh_cn}`}
+                        title={`${entry.id} ${iofSymbolName(entry.id)}`}
                         onClick={() => pick(entry)}
                         data-testid={`${testId}-sym-${entry.id}`}
                         className={cn(
@@ -111,7 +114,7 @@ export default function DescSymbolField({ label, col, control, onChange, testId 
                       >
                         <IofSymbol id={entry.id} height={20} />
                         <span className="w-full truncate text-center text-[9px] leading-tight text-slate-600">
-                          {entry.name_zh_cn}
+                          {iofSymbolName(entry.id)}
                         </span>
                       </button>
                     );
@@ -121,7 +124,7 @@ export default function DescSymbolField({ label, col, control, onChange, testId 
             ))}
           </div>
           <p className="px-0.5 pt-1 text-[10px] leading-snug text-slate-400">
-            符号为 IOF 检查点说明标准（2018/2024）图形符号；选中即同时写入图形与文字。
+            {t("符号为 IOF 检查点说明标准（2018/2024）图形符号；选中即同时写入图形与文字。")}
           </p>
         </PopoverContent>
       </Popover>

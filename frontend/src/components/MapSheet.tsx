@@ -5,6 +5,7 @@ import { ISOM, SYMBOL_BY_CODE } from "@/lib/symbols";
 import { controlNumbers, COURSE_RADIUS, courseLegs, courseLengthMeters, courseSequence, formatDistance, unitsToMeters } from "@/lib/course";
 import { cellSymbolId, cellTextValue, getIofSymbol } from "@/lib/iofDesc";
 import IofSymbol from "@/components/IofSymbol";
+import { tNow, useLang } from "@/lib/i18n";
 
 const SMOOTH = new Set([
   "contour", "index_contour", "form_line", "stream", "track", "footpath", "road", "lake", "marsh",
@@ -119,6 +120,22 @@ const LINE_STYLE: Record<string, { stroke: string; w: number; dash?: string }> =
 const CLIFF_TEETH = { spacing: 5, len: 3, w: 0.8 };
 const FENCE_BARBS = { spacing: 7.5, len: 2.5, w: 0.7 };
 
+/**
+ * Overprint rule (local v1.18 — Lijian's hard rule, 2026-11-14, no
+ * exemptions): colour a user paints over the base map must NEVER cover
+ * or lighten the base map's own symbols — contours, roads, point
+ * symbols, all of them. Area fills therefore render with multiply
+ * blending: the colour tints only the blank paper, and every base
+ * line/symbol underneath shows through at full strength (dark stays
+ * dark). A white fill (405) becomes a visual no-op under multiply,
+ * which is exactly its meaning. Applied on the area paths themselves
+ * so the screen, print and the PNG/SVG/PDF exports (all of which
+ * render this same SVG) all obey the rule. The station-4 white-out
+ * brush is a deliberate eraser and is NOT part of this — it renders
+ * separately, unblended, in MapLayers.
+ */
+const OVERPRINT = { mixBlendMode: "multiply" } as const;
+
 const AREA_STYLE: Record<string, { fill: string; stroke?: string; w?: number }> = {
   open_land: { fill: ISOM.yellow },
   rough_open: { fill: ISOM.yellowLight },
@@ -141,6 +158,7 @@ interface ShapeProps {
 }
 
 export function FeatureShape({ f, uid, hit }: ShapeProps) {
+  const { t } = useLang();
   const def = SYMBOL_BY_CODE[f.symbol];
   if (!def || f.points.length === 0) return null;
   const [x, y] = f.points[0];
@@ -158,7 +176,7 @@ export function FeatureShape({ f, uid, hit }: ShapeProps) {
         dominantBaseline="middle"
         fontFamily="'Plus Jakarta Sans Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif"
       >
-        {f.text || "注记"}
+        {f.text || t("注记")}
       </text>
     );
   }
@@ -272,13 +290,13 @@ export function FeatureShape({ f, uid, hit }: ShapeProps) {
   if (def.kind === "area") {
     const d = pathD(f.points, true, smooth);
     if (f.symbol === "marsh" || f.symbol === "stony_ground") {
-      return <path d={d} fill={`url(#${uid}-${f.symbol === "marsh" ? "marsh" : "stony"})`} />;
+      return <path d={d} fill={`url(#${uid}-${f.symbol === "marsh" ? "marsh" : "stony"})`} style={OVERPRINT} />;
     }
     if (f.symbol === "undergrowth_slow" || f.symbol === "undergrowth_difficult") {
-      return <path d={d} fill={`url(#${uid}-${f.symbol === "undergrowth_slow" ? "ug1" : "ug2"})`} />;
+      return <path d={d} fill={`url(#${uid}-${f.symbol === "undergrowth_slow" ? "ug1" : "ug2"})`} style={OVERPRINT} />;
     }
     const s = AREA_STYLE[f.symbol] ?? { fill: "#ccc" };
-    return <path d={d} fill={s.fill} stroke={s.stroke ?? "none"} strokeWidth={s.w ?? 0} strokeLinejoin="round" />;
+    return <path d={d} fill={s.fill} stroke={s.stroke ?? "none"} strokeWidth={s.w ?? 0} strokeLinejoin="round" style={OVERPRINT} />;
   }
 
   // line
@@ -417,6 +435,7 @@ function wrapChars(text: string, per: number): string[] {
 }
 
 function DescTableSvg({ map, x, y }: { map: SheetData; x: number; y: number }) {
+  const { t: tr } = useLang();
   const layout = layoutOf(map);
   const controls = map.controls;
   const seq = courseSequence(controls);
@@ -511,13 +530,13 @@ function DescTableSvg({ map, x, y }: { map: SheetData; x: number; y: number }) {
   rect(6, 8, DESC_ROW.info);
   nodes.push(
     <text key={key++} x={(colX[0] + colX[3]) / 2} y={ry + DESC_ROW.info / 2} fontSize={12.5} fontWeight={600} textAnchor="middle" dominantBaseline="central" fill={SHEET_INK}>
-      路线 A
+      {tr("路线 A")}
     </text>,
     <text key={key++} x={(colX[3] + colX[6]) / 2} y={ry + DESC_ROW.info / 2} fontSize={12.5} fontWeight={600} textAnchor="middle" dominantBaseline="central" fill={SHEET_INK} fontFamily="'Geist Mono Variable', monospace">
       {formatDistance(length)}
     </text>,
     <text key={key++} x={(colX[6] + colX[8]) / 2} y={ry + DESC_ROW.info / 2} fontSize={12.5} textAnchor="middle" dominantBaseline="central" fill={SHEET_INK} fontFamily="'Geist Mono Variable', monospace">
-      {mids.length} 点
+      {tr("{n} 点", { n: mids.length })}
     </text>,
   );
   ry += DESC_ROW.info;
@@ -535,7 +554,7 @@ function DescTableSvg({ map, x, y }: { map: SheetData; x: number; y: number }) {
     rect(0, 8, DESC_ROW.body);
     nodes.push(
       <text key={key++} x={(x + right) / 2} y={ry + DESC_ROW.body / 2} fontSize={11.5} textAnchor="middle" dominantBaseline="central" fill="#64748b">
-        在画布上放置起点、检查点和终点后自动生成
+        {tr("在画布上放置起点、检查点和终点后自动生成")}
       </text>,
     );
     ry += DESC_ROW.body;
@@ -554,7 +573,7 @@ function DescTableSvg({ map, x, y }: { map: SheetData; x: number; y: number }) {
           <IofSymbol id="start" height={h} />
         </g>,
         <text key={key++} x={colX[1] + 8} y={cy} fontSize={12.5} fontWeight={500} dominantBaseline="central" fill={SHEET_INK}>
-          起点
+          {tr("起点")}
         </text>,
       );
     } else {
@@ -575,7 +594,7 @@ function DescTableSvg({ map, x, y }: { map: SheetData; x: number; y: number }) {
         <IofSymbol id="14.1" height={h} />
       </g>,
       <text key={key++} x={x + 18 + w} y={cy} fontSize={12} fontWeight={500} dominantBaseline="central" fill={SHEET_INK}>
-        {`导航至终点${finishLeg !== null ? ` ${Math.round(finishLeg)} m` : ""}`}
+        {tr("导航至终点{leg}", { leg: finishLeg !== null ? ` ${Math.round(finishLeg)} m` : "" })}
       </text>,
     );
     ry += DESC_ROW.finish;
@@ -620,7 +639,7 @@ export function layoutOrgAnchor(map: SheetData): { x: number; y: number } {
   const layout = layoutOf(map);
   if (layout.org_pos)
     return { x: Math.round(layout.org_pos.x * map.width * 10) / 10, y: Math.round(layout.org_pos.y * map.height * 10) / 10 };
-  const labelW = (`主办单位：${layout.organizer.trim()}`).length * 14; // credit row fontSize 14
+  const labelW = tNow("主办单位：{name}", { name: layout.organizer.trim() }).length * 14; // credit row fontSize 14
   return { x: LAYOUT_MARGIN + labelW / 2, y: map.height - 21 };
 }
 
@@ -639,7 +658,7 @@ export function layoutInfoLines(map: SheetData): string[] {
       ["安全提示", ei.safety],
     ];
     for (const [label, v] of fields) {
-      if (v.trim()) lines.push(...wrapChars(`${label}：${v.trim()}`, per));
+      if (v.trim()) lines.push(...wrapChars(tNow("{label}：{v}", { label: tNow(label), v: v.trim() }), per));
     }
   }
   return lines;
@@ -655,6 +674,7 @@ export function layoutDescBlockH(map: SheetData): number {
 }
 
 export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData; hideSponsorLogos?: boolean }) {
+  const { t } = useLang();
   const layout = layoutOf(map);
   const W = map.width;
   const H = map.height;
@@ -692,7 +712,14 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
           {title}
         </text>
         <text x={ta.x} y={ta.y + 30} fontSize={13.5} textAnchor="middle" fill="#444" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
-          {`比例尺 1:${map.scale.toLocaleString()} · 等高距 ${map.contour_interval ?? 5} m · 制图标准 ISOM 2017 · 说明标准 IOF 2018/2024${map.declination !== null && map.declination !== undefined ? ` · 磁偏角 ${map.declination >= 0 ? "+" : ""}${map.declination.toFixed(1)}°` : ""}`}
+          {t("比例尺 1:{scale} · 等高距 {interval} m · 制图标准 ISOM 2017 · 说明标准 IOF 2018/2024{decl}", {
+            scale: map.scale.toLocaleString(),
+            interval: map.contour_interval ?? 5,
+            decl:
+              map.declination !== null && map.declination !== undefined
+                ? t(" · 磁偏角 {d}°", { d: `${map.declination >= 0 ? "+" : ""}${map.declination.toFixed(1)}` })
+                : "",
+          })}
         </text>
       </g>
       {/* Standalone organizer block (Phase J completion): rendered
@@ -703,7 +730,7 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
       {orgFree && (
         <g data-testid="layout-org-block">
           <text x={orgA.x} y={orgA.y} fontSize={13.5} textAnchor="middle" fill="#444" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
-            {`主办：${layout.organizer.trim()}`}
+            {t("主办：{name}", { name: layout.organizer.trim() })}
           </text>
         </g>
       )}
@@ -742,7 +769,7 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
       {infoLines.length > 0 && (
         <g data-testid="layout-event-info">
           <text x={descX} y={infoY} fontSize={13.5} fontWeight={700} fill={ISOM.black} style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
-            赛事信息
+            {t("赛事信息")}
           </text>
           {infoLines.map((line, i) => (
             <text key={i} x={descX} y={infoY + 20 + i * 17} fontSize={12.5} fill="#333" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
@@ -783,7 +810,7 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
           {`${barMeters} m`}
         </text>
         <text x={0} y={19} fontSize={9} fill="#555">
-          ISOM 2017-2 · 定向制图室
+          {t("ISOM 2017-2 · 定向制图室")}
         </text>
       </g>
 
@@ -792,12 +819,12 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
           standalone block above), name-only sponsors right. */}
       {!layout.org_pos && layout.organizer.trim() && (
         <text x={LAYOUT_MARGIN} y={H - 16} fontSize={14} fontWeight={600} fill={ISOM.black} style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
-          {`主办单位：${layout.organizer.trim()}`}
+          {t("主办单位：{name}", { name: layout.organizer.trim() })}
         </text>
       )}
       {nameSponsors.length > 0 && (
         <text x={W - LAYOUT_MARGIN} y={H - 16} fontSize={13} textAnchor="end" fill="#333" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
-          {`赞助单位：${nameSponsors.map((s) => s.name.trim()).join(" · ")}`}
+          {t("赞助单位：{names}", { names: nameSponsors.map((s) => s.name.trim()).join(" · ") })}
         </text>
       )}
     </g>
@@ -805,6 +832,7 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
 }
 
 function Marginalia({ map }: { map: SheetData }) {
+  const { t } = useLang();
   const barMeters = Math.round(map.scale / 25); // always 40 mm = 200 units
   const by = map.height - 52;
   const bodyRot = rotationOf(baseTransformOf(map));
@@ -816,7 +844,7 @@ function Marginalia({ map }: { map: SheetData }) {
           {map.name}
         </text>
         <text x={36} y={78} fontSize={13} fill="#444">
-          {`1:${map.scale.toLocaleString()}  ·  等高距 ${map.contour_interval ?? 5} m`}
+          {t("1:{scale}  ·  等高距 {interval} m", { scale: map.scale.toLocaleString(), interval: map.contour_interval ?? 5 })}
         </text>
       </g>
       {/* North arrow (local v1.13): rotates with the map body like
@@ -847,7 +875,7 @@ function Marginalia({ map }: { map: SheetData }) {
           {`${barMeters} m`}
         </text>
         <text x={0} y={19} fontSize={9} fill="#555">
-          ISOM 2017-2 · 定向制图室
+          {t("ISOM 2017-2 · 定向制图室")}
         </text>
       </g>
     </g>

@@ -10,7 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { controlNumbers, courseLengthMeters, formatDistance, U_PER_MM } from "@/lib/course";
 import { booleanOp, joinLines, smoothLinePoints, splitLineAt } from "@/lib/geometry";
-import { PAPERS, SCALES, SYMBOLS, SYMBOL_BY_CODE } from "@/lib/symbols";
+import { useLang } from "@/lib/i18n";
+import { PAPERS, SCALES, SYMBOLS, SYMBOL_BY_CODE, symbolName } from "@/lib/symbols";
 import type { Station } from "./StationStepper";
 import DescSymbolField from "./DescSymbolField";
 import { resizePaper, rescaleMapBody } from "@/lib/sheetOps";
@@ -86,6 +87,7 @@ type SelectionEditorProps = {
  * stay visible — and keep updating — while editing).
  */
 function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEditorProps) {
+  const { t } = useLang();
   const feature = selected?.type === "feature" ? doc.features.find((f) => f.id === selected.id) : undefined;
   const control = selected?.type === "control" ? doc.controls.find((c) => c.id === selected.id) : undefined;
   // Line surgery (Phase K2): which interior node the 拆分 button
@@ -97,11 +99,11 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
     <div className="space-y-3" data-testid="feature-inspector">
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">ISOM {SYMBOL_BY_CODE[feature.symbol]?.isom}</p>
-        <h3 className="font-heading text-base font-semibold">{SYMBOL_BY_CODE[feature.symbol]?.name ?? feature.symbol}</h3>
-        <p className="text-xs text-slate-500">{feature.points.length} 个节点 · 拖动白色节点可调整形状</p>
+        <h3 className="font-heading text-base font-semibold">{symbolName(feature.symbol)}</h3>
+        <p className="text-xs text-slate-500">{t("{n} 个节点 · 拖动白色节点可调整形状", { n: feature.points.length })}</p>
       </div>
       <div className="space-y-1">
-        <Label className="text-xs text-slate-500">更换符号</Label>
+        <Label className="text-xs text-slate-500">{t("更换符号")}</Label>
         <Select
           value={feature.symbol}
           onValueChange={(v) =>
@@ -109,12 +111,12 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
           }
         >
           <SelectTrigger className="w-full" data-testid="feature-symbol-select">
-            <SelectValue>{(v) => SYMBOL_BY_CODE[v as string]?.name}</SelectValue>
+            <SelectValue>{(v) => symbolName(v as string)}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             {SYMBOLS.filter((s) => s.kind === SYMBOL_BY_CODE[feature.symbol]?.kind).map((s) => (
               <SelectItem key={s.code} value={s.code}>
-                {s.isom} {s.name}
+                {s.isom} {symbolName(s.code)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -128,13 +130,13 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
           }
           data-testid="feature-surveyed-checkbox"
         />
-        已核勘<span className="text-xs text-slate-400">（已在实地核对无误）</span>
+        {t("已核勘")}<span className="text-xs text-slate-400">{t("（已在实地核对无误）")}</span>
       </label>
       {SYMBOL_BY_CODE[feature.symbol]?.kind === "line" && feature.points.length >= 3 && (
         <div className="space-y-1.5 rounded-md bg-slate-50 p-2" data-testid="line-ops">
-          <p className="text-xs font-medium text-slate-500">线编辑（拆分 / 平滑）</p>
+          <p className="text-xs font-medium text-slate-500">{t("线编辑（拆分 / 平滑）")}</p>
           <div className="flex items-center gap-1.5 text-xs text-slate-600">
-            <span>在第</span>
+            <span>{t("在第")}</span>
             <Input
               type="number"
               className="h-7 w-14 px-1.5 text-xs"
@@ -144,7 +146,7 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
               onChange={(e) => setSplitAt(Number(e.target.value))}
               data-testid="feature-split-index"
             />
-            <span>个节点处</span>
+            <span>{t("个节点处")}</span>
             <Button
               size="sm"
               variant="outline"
@@ -159,10 +161,10 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
                   ...d,
                   features: d.features.flatMap((f) => (f.id === feature.id ? [{ ...f, points: halves[0] }, second] : [f])),
                 }));
-                toast(`已拆为两条线（${halves[0].length} + ${halves[1].length} 个节点）`);
+                toast(t("已拆为两条线（{a} + {b} 个节点）", { a: halves[0].length, b: halves[1].length }));
               }}
             >
-              <Scissors className="size-3.5" /> 拆分
+              <Scissors className="size-3.5" /> {t("拆分")}
             </Button>
           </div>
           <Button
@@ -173,16 +175,16 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
             onClick={() => {
               const smoothed = smoothLinePoints(feature.points).map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as Pt);
               apply((d) => ({ ...d, features: d.features.map((f) => (f.id === feature.id ? { ...f, points: smoothed } : f)) }));
-              toast(`已平滑（${feature.points.length} → ${smoothed.length} 个节点）`);
+              toast(t("已平滑（{a} → {b} 个节点）", { a: feature.points.length, b: smoothed.length }));
             }}
           >
-            <Waves className="size-3.5" /> 一键平滑曲线
+            <Waves className="size-3.5" /> {t("一键平滑曲线")}
           </Button>
         </div>
       )}
       {SYMBOL_BY_CODE[feature.symbol]?.kind === "text" && (
         <div className="space-y-1">
-          <Label className="text-xs text-slate-500">注记文字</Label>
+          <Label className="text-xs text-slate-500">{t("注记文字")}</Label>
           <Input
             value={feature.text ?? ""}
             maxLength={40}
@@ -197,7 +199,7 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
         </div>
       )}
       <Button variant="destructive" className="w-full" onClick={onDeleteSelected} data-testid="delete-selected-button">
-        <Trash2 className="size-4" /> 删除（Delete）
+        <Trash2 className="size-4" /> {t("删除（Delete）")}
       </Button>
     </div>
     );
@@ -211,14 +213,14 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
       <div>
         <p className="font-mono text-[10px] tracking-widest text-[#BE185D] uppercase">Course</p>
         <h3 className="font-heading text-base font-semibold">
-          {KIND_LABEL[control.kind]}
+          {t(KIND_LABEL[control.kind])}
           {control.kind === "control" && ` ${nums[control.id]}`}
         </h3>
       </div>
       {control.kind === "control" && (
         <>
           <div className="space-y-1">
-            <Label className="text-xs text-slate-500">检查点编号（B 列）</Label>
+            <Label className="text-xs text-slate-500">{t("检查点编号（B 列）")}</Label>
             <Input
               type="number"
               min={31}
@@ -229,20 +231,20 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
             />
           </div>
           <div className="space-y-2.5">
-            <DescSymbolField label="C 哪一个" col="c" control={control} onChange={setControl} testId="control-desc-c" />
-            <DescSymbolField label="D 特征物" col="d" control={control} onChange={setControl} testId="control-desc-d" />
-            <DescSymbolField label="E 外形" col="e" control={control} onChange={setControl} testId="control-desc-e" />
+            <DescSymbolField label={t("C 哪一个")} col="c" control={control} onChange={setControl} testId="control-desc-c" />
+            <DescSymbolField label={t("D 特征物")} col="d" control={control} onChange={setControl} testId="control-desc-d" />
+            <DescSymbolField label={t("E 外形")} col="e" control={control} onChange={setControl} testId="control-desc-e" />
             <div className="space-y-1">
-              <Label className="text-xs text-slate-500">F 尺寸</Label>
-              <Input value={control.f} maxLength={12} placeholder="如 2m" className="h-7" data-testid="control-desc-f" onChange={(e) => setControl({ f: e.target.value })} />
+              <Label className="text-xs text-slate-500">{t("F 尺寸")}</Label>
+              <Input value={control.f} maxLength={12} placeholder={t("如 2m")} className="h-7" data-testid="control-desc-f" onChange={(e) => setControl({ f: e.target.value })} />
             </div>
-            <DescSymbolField label="G 位置" col="g" control={control} onChange={setControl} testId="control-desc-g" />
-            <DescSymbolField label="H 其他" col="h" control={control} onChange={setControl} testId="control-desc-h" />
+            <DescSymbolField label={t("G 位置")} col="g" control={control} onChange={setControl} testId="control-desc-g" />
+            <DescSymbolField label={t("H 其他")} col="h" control={control} onChange={setControl} testId="control-desc-h" />
           </div>
         </>
       )}
       <Button variant="destructive" className="w-full" onClick={onDeleteSelected} data-testid="delete-selected-button">
-        <Trash2 className="size-4" /> 删除（Delete）
+        <Trash2 className="size-4" /> {t("删除（Delete）")}
       </Button>
     </div>
     );
@@ -286,6 +288,7 @@ function BatchPanel({
   onSelect: (s: Sel | null) => void;
   onClearMulti?: () => void;
 }) {
+  const { t } = useLang();
   const [target, setTarget] = useState("");
   const ids = new Set(members.map((f) => f.id));
   const targetDef = target ? SYMBOL_BY_CODE[target] : undefined;
@@ -324,10 +327,10 @@ function BatchPanel({
     else onSelect(null);
     toast(
       op === "union"
-        ? `已合并为 ${made.length} 个面`
+        ? t("已合并为 {n} 个面", { n: made.length })
         : made.length
-          ? `相减完成，剩余 ${made.length} 个面`
-          : "相减后无剩余，两个面已移除",
+          ? t("相减完成，剩余 {n} 个面", { n: made.length })
+          : t("相减后无剩余，两个面已移除"),
     );
   };
 
@@ -341,21 +344,21 @@ function BatchPanel({
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Multi-select</p>
         <h3 className="font-heading text-base font-semibold" data-testid="batch-count">
-          已选 {members.length} 个地物
+          {t("已选 {n} 个地物", { n: members.length })}
         </h3>
-        <p className="text-xs text-slate-500">Shift+点选增减 · Shift+拖动框选</p>
+        <p className="text-xs text-slate-500">{t("Shift+点选增减 · Shift+拖动框选")}</p>
       </div>
       <div className="space-y-1">
-        <Label className="text-xs text-slate-500">批量更换符号（仅同类地物）</Label>
+        <Label className="text-xs text-slate-500">{t("批量更换符号（仅同类地物）")}</Label>
         <div className="flex gap-1.5">
           <Select value={target} onValueChange={setTarget}>
             <SelectTrigger className="w-full" data-testid="batch-symbol-select">
-              <SelectValue placeholder="选择新符号">{(v) => SYMBOL_BY_CODE[v as string]?.name ?? "选择新符号"}</SelectValue>
+              <SelectValue placeholder={t("选择新符号")}>{(v) => symbolName(v as string) || t("选择新符号")}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {SYMBOLS.map((s) => (
                 <SelectItem key={s.code} value={s.code}>
-                  {s.isom} {s.name}
+                  {s.isom} {symbolName(s.code)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -371,12 +374,12 @@ function BatchPanel({
               }));
               toast(
                 applicable.length === members.length
-                  ? `已更换 ${applicable.length} 个地物的符号`
-                  : `已更换 ${applicable.length} 个（另 ${members.length - applicable.length} 个类别不同，已跳过）`,
+                  ? t("已更换 {n} 个地物的符号", { n: applicable.length })
+                  : t("已更换 {a} 个（另 {b} 个类别不同，已跳过）", { a: applicable.length, b: members.length - applicable.length }),
               );
             }}
           >
-            应用
+            {t("应用")}
           </Button>
         </div>
       </div>
@@ -387,7 +390,7 @@ function BatchPanel({
           data-testid="batch-surveyed-on"
           onClick={() => apply((d) => ({ ...d, features: d.features.map((f) => (ids.has(f.id) ? { ...f, surveyed: true } : f)) }))}
         >
-          设为已核勘
+          {t("设为已核勘")}
         </Button>
         <Button
           size="sm"
@@ -395,7 +398,7 @@ function BatchPanel({
           data-testid="batch-surveyed-off"
           onClick={() => apply((d) => ({ ...d, features: d.features.map((f) => (ids.has(f.id) ? { ...f, surveyed: false } : f)) }))}
         >
-          设为未核勘
+          {t("设为未核勘")}
         </Button>
         {twoLines && (
           <Button
@@ -406,7 +409,7 @@ function BatchPanel({
               const [a, b] = members;
               const merged = joinLines(a.points, b.points, 30);
               if (!merged) {
-                toast("两条线的端点相距太远，无法连接（先拖近端点再试）");
+                toast(t("两条线的端点相距太远，无法连接（先拖近端点再试）"));
                 return;
               }
               const pts = merged.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as Pt);
@@ -418,27 +421,27 @@ function BatchPanel({
               }));
               onClearMulti?.();
               onSelect({ type: "feature", id: a.id });
-              toast(`已连接为一条线（${pts.length} 个节点）`);
+              toast(t("已连接为一条线（{n} 个节点）", { n: pts.length }));
             }}
           >
-            <Merge className="size-3.5" /> 连接两线
+            <Merge className="size-3.5" /> {t("连接两线")}
           </Button>
         )}
       </div>
       {twoAreas && boolA && boolB && (
         <div className="space-y-1 rounded-md bg-slate-50 p-2" data-testid="batch-boolean">
           <p className="text-xs font-medium text-slate-500">
-            面布尔（{SYMBOL_BY_CODE[boolA.symbol]?.name} 为主体 A，{SYMBOL_BY_CODE[boolB.symbol]?.name} 为 B）
+            {t("面布尔（{a} 为主体 A，{b} 为 B）", { a: symbolName(boolA.symbol), b: symbolName(boolB.symbol) })}
           </p>
           <div className="flex gap-1.5">
             <Button size="sm" variant="outline" data-testid="batch-bool-union" onClick={() => runBoolean("union")}>
-              合并 A∪B
+              {t("合并 A∪B")}
             </Button>
             <Button size="sm" variant="outline" data-testid="batch-bool-diff" onClick={() => runBoolean("difference")}>
-              相减 A−B
+              {t("相减 A−B")}
             </Button>
           </div>
-          <p className="text-[11px] leading-snug text-slate-400">仅支持无自交、无孔的简单面；边界相切/共线会被拒绝并提示。</p>
+          <p className="text-[11px] leading-snug text-slate-400">{t("仅支持无自交、无孔的简单面；边界相切/共线会被拒绝并提示。")}</p>
         </div>
       )}
       <div className="flex gap-1.5">
@@ -451,10 +454,10 @@ function BatchPanel({
             finish();
           }}
         >
-          <Trash2 className="size-3.5" /> 删除所选 {members.length} 个
+          <Trash2 className="size-3.5" /> {t("删除所选 {n} 个", { n: members.length })}
         </Button>
         <Button size="sm" variant="ghost" data-testid="batch-clear" onClick={finish}>
-          清除选择
+          {t("清除选择")}
         </Button>
       </div>
     </div>
@@ -469,6 +472,7 @@ function BatchPanel({
  * leaves the height to the rail.
  */
 export function SelectionDock({ doc, selected, apply, onSelect, onDeleteSelected, multiSel, onClearMulti }: SelectionDockProps) {
+  const { t } = useLang();
   const members = multiSel ? doc.features.filter((f) => multiSel.has(f.id)) : [];
   const resolved = selected
     ? selected.type === "feature"
@@ -491,14 +495,14 @@ export function SelectionDock({ doc, selected, apply, onSelect, onDeleteSelected
         <div className="min-h-0 overflow-y-auto p-3">
           <div className="space-y-3">
             <Button variant="ghost" size="sm" className="-ml-2 text-slate-500" onClick={() => onSelect(null)} data-testid="inspector-back-button">
-              <ArrowLeft className="size-4" /> 返回
+              <ArrowLeft className="size-4" /> {t("返回")}
             </Button>
             <SelectionEditor doc={doc} selected={selected} apply={apply} onDeleteSelected={onDeleteSelected} />
           </div>
         </div>
       ) : (
         <p className="px-3 py-2 text-[11px] leading-snug text-slate-400" data-testid="selection-dock-hint">
-          在图上点选地物或检查点，在这里修改它的符号与说明
+          {t("在图上点选地物或检查点，在这里修改它的符号与说明")}
         </p>
       )}
     </section>
@@ -525,6 +529,7 @@ export default function Inspector({
   genPanel,
   photoPanel,
 }: Props) {
+  const { t } = useLang();
   const fileRef = useRef<HTMLInputElement>(null);
   const returnFileRef = useRef<HTMLInputElement>(null);
   // Only the control is needed here (description-sheet row highlight);
@@ -536,7 +541,7 @@ export default function Inspector({
 
   const backBtn = (
     <Button variant="ghost" size="sm" className="-ml-2 text-slate-500" onClick={() => onSelect(null)} data-testid="inspector-back-button">
-      <ArrowLeft className="size-4" /> 返回
+      <ArrowLeft className="size-4" /> {t("返回")}
     </Button>
   );
 
@@ -544,10 +549,10 @@ export default function Inspector({
     <div className="space-y-3" data-testid="map-settings">
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Map settings</p>
-        <h3 className="font-heading text-base font-semibold">地图设置</h3>
+        <h3 className="font-heading text-base font-semibold">{t("地图设置")}</h3>
       </div>
       <div className="space-y-1">
-        <Label className="text-xs text-slate-500">比例尺</Label>
+        <Label className="text-xs text-slate-500">{t("比例尺")}</Label>
         <Select value={String(doc.scale)} onValueChange={(v) => apply((d) => rescaleMapBody(d, Number(v), baseNaturalOf(d)))}>
           <SelectTrigger className="w-full" data-testid="map-scale-select">
             <SelectValue>{(v) => `1:${Number(v).toLocaleString()}`}</SelectValue>
@@ -562,7 +567,7 @@ export default function Inspector({
         </Select>
       </div>
       <div className="space-y-1">
-        <Label className="text-xs text-slate-500">纸张</Label>
+        <Label className="text-xs text-slate-500">{t("纸张")}</Label>
         <Select
           value={paperKey}
           onValueChange={(v) => {
@@ -571,25 +576,25 @@ export default function Inspector({
           }}
         >
           <SelectTrigger className="w-full" data-testid="map-paper-select">
-            <SelectValue>{(v) => PAPERS.find((p) => p.key === v)?.name ?? "自定义尺寸"}</SelectValue>
+            <SelectValue>{(v) => t(PAPERS.find((p) => p.key === v)?.name ?? "自定义尺寸")}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             {PAPERS.map((p) => (
               <SelectItem key={p.key} value={p.key}>
-                {p.name}
+                {t(p.name)}
               </SelectItem>
             ))}
             {paperKey === "custom" && (
               <SelectItem value="custom" disabled>
-                自定义尺寸
+                {t("自定义尺寸")}
               </SelectItem>
             )}
           </SelectContent>
         </Select>
-        <p className="text-[11px] leading-snug text-slate-400">改纸张只改纸面大小，已画地物位置不变，超出部分会被裁剪。</p>
+        <p className="text-[11px] leading-snug text-slate-400">{t("改纸张只改纸面大小，已画地物位置不变，超出部分会被裁剪。")}</p>
       </div>
       <div className="space-y-1">
-        <Label className="text-xs text-slate-500">等高距（米）</Label>
+        <Label className="text-xs text-slate-500">{t("等高距（米）")}</Label>
         <Input
           type="number"
           min={0.5}
@@ -604,14 +609,14 @@ export default function Inspector({
         />
       </div>
       <div className="space-y-1">
-        <Label className="text-xs text-slate-500">磁偏角（°，东偏为正）</Label>
+        <Label className="text-xs text-slate-500">{t("磁偏角（°，东偏为正）")}</Label>
         <Input
           type="number"
           min={-180}
           max={180}
           step={0.1}
           value={doc.declination ?? ""}
-          placeholder="未填（如温哥华约 +15）"
+          placeholder={t("未填（如温哥华约 +15）")}
           data-testid="map-declination-input"
           onChange={(e) => {
             const raw = e.target.value.trim();
@@ -623,10 +628,10 @@ export default function Inspector({
             if (Number.isFinite(v) && v >= -180 && v <= 180) apply((d) => ({ ...d, declination: v }), false);
           }}
         />
-        <p className="text-[11px] leading-snug text-slate-400">仅作记录并注记在成品图上；本编辑器无地理参考，不会按它旋转图形。</p>
+        <p className="text-[11px] leading-snug text-slate-400">{t("仅作记录并注记在成品图上；本编辑器无地理参考，不会按它旋转图形。")}</p>
       </div>
       <div className="space-y-1">
-        <Label className="text-xs text-slate-500">备注</Label>
+        <Label className="text-xs text-slate-500">{t("备注")}</Label>
         <Textarea
           value={doc.description}
           rows={3}
@@ -636,11 +641,11 @@ export default function Inspector({
       </div>
       <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-xs">
         <div>
-          <dt className="text-slate-500">地物</dt>
+          <dt className="text-slate-500">{t("地物")}</dt>
           <dd className="font-heading text-xl font-bold" data-testid="map-feature-count">{doc.features.length}</dd>
         </div>
         <div>
-          <dt className="text-slate-500">路线长度</dt>
+          <dt className="text-slate-500">{t("路线长度")}</dt>
           <dd className="font-heading text-xl font-bold" data-testid="map-course-length">{formatDistance(courseLengthMeters(doc.controls, doc.scale))}</dd>
         </div>
       </dl>
@@ -661,7 +666,7 @@ export default function Inspector({
   const baseOpacityBlock = (
     <div className={`space-y-2 ${doc.base_image ? "" : "opacity-60"}`} data-testid="base-opacity-block">
       <div className="flex items-center justify-between text-xs">
-        <Label className="text-slate-500">底图透明度</Label>
+        <Label className="text-slate-500">{t("底图透明度")}</Label>
         <span className="font-mono" data-testid="base-image-opacity-value">
           {doc.base_image ? `${Math.round(doc.base_opacity * 100)}%` : "—"}
         </span>
@@ -676,7 +681,7 @@ export default function Inspector({
         className="w-full accent-[#BE185D] disabled:cursor-not-allowed"
         data-testid="base-image-opacity-slider"
       />
-      {!doc.base_image && <p className="text-[11px] leading-snug text-slate-400">本图无底图</p>}
+      {!doc.base_image && <p className="text-[11px] leading-snug text-slate-400">{t("本图无底图")}</p>}
     </div>
   );
 
@@ -684,8 +689,8 @@ export default function Inspector({
     <div className="space-y-3" data-testid="base-panel">
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Base layer</p>
-        <h3 className="font-heading text-base font-semibold">底图描绘</h3>
-        <p className="mt-1 text-xs text-slate-500">上传扫描图、卫星影像或旧地图（JPG/PNG），默认铺满图纸；可调整透明度、位置与大小，对齐后在上方描绘。</p>
+        <h3 className="font-heading text-base font-semibold">{t("底图描绘")}</h3>
+        <p className="mt-1 text-xs text-slate-500">{t("上传扫描图、卫星影像或旧地图（JPG/PNG），默认铺满图纸；可调整透明度、位置与大小，对齐后在上方描绘。")}</p>
       </div>
       <input
         ref={fileRef}
@@ -713,7 +718,7 @@ export default function Inspector({
       />
       {doc.base_image ? (
         <div className="space-y-3">
-          <img src={doc.base_image} alt="底图" className="w-full rounded-md ring-1 ring-slate-200" data-testid="base-image-preview" />
+          <img src={doc.base_image} alt={t("底图")} className="w-full rounded-md ring-1 ring-slate-200" data-testid="base-image-preview" />
           {baseOpacityBlock}
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
@@ -721,13 +726,13 @@ export default function Inspector({
               onCheckedChange={(v) => apply((d) => ({ ...d, base_visible: !!v }), false)}
               data-testid="base-image-visible-checkbox"
             />
-            显示底图
+            {t("显示底图")}
           </label>
           <div className="space-y-3 border-t border-slate-100 pt-3">
             <div className="flex items-center justify-between">
-              <Label className="text-slate-500">位置与大小</Label>
+              <Label className="text-slate-500">{t("位置与大小")}</Label>
               <span className="font-mono text-xs text-slate-500" data-testid="base-transform-offset">
-                偏移 {(bt.dx / U_PER_MM).toFixed(1)} / {(bt.dy / U_PER_MM).toFixed(1)} mm
+                {t("偏移 {x} / {y} mm", { x: (bt.dx / U_PER_MM).toFixed(1), y: (bt.dy / U_PER_MM).toFixed(1) })}
               </span>
             </div>
             <Button
@@ -736,14 +741,14 @@ export default function Inspector({
               onClick={() => onBaseAdjustChange(!baseAdjust)}
               data-testid="base-adjust-toggle"
             >
-              <Move className="size-4" /> {baseAdjust ? "完成调整" : "调整位置（拖动底图）"}
+              <Move className="size-4" /> {baseAdjust ? t("完成调整") : t("调整位置（拖动底图）")}
             </Button>
             {baseAdjust && (
-              <p className="text-xs leading-relaxed text-slate-500">调整模式已开启：在画布上按住拖动即可移动底图，描绘与选择暂时暂停；点「完成调整」或按 Esc 退出。</p>
+              <p className="text-xs leading-relaxed text-slate-500">{t("调整模式已开启：在画布上按住拖动即可移动底图，描绘与选择暂时暂停；点「完成调整」或按 Esc 退出。")}</p>
             )}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <Label className="text-slate-500">缩放（绕图纸中心）</Label>
+                <Label className="text-slate-500">{t("缩放（绕图纸中心）")}</Label>
                 <span className="font-mono" data-testid="base-scale-value">{Math.round(bt.scale * 100)}%</span>
               </div>
               <input
@@ -774,15 +779,15 @@ export default function Inspector({
               }}
               data-testid="base-transform-reset"
             >
-              <RotateCcw className="size-4" /> 重置（铺满图纸）
+              <RotateCcw className="size-4" /> {t("重置（铺满图纸）")}
             </Button>
           </div>
           <div className="flex gap-2">
             <Button variant="outline" className="flex-1" disabled={baseBusy} onClick={() => fileRef.current?.click()} data-testid="base-image-replace-button">
-              更换
+              {t("更换")}
             </Button>
             <Button variant="outline" className="flex-1 text-red-600" disabled={baseBusy} onClick={onRemoveBase} data-testid="base-image-remove-button">
-              移除
+              {t("移除")}
             </Button>
           </div>
           <div className="space-y-1 border-t border-slate-100 pt-3">
@@ -790,13 +795,13 @@ export default function Inspector({
               <span className="flex w-full items-center gap-2">
                 <Crosshair className="size-4 shrink-0" />
                 <span className="flex min-w-0 flex-col items-start leading-tight">
-                  <span>回程对齐</span>
-                  <span className="text-[11px] font-normal text-slate-500">导入 OOM 精修图</span>
+                  <span>{t("回程对齐")}</span>
+                  <span className="text-[11px] font-normal text-slate-500">{t("导入 OOM 精修图")}</span>
                 </span>
               </span>
             </Button>
             <p className="text-[11px] leading-snug text-slate-400">
-              把在 OOM 里精修后导出的整图从这里导入：自动对齐到当前底图的位置与大小并替换它，不用再手拖配准；之后仍可拖动、缩放微调。
+              {t("把在 OOM 里精修后导出的整图从这里导入：自动对齐到当前底图的位置与大小并替换它，不用再手拖配准；之后仍可拖动、缩放微调。")}
             </p>
           </div>
         </div>
@@ -810,19 +815,19 @@ export default function Inspector({
             className="flex w-full flex-col items-center gap-2 rounded-lg border-2 border-dashed border-slate-300 px-4 py-8 text-sm text-slate-600 transition-colors duration-200 hover:border-sky-500 hover:bg-sky-50/50"
           >
             {baseBusy ? <Loader2 className="size-6 animate-spin" /> : <ImagePlus className="size-6 text-sky-600" />}
-            {baseBusy ? "上传中…" : "点击上传底图"}
+            {baseBusy ? t("上传中…") : t("点击上传底图")}
           </button>
           <div className="space-y-1">
             <Button variant="outline" className="h-auto w-full whitespace-normal py-1.5" disabled={baseBusy} onClick={() => returnFileRef.current?.click()} data-testid="base-return-align-button">
               <span className="flex w-full items-center gap-2">
                 <Crosshair className="size-4 shrink-0" />
                 <span className="flex min-w-0 flex-col items-start leading-tight">
-                  <span>回程对齐</span>
-                  <span className="text-[11px] font-normal text-slate-500">导入 OOM 精修图</span>
+                  <span>{t("回程对齐")}</span>
+                  <span className="text-[11px] font-normal text-slate-500">{t("导入 OOM 精修图")}</span>
                 </span>
               </span>
             </Button>
-            <p className="text-[11px] leading-snug text-slate-400">尚无底图时，精修图将按纸面宽度居中放入，之后可再拖动微调。</p>
+            <p className="text-[11px] leading-snug text-slate-400">{t("尚无底图时，精修图将按纸面宽度居中放入，之后可再拖动微调。")}</p>
           </div>
         </div>
       )}
@@ -834,8 +839,8 @@ export default function Inspector({
       <div className="border-b border-slate-100 pb-3">{baseOpacityBlock}</div>
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">IOF control descriptions</p>
-        <h3 className="font-heading text-base font-semibold">检查点说明表</h3>
-        <p className="mt-1 text-xs text-slate-500">点击行可选中检查点并编辑描述；箭头调整顺序。</p>
+        <h3 className="font-heading text-base font-semibold">{t("检查点说明表")}</h3>
+        <p className="mt-1 text-xs text-slate-500">{t("点击行可选中检查点并编辑描述；箭头调整顺序。")}</p>
       </div>
       <DescriptionSheet
         name={doc.name}
@@ -870,7 +875,7 @@ export default function Inspector({
     ) : (
       <div className="space-y-5">
         {genAvailable && (
-          <div className="flex rounded-lg bg-slate-100 p-1" data-testid="base-mode-switch" role="tablist" aria-label="底图方式">
+          <div className="flex rounded-lg bg-slate-100 p-1" data-testid="base-mode-switch" role="tablist" aria-label={t("底图方式")}>
             <button
               type="button"
               role="tab"
@@ -881,7 +886,7 @@ export default function Inspector({
                 baseMode === "generate" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
               }`}
             >
-              生成底图
+              {t("生成底图")}
             </button>
             <button
               type="button"
@@ -893,7 +898,7 @@ export default function Inspector({
                 baseMode === "upload" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
               }`}
             >
-              上传底图
+              {t("上传底图")}
             </button>
           </div>
         )}

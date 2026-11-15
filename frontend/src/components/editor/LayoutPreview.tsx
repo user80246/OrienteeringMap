@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DESC_TABLE_W, MapStatic, layoutDescBlockH, layoutDescOrigin, layoutInfoLines, layoutOrgAnchor, layoutTitleAnchor, pathD } from "@/components/MapSheet";
 import { hasLayoutContent, layoutOf, type MapDoc, type Pt } from "@/lib/types";
+import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 type Apply = (fn: (d: MapDoc) => MapDoc, record?: boolean) => void;
@@ -52,6 +53,7 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
  * stroke through apply/autosave; undo/clear live in LayoutPanel.
  */
 export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius, zoom, onZoomChange }: Props) {
+  const { t } = useLang();
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -301,8 +303,8 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
           {showBlocks && (
             <div
               role="button"
-              aria-label="标题块（可拖动）"
-              title="标题块 — 拖到任意空位放下定位"
+              aria-label={t("标题块（可拖动）")}
+              title={t("标题块 — 拖到任意空位放下定位")}
               data-testid="layout-title-handle"
               data-selected={selBlock === "title" || undefined}
               onPointerDown={startBlock("title")}
@@ -325,8 +327,8 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
           {showBlocks && (layout.show_desc || layoutInfoLines(doc).length > 0) && (
             <div
               role="button"
-              aria-label="检查点说明表（可拖动）"
-              title="说明表 — 拖到任意空位放下定位（赛事信息随之）"
+              aria-label={t("检查点说明表（可拖动）")}
+              title={t("说明表 — 拖到任意空位放下定位（赛事信息随之）")}
               data-testid="layout-desc-handle"
               data-selected={selBlock === "desc" || undefined}
               onPointerDown={startBlock("desc")}
@@ -349,8 +351,8 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
           {showBlocks && layout.organizer.trim() && (
             <div
               role="button"
-              aria-label="主办单位（可拖动）"
-              title={layout.org_pos ? "主办单位 — 拖到任意空位放下定位" : "主办单位 — 现在跟随底部，拖动即可定位到任意空位"}
+              aria-label={t("主办单位（可拖动）")}
+              title={layout.org_pos ? t("主办单位 — 拖到任意空位放下定位") : t("主办单位 — 现在跟随底部，拖动即可定位到任意空位")}
               data-testid="layout-org-handle"
               data-selected={selBlock === "org" || undefined}
               onPointerDown={startBlock("org")}
@@ -374,8 +376,8 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
             <div
               key={s.id}
               role="button"
-              aria-label={`赞助徽标 ${s.name || ""}`}
-              title={s.name || "赞助徽标"}
+              aria-label={t("赞助徽标 {name}", { name: s.name || "" })}
+              title={s.name || t("赞助徽标")}
               data-testid={`layout-logo-${s.id}`}
               data-selected={selSponsor === s.id || undefined}
               onPointerDown={(e) => {
@@ -453,8 +455,8 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
         </div>
         <p className="rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md" data-testid="layout-preview-hint">
           {brushMode
-            ? "刷白修边：在图上按住拖动即可把笔迹处刷白 · 笔尖大小在右侧面板调 · Esc 退出 · 刷过头了用右侧「撤销上一笔」"
-            : "成品图预览（真实纸面比例）· 标题块、说明表、主办单位、徽标都可拖到任意空位放下定位 · 顶栏「打印出图」即按此版面出图"}
+            ? t("刷白修边：在图上按住拖动即可把笔迹处刷白 · 笔尖大小在右侧面板调 · Esc 退出 · 刷过头了用右侧「撤销上一笔」")
+            : t("成品图预览（真实纸面比例）· 标题块、说明表、主办单位、徽标都可拖到任意空位放下定位 · 顶栏「打印出图」即按此版面出图")}
         </p>
       </div>
     </div>

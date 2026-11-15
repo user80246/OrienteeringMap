@@ -1,3 +1,4 @@
+import { tNow } from "@/lib/i18n";
 import { buildPdf } from "@/lib/pdf";
 import { controlNumbers, courseLengthMeters, courseSequence, formatDistance, unitsToMeters, U_PER_MM } from "@/lib/course";
 import { cellTextValue as descText } from "@/lib/iofDesc";
@@ -41,19 +42,19 @@ export async function exportPng(svg: SVGSVGElement, filename: string, pxPerUnit 
     const img = new Image();
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
-      img.onerror = () => reject(new Error("无法渲染地图"));
+      img.onerror = () => reject(new Error(tNow("无法渲染地图")));
       img.src = url;
     });
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("浏览器不支持 Canvas");
+    if (!ctx) throw new Error(tNow("浏览器不支持 Canvas"));
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
     const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!png) throw new Error("导出失败");
+    if (!png) throw new Error(tNow("导出失败"));
     const pngUrl = URL.createObjectURL(png);
     download(pngUrl, filename);
     setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
@@ -76,19 +77,19 @@ async function rasterizeJpeg(
     const img = new Image();
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
-      img.onerror = () => reject(new Error("无法渲染地图"));
+      img.onerror = () => reject(new Error(tNow("无法渲染地图")));
       img.src = url;
     });
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("浏览器不支持 Canvas");
+    if (!ctx) throw new Error(tNow("浏览器不支持 Canvas"));
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
     const jpg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
-    if (!jpg) throw new Error("导出失败");
+    if (!jpg) throw new Error(tNow("导出失败"));
     return { bytes: new Uint8Array(await jpg.arrayBuffer()), w, h };
   } finally {
     URL.revokeObjectURL(url);
@@ -145,7 +146,7 @@ async function descriptionJpeg(
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("浏览器不支持 Canvas");
+  if (!ctx) throw new Error(tNow("浏览器不支持 Canvas"));
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, W, H);
 
@@ -215,9 +216,9 @@ async function descriptionJpeg(
   spanRect(0, 3, 1);
   spanRect(3, 6, 1);
   spanRect(6, 8, 1);
-  cellText("路线 A", 0, 3, 1, 3.7, 600);
+  cellText(tNow("路线 A"), 0, 3, 1, 3.7, 600);
   cellText(formatDistance(length), 3, 6, 1, 3.7, 600, MONO);
-  cellText(`${bodyRows.filter((c) => c.kind === "control").length} 点`, 6, 8, 1, 3.7, 400, MONO);
+  cellText(tNow("{count} 点", { count: bodyRows.filter((c) => c.kind === "control").length }), 6, 8, 1, 3.7, 400, MONO);
   gridRow(2, "#f1f5f9");
   ["A", "B", "C", "D", "E", "F", "G", "H"].forEach((t, i) => cellText(t, i, i + 1, 2, 3.7, 600));
 
@@ -225,7 +226,7 @@ async function descriptionJpeg(
   if (seq.length === 0) {
     spanRect(0, 8, row);
     ctx.fillStyle = "#64748b";
-    cellText("在画布上放置起点、检查点和终点后自动生成", 0, 8, row, 3.7, 400);
+    cellText(tNow("在画布上放置起点、检查点和终点后自动生成"), 0, 8, row, 3.7, 400);
     ctx.fillStyle = ink;
     row++;
   }
@@ -245,7 +246,7 @@ async function descriptionJpeg(
       ctx.closePath();
       ctx.stroke();
       ctx.strokeStyle = ink;
-      cellText("起点", 1, 8, row, 3.7, 500, SANS, "left");
+      cellText(tNow("起点"), 1, 8, row, 3.7, 500, SANS, "left");
     } else {
       cellText(String(nums[c.id] ?? ""), 0, 1, row, 3.7, 700);
       cellText(c.code != null ? String(c.code) : "", 1, 2, row, 3.7, 400, MONO);
@@ -256,7 +257,9 @@ async function descriptionJpeg(
   if (finish) {
     spanRect(0, 8, row);
     cellText(
-      `○ - - - - ◎  导航至终点${finishLeg !== null ? ` ${Math.round(finishLeg)} m` : ""}`,
+      finishLeg !== null
+        ? tNow("○ - - - - ◎  导航至终点 {dist} m", { dist: Math.round(finishLeg) })
+        : tNow("○ - - - - ◎  导航至终点"),
       0,
       8,
       row,
@@ -267,7 +270,7 @@ async function descriptionJpeg(
   }
 
   const jpg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
-  if (!jpg) throw new Error("导出失败");
+  if (!jpg) throw new Error(tNow("导出失败"));
   return { bytes: new Uint8Array(await jpg.arrayBuffer()), w: W, h: H };
 }
 
@@ -333,17 +336,17 @@ export async function exportPdf(svg: SVGSVGElement, doc: MapDoc, filename: strin
 export function fileToDataUrl(file: File, maxSide = 2400): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.onerror = () => reject(new Error(tNow("读取文件失败")));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error("无法识别的图片"));
+      img.onerror = () => reject(new Error(tNow("无法识别的图片")));
       img.onload = () => {
         const k = Math.min(1, maxSide / Math.max(img.width, img.height));
         const canvas = document.createElement("canvas");
         canvas.width = Math.round(img.width * k);
         canvas.height = Math.round(img.height * k);
         const ctx = canvas.getContext("2d");
-        if (!ctx) return reject(new Error("浏览器不支持 Canvas"));
+        if (!ctx) return reject(new Error(tNow("浏览器不支持 Canvas")));
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);

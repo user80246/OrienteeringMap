@@ -4,6 +4,7 @@ import { CourseSwatch } from "@/components/MapSheet";
 import IofSymbol from "@/components/IofSymbol";
 import { cellSymbolId, cellTextValue, type DescColumn } from "@/lib/iofDesc";
 import { useDescMode } from "@/lib/descMode";
+import { useLang } from "@/lib/i18n";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +38,7 @@ function PictorialCell({ control, col, compact }: { control: Control; col: DescC
 }
 
 export default function DescriptionSheet({ name, scale, controls, selectedId, onSelect, onMove, compact }: Props) {
+  const { t } = useLang();
   const [mode, setMode] = useDescMode();
   const pictorial = mode === "pictorial";
   const seq = courseSequence(controls);
@@ -58,7 +60,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
   return (
     <div data-testid="control-desc-table" className="w-full">
       <div className="mb-2 flex items-center justify-end gap-1 print:hidden" data-testid="desc-mode-toggle">
-        <span className="mr-0.5 text-[11px] text-slate-500">说明表</span>
+        <span className="mr-0.5 text-[11px] text-slate-500">{t("说明表")}</span>
         {(
           [
             ["pictorial", "图形"],
@@ -77,7 +79,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
                 : "border-slate-300 text-slate-600 hover:border-slate-500",
             )}
           >
-            {label}
+            {t(label)}
           </button>
         ))}
       </div>
@@ -90,13 +92,13 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
           </tr>
           <tr>
             <td colSpan={3} className={cn(cell, "font-semibold")}>
-              路线 A
+              {t("路线 A")}
             </td>
             <td colSpan={3} className={cn(cell, "font-mono font-semibold")} data-testid="desc-course-length">
               {formatDistance(length)}
             </td>
             <td colSpan={2} className={cn(cell, "font-mono")}>
-              {mids.length} 点
+              {t("{n} 点", { n: mids.length })}
             </td>
           </tr>
           <tr className="bg-slate-100 font-semibold">
@@ -111,7 +113,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
           {seq.length === 0 && (
             <tr>
               <td colSpan={8} className={cn(cell, "text-slate-500")} data-testid="desc-empty">
-                在画布上放置起点、检查点和终点后自动生成
+                {t("在画布上放置起点、检查点和终点后自动生成")}
               </td>
             </tr>
           )}
@@ -136,7 +138,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
                       </span>
                     </td>
                     <td colSpan={7} className={cn(cell, "text-left font-medium")}>
-                      起点
+                      {t("起点")}
                     </td>
                   </>
                 ) : (
@@ -148,7 +150,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
                           <span className="ml-1 inline-flex flex-col print:hidden">
                             <button
                               type="button"
-                              aria-label="上移"
+                              aria-label={t("上移")}
                               data-testid={`desc-move-up-${nums[c.id]}`}
                               className="text-slate-400 hover:text-slate-900"
                               onClick={(e) => {
@@ -160,7 +162,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
                             </button>
                             <button
                               type="button"
-                              aria-label="下移"
+                              aria-label={t("下移")}
                               data-testid={`desc-move-down-${nums[c.id]}`}
                               className="text-slate-400 hover:text-slate-900"
                               onClick={(e) => {
@@ -191,12 +193,12 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
                 {pictorial ? (
                   <span className="inline-flex items-center gap-2">
                     <IofSymbol id="14.1" height={compact ? 9 : 15} />
-                    导航至终点 {finishLeg !== null ? `${Math.round(finishLeg)} m` : ""}
+                    {t("导航至终点")} {finishLeg !== null ? `${Math.round(finishLeg)} m` : ""}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-2">
                     <span className="tracking-widest">○ - - - - ◎</span>
-                    导航至终点 {finishLeg !== null ? `${Math.round(finishLeg)} m` : ""}
+                    {t("导航至终点")} {finishLeg !== null ? `${Math.round(finishLeg)} m` : ""}
                   </span>
                 )}
               </td>
@@ -206,7 +208,7 @@ export default function DescriptionSheet({ name, scale, controls, selectedId, on
       </table>
       {pictorial && (
         <p className="mt-1 text-[10px] leading-snug text-slate-500">
-          图形符号 © 2006–2008 Peter Golde（Purple Pen），依 BSD 条款使用，源数据 symbols.xml 经转换；无图形符号的选项以文字显示。
+          {t("图形符号 © 2006–2008 Peter Golde（Purple Pen），依 BSD 条款使用，源数据 symbols.xml 经转换；无图形符号的选项以文字显示。")}
         </p>
       )}
     </div>
