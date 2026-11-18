@@ -997,7 +997,7 @@ def _classify_one_road(meta, style):
         "crossings_n": {"bridge": 0, "ford": 0},
         "symbol": None, "legacy_level": None,
         "predicted": None, "confidence": "low",
-        "predict_basis": None,
+        "predict_basis": None, "render": None,
         "bridge_tag": meta.get("bridge") in ("yes", "viaduct"),
         "name": meta.get("name"),
     }
@@ -1115,12 +1115,25 @@ def _classify_one_road(meta, style):
                                       or meta.get("campus_ctx"))
                                      and not meta.get("woodland_ctx")
                                      and scls != "unpaved"):
-                rec["symbol"] = "501"
+                # v6.44（QE 红圈对照 R6）：铺装步道不再逐
+                # 段成 501 宽带——成图里步道是线、只有真铺
+                # 装面（广场/停车场，另由 prepare_roads 的
+                # 广场综合成面）才是 501。宽度标签 ≥3.5 m
+                # 的宽步道（滨水步道级）保留成带；其余按
+                # 505 线符号绘制（render=line）。
+                if w_tag is not None and w_tag >= 3.5:
+                    rec["symbol"] = "501"
+                else:
+                    rec["symbol"] = "505"
+                    rec["render"] = "line"
             elif (w_tag is not None and w_tag < NARROW_PATH_MAX_M) \
                     or meta.get("sac_scale") in _ROUGH_SAC:
                 rec["symbol"] = "506"
             else:
                 rec["symbol"] = "505"
+                if hw in ("footway", "path", "cycleway",
+                          "bridleway"):
+                    rec["render"] = "line"
         if rec["symbol"] in ("501", "505") \
                 and rec["width_m"] is None:
             rec["width_m"] = _PATH_DEFAULT_W.get(hw, 2.0)
@@ -1163,6 +1176,262 @@ def build_road_records(road_meta, style=None):
     """与 roads 平行的 road_meta 列表 → 双轴道路记录列表。"""
     return [_classify_one_road(m or {}, style or "forest")
             for m in road_meta]
+
+
+# ------------------------------------------------------------------
+# v6.44 道路几何预处理（QE 红圈对照 R4 广场综合 / R7 台阶成
+# 段）：必须在 build_road_records 之前调用。台阶段合并成段；
+# 短距离口径下把铺装步道微段网综合为单一铺装面（501），内
+# 部线删除、穿越段在面缘收口。特殊地物保留总则：台阶、桥、
+# 隧道段永不被综合吞掉。
+# ------------------------------------------------------------------
+PLAZA_BUFFER_M = 2.2
+PLAZA_SEED_MAX_LEN = 40.0
+PLAZA_MIN_AREA = 350.0
+PLAZA_MIN_SEGS = 6
+PLAZA_MAX_MEAN_LEN = 35.0
+PLAZA_DROP_FRAC = 0.85
+PLAZA_CLIP_FRAC = 0.15
+PLAZA_KEEP_PIECE_M = 8.0
+_PLAZA_HW = ("footway", "path", "cycleway", "pedestrian")
+
+
+def _polygonal_parts(geom):
+    from shapely.geometry import (GeometryCollection,
+                                  MultiPolygon, Polygon)
+    if isinstance(geom, Polygon):
+        return [geom] if not geom.is_empty else []
+    if isinstance(geom, (MultiPolygon, GeometryCollection)):
+        out = []
+        for g in geom.geoms:
+            out.extend(_polygonal_parts(g))
+        return out
+    return []
+
+
+def _merge_steps(roads, road_meta):
+    """共线台阶段链式合并（R7）：端点重合（0.6 m 容差）或
+    端点间隙 ≤3 m（平台短接）且接头方向夹角 <30° 的 steps
+    段并成一段，横杠得以成段连续绘制。链从首段向头尾双向
+    生长（只向尾生长会漏掉「后段先被占用」的接头——实测
+    教训）。返回 (roads, road_meta, 合并掉的段数)。"""
+    def _key(p):
+        return (round(p[0] / 0.6), round(p[1] / 0.6))
+
+    def _dir(p, q):
+        v = (q[0] - p[0], q[1] - p[1])
+        n = math.hypot(*v)
+        return (v[0] / n, v[1] / n) if n > 1e-9 else (0.0, 0.0)
+
+    idx = [i for i, (hw, cs) in enumerate(roads)
+           if hw == "steps" and len(cs) >= 2]
+    if len(idx) < 2:
+        return roads, road_meta, 0
+    by_end = {}
+    for i in idx:
+        cs = roads[i][1]
+        by_end.setdefault(_key(cs[0]), []).append((i, 0))
+        by_end.setdefault(_key(cs[-1]), []).append((i, 1))
+    ends_of = {i: (roads[i][1][0], roads[i][1][-1]) for i in idx}
+
+    def _candidates_at(pt, used):
+        """在 pt 处可接的未用段：[(j, 段坐标_以pt为起点)]."""
+        out = []
+        seen = set()
+        for (j, end) in by_end.get(_key(pt), []):
+            if j in used or j in seen:
+                continue
+            seen.add(j)
+            cs = list(roads[j][1])
+            if end == 1:
+                cs = cs[::-1]
+            out.append((j, cs))
+        if out:
+            return out
+        # 间隙桥接：端点在 3 m 内、方向一致的段
+        for j in idx:
+            if j in used or j in seen:
+                continue
+            for end in (0, 1):
+                ep = ends_of[j][end]
+                gap = math.dist(pt, ep)
+                if gap <= 3.0:
+                    cs = list(roads[j][1])
+                    if end == 1:
+                        cs = cs[::-1]
+                    out.append((j, cs))
+                    seen.add(j)
+                    break
+        return out
+
+    used = set()
+    merged_at = {}
+    dropped = set()
+    n_merged = 0
+    for start in idx:
+        if start in used:
+            continue
+        used.add(start)
+        chain = list(roads[start][1])
+        metas = [road_meta[start] or {}]
+        # 向链尾生长
+        while True:
+            d0 = _dir(chain[-2], chain[-1])
+            nxt = None
+            for (j, cs) in _candidates_at(chain[-1], used):
+                d1 = _dir(cs[0], cs[1])
+                if d0[0] * d1[0] + d0[1] * d1[1] > 0.866:
+                    nxt = (j, cs)
+                    break
+            if nxt is None:
+                break
+            j, cs = nxt
+            used.add(j)
+            dropped.add(j)
+            n_merged += 1
+            chain.extend(cs[1:])
+            metas.append(road_meta[j] or {})
+        # 向链头生长（候选段以其尾接链头）
+        while True:
+            d_out = _dir(chain[0], chain[1])
+            nxt = None
+            for (j, cs) in _candidates_at(chain[0], used):
+                # cs 以链头为起点（行进方向离开链头）；需要
+                # 的是行进方向进入链头与 d_out 一致，即候
+                # 选段反向后接在链头之前。
+                d_in = _dir(cs[1], cs[0])
+                if d_in[0] * d_out[0] + d_in[1] * d_out[1] > 0.866:
+                    nxt = (j, cs)
+                    break
+            if nxt is None:
+                break
+            j, cs = nxt
+            used.add(j)
+            dropped.add(j)
+            n_merged += 1
+            chain = list(reversed(cs))[:-1] + chain
+            metas.append(road_meta[j] or {})
+        if len(metas) > 1:
+            base = dict(metas[0])
+            ws = [_parse_width(m.get("width")) for m in metas]
+            ws = [w for w in ws if w]
+            if ws:
+                base["width"] = max(ws)
+            if any(m.get("handrail") == "yes" for m in metas):
+                base["handrail"] = "yes"
+            merged_at[start] = (chain, base)
+    if not n_merged:
+        return roads, road_meta, 0
+    out_r, out_m = [], []
+    for i, (hw, cs) in enumerate(roads):
+        if i in dropped:
+            continue
+        if i in merged_at:
+            chain, base = merged_at[i]
+            out_r.append((hw, chain))
+            out_m.append(base)
+        else:
+            out_r.append((hw, cs))
+            out_m.append(road_meta[i])
+    return out_r, out_m, n_merged
+
+
+def _consolidate_plazas(roads, road_meta, areas):
+    """广场综合（R4，仅 sprint）：铺装步道微段网（短段密
+    集、互相连接）→ 单一 paved 面；网内段删除，穿越段裁到
+    面外部分（≥8 m 才保留）。返回 (roads, road_meta, 广场
+    数, 删段数, 裁段数)，广场面就地追加进 areas。"""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    cand = []
+    for i, ((hw, cs), m) in enumerate(zip(roads, road_meta)):
+        m = m or {}
+        if hw not in _PLAZA_HW or len(cs) < 2:
+            continue
+        if m.get("bridge") in ("yes", "viaduct"):
+            continue
+        if _surface_class(m.get("surface")) != "paved":
+            continue
+        cand.append(i)
+    if len(cand) < PLAZA_MIN_SEGS:
+        return roads, road_meta, 0, 0, 0
+    lines = {i: LineString(roads[i][1]) for i in cand}
+    # 种子只用短段：长步道（>40 m）会把整个公园的路网缓冲
+    # 连成一片、淹没真正的面（实测教训）；面由短段密网定
+    # 形，长段只参与后续的删/裁判定。
+    seed = [g for g in lines.values()
+            if g.length <= PLAZA_SEED_MAX_LEN]
+    if len(seed) < PLAZA_MIN_SEGS:
+        return roads, road_meta, 0, 0, 0
+    union = unary_union([g.buffer(PLAZA_BUFFER_M)
+                         for g in seed])
+    plazas = []
+    for part in _polygonal_parts(union):
+        if part.area < PLAZA_MIN_AREA:
+            continue
+        web = [i for i in cand
+               if lines[i].intersection(part).length
+               >= 0.6 * lines[i].length]
+        if len(web) < PLAZA_MIN_SEGS:
+            continue
+        mean_len = sum(lines[i].length for i in web) / len(web)
+        if mean_len > PLAZA_MAX_MEAN_LEN:
+            continue
+        plazas.append(part)
+    if not plazas:
+        return roads, road_meta, 0, 0, 0
+    waters = [p for k, p in areas if k == "water"]
+    if waters:
+        wu = unary_union(waters)
+        plazas = [q for pg in plazas
+                  for q in _polygonal_parts(pg.difference(wu))
+                  if q.area >= PLAZA_MIN_AREA * 0.5]
+    if not plazas:
+        return roads, road_meta, 0, 0, 0
+    pu = unary_union(plazas)
+    drop, clip = set(), {}
+    for i in cand:
+        g = lines[i]
+        frac = g.intersection(pu).length / g.length if g.length else 0
+        if frac >= PLAZA_DROP_FRAC:
+            drop.add(i)
+        elif frac >= PLAZA_CLIP_FRAC:
+            rest = g.difference(pu)
+            pieces = []
+            if rest.geom_type == "LineString":
+                pieces = [rest]
+            elif rest.geom_type == "MultiLineString":
+                pieces = list(rest.geoms)
+            pieces = [p for p in pieces
+                      if p.length >= PLAZA_KEEP_PIECE_M]
+            if pieces:
+                best = max(pieces, key=lambda p: p.length)
+                clip[i] = [tuple(pt) for pt in best.coords]
+            else:
+                drop.add(i)
+    out_r, out_m = [], []
+    for i, (hw, cs) in enumerate(roads):
+        if i in drop:
+            continue
+        out_r.append((hw, clip.get(i, cs)))
+        out_m.append(road_meta[i])
+    for pg in plazas:
+        areas.append(("paved", pg))
+    return out_r, out_m, len(plazas), len(drop), len(clip)
+
+
+def prepare_roads(roads, road_meta, areas, style):
+    """定级前几何预处理：台阶成段 + （sprint）广场综合。
+    返回 (roads, road_meta, stats)；areas 就地追加广场面。"""
+    stats = {"steps_merged": 0, "plazas": 0,
+             "plaza_dropped": 0, "plaza_clipped": 0}
+    roads, road_meta, stats["steps_merged"] = \
+        _merge_steps(roads, road_meta)
+    if style == "sprint":
+        (roads, road_meta, stats["plazas"],
+         stats["plaza_dropped"], stats["plaza_clipped"]) = \
+            _consolidate_plazas(roads, road_meta, areas)
+    return roads, road_meta, stats
 
 
 def classify_road_level(meta, style=None):
@@ -1376,8 +1645,9 @@ def analyse_road_network(records, roads, waters_line, bridges,
         plan = {"symbol": sym, "pieces": [cs], "offsets": None,
                 "width_m": rec["width_m"],
                 "hw": roads[i][0],
+                "as_line": rec.get("render") == "line",
                 "break_half_m": max(0.4, 0.3 * _mm)}
-        if sym in ROAD_BAND_EDGE[style]:
+        if sym in ROAD_BAND_EDGE[style] and not plan["as_line"]:
             _gw = rec["width_m"] or 3.0
             plan["break_half_m"] = max(0.4, _gw / 2.0 + 0.25 * _mm)
         plans.append(plan)

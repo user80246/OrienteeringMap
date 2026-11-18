@@ -62,6 +62,22 @@ LADDER_406 = 0.028                   # ≥ 此值出 405 区
 LADDER_408 = 0.045                   # ≥ 此值入 408 区
 DECISIVE_405 = 0.020                 # ≤ 此值决定性 405
 DECISIVE_408 = 0.055                 # ≥ 此值决定性 408
+# 分布定级（v6.43）：阶梯门限本是 27 m 地块尺度定标——林分定级
+# 改在同尺度上做：林分内 27 m 块逐块分区、按主导区落档；整林分
+# 聚合份额只作小林分（块数不足）的回退口径。第五轮验证确诊：
+# 聚合份额在大林分上向中间集中、系统性上推 408（KEW 405 召回
+# 12%→3%）；9 m 格级份额重叠过重（最优切分 BA 仅 0.63–0.66），
+# 故不用格级分区。
+BLOCK27 = 27.0                       # 分布定级块边长（m）
+DIST_MIN_BLOCKS = 4                  # 林分块数 ≥ 此值走分布定级
+SEG_MIN_BLOCKS = 6                   # 林分细分最低块数
+SEG_FRAC = 0.30                      # 低区与高区各占 ≥ 此比例才细分
+SEG_MIN_CLUSTER = 2                  # 细分簇最低块数（≈1458 m²）
+SEG_ABS_CLUSTER = 4                  # 绝对簇门：少数区成簇 ≥ 此块数
+                                     # （≈2900 m² 可制图面）即可作种子，
+                                     # 不受占比门限制——巨型林分里少数
+                                     # 区占比天然低（KEW 整帧低区 21%）
+PLURALITY_DECISIVE = 0.60            # 主导区占比 ≥ 此值视为决定性
 
 # kind ↔ 速度档（保留可见性家族：407/409 是 406/408 的高可见变体）
 _RUNG = {"forest": 405, "veg_slow": 406, "under_slow": 406,
@@ -109,23 +125,38 @@ class LowBandGrid:
         return (e * self._cos - n * self._sin,
                 e * self._sin + n * self._cos)
 
+    @staticmethod
+    def _polygonal_parts(poly):
+        """任意几何 → 多边形部分列表（交集可能产出
+        GeometryCollection，含线/点成分，须先剥离）。"""
+        from shapely.geometry import (GeometryCollection,
+                                      MultiPolygon, Polygon)
+        if isinstance(poly, Polygon):
+            return [poly] if not poly.is_empty else []
+        if isinstance(poly, (MultiPolygon, GeometryCollection)):
+            out = []
+            for g in poly.geoms:
+                out.extend(LowBandGrid._polygonal_parts(g))
+            return out
+        return []
+
     def poly_to_en(self, poly):
-        from shapely.geometry import Polygon, MultiPolygon
-        def conv(p):
-            return Polygon([self.to_en(x, y)
-                            for x, y in p.exterior.coords])
-        if isinstance(poly, MultiPolygon):
-            return MultiPolygon([conv(p) for p in poly.geoms])
-        return conv(poly)
+        from shapely.geometry import MultiPolygon, Polygon
+        parts = [Polygon([self.to_en(x, y)
+                          for x, y in p.exterior.coords])
+                 for p in self._polygonal_parts(poly)]
+        if len(parts) == 1:
+            return parts[0]
+        return MultiPolygon(parts)
 
     def poly_to_xy(self, poly):
-        from shapely.geometry import Polygon, MultiPolygon
-        def conv(p):
-            return Polygon([self.to_xy(e, n)
-                            for e, n in p.exterior.coords])
-        if isinstance(poly, MultiPolygon):
-            return MultiPolygon([conv(p) for p in poly.geoms])
-        return conv(poly)
+        from shapely.geometry import MultiPolygon, Polygon
+        parts = [Polygon([self.to_xy(e, n)
+                          for e, n in p.exterior.coords])
+                 for p in self._polygonal_parts(poly)]
+        if len(parts) == 1:
+            return parts[0]
+        return MultiPolygon(parts)
 
     # ---- 栅格窗口（1 m 格，e/n 窗口 → 数组切片）----
     def _win1(self, e0, e1, n0, n1):
@@ -187,12 +218,11 @@ class LowBandGrid:
             feats["lb_dens_c3"] = float(bc3.sum()) / ncells
         return feats
 
-    def share_grid9(self):
-        """9 m 格的候选检出份额面（c3 口径优先）：返回
-        (share 数组, has_c3, 格边长, 原点 e0/n1)。"""
+    def _agg_grid(self, k):
+        """1 m 计数格按 k×k 聚合：返回 (share, tot, has_c3)。
+        口径与特征协议一致（c3 优先、高度带代行）。"""
         g = self.g_half
         n1m = self.band.shape[0]
-        k = int(CAND_CELL)
         nb = (n1m // k) * k
         tot = self.tot[:nb, :nb].reshape(nb // k, k, nb // k, k)
         tot = tot.sum(axis=(1, 3))
@@ -208,7 +238,20 @@ class LowBandGrid:
         with np.errstate(invalid="ignore", divide="ignore"):
             share = np.where(tot > 0, share_src / np.maximum(tot, 1),
                              np.nan)
-        return share, has, k, (-g, g)
+        return share, tot, has
+
+    def share_grid9(self):
+        """9 m 格的候选检出份额面（c3 口径优先）：返回
+        (share 数组, has_c3, 格边长, 原点 e0/n1)。"""
+        share, _tot, has = self._agg_grid(int(CAND_CELL))
+        return share, has, int(CAND_CELL), (-self.g_half, self.g_half)
+
+    def block_grid27(self):
+        """27 m 块的份额/点数面（分布定级口径）：返回
+        (share, tot, has_c3, 块边长, 原点 e0/n1)。"""
+        k = int(BLOCK27)
+        share, tot, has = self._agg_grid(k)
+        return share, tot, has, k, (-self.g_half, self.g_half)
 
 
 # ------------------------------------------------------------------
@@ -403,6 +446,158 @@ def _ladder(share):
     return 408, False
 
 
+def _zone_of(share):
+    """27 m 块份额 → 区（0=405 区 / 1=406 区 / 2=408 区）。"""
+    if share < LADDER_406:
+        return 0
+    if share < LADDER_408:
+        return 1
+    return 2
+
+
+_ZONE_GRADE = (405, 406, 408)
+
+
+def _stand_blocks(grid, poly_en):
+    """林分内的 27 m 块清单：返回 (zones 窗口数组, vals, (i0, j0),
+    k, (e0, n1))；vals 为 (a, b, share, tot, zone) 列表，(a, b)
+    是窗口内相对行列。块以中心落入林分计入。"""
+    from shapely.geometry import Point
+
+    share, tot, _has, k, (e0, n1) = grid.block_grid27()
+    minx, miny, maxx, maxy = poly_en.bounds
+    j0 = max(0, int(math.floor((minx - e0) / k)))
+    j1 = min(share.shape[1], int(math.ceil((maxx - e0) / k)))
+    i0 = max(0, int(math.floor((n1 - maxy) / k)))
+    i1 = min(share.shape[0], int(math.ceil((n1 - miny) / k)))
+    if i1 <= i0 or j1 <= j0:
+        return None
+    zones = np.full((i1 - i0, j1 - j0), -1, dtype=int)
+    vals = []
+    for a in range(i1 - i0):
+        for b in range(j1 - j0):
+            t = float(tot[i0 + a, j0 + b])
+            if t <= 0:
+                continue
+            s = float(share[i0 + a, j0 + b])
+            if math.isnan(s):
+                continue
+            cx = e0 + (j0 + b + 0.5) * k
+            cy = n1 - (i0 + a + 0.5) * k
+            if not poly_en.contains(Point(cx, cy)):
+                continue
+            z = _zone_of(s)
+            zones[a, b] = z
+            vals.append((a, b, s, t, z))
+    if not vals:
+        return None
+    return zones, vals, (i0, j0), k, (e0, n1)
+
+
+def _seed_clusters(zones):
+    """异质林分的种子簇：低区/高区的连通簇，满足簇大小门
+    （≥ SEG_MIN_CLUSTER 且该区占比 ≥ SEG_FRAC 或簇 ≥
+    SEG_ABS_CLUSTER 块）者列为可切出种子。返回
+    [(zone, {(a, b), ...}), ...]。不做最近簇填充——填充会
+    把异质块摊进子林分、稀释其主导区（探针确诊：巨林分低
+    簇被摊薄后主导占比跌破翻级门，细分形同虚设）。"""
+    from scipy import ndimage as ndi
+
+    n = int((zones >= 0).sum())
+    if n < SEG_MIN_BLOCKS:
+        return None
+    out = []
+    for zval in (0, 2):
+        lab, cnt = ndi.label(zones == zval,
+                             structure=np.ones((3, 3)))
+        zone_frac = float((zones == zval).sum()) / n
+        for c in range(1, cnt + 1):
+            cells = {(int(a), int(b))
+                     for a, b in zip(*np.nonzero(lab == c))}
+            if len(cells) >= SEG_MIN_CLUSTER and (
+                    zone_frac >= SEG_FRAC
+                    or len(cells) >= SEG_ABS_CLUSTER):
+                out.append((zval, cells))
+    return out or None
+
+
+def _blocks_poly(cells, org, k, e0n1, poly_en):
+    """块集合 → 面（块框并集 ∩ 林分面），真北坐标。"""
+    from shapely.geometry import box as shp_box
+    from shapely.ops import unary_union
+
+    i0, j0 = org
+    e0, n1 = e0n1
+    boxes = []
+    for a, b in cells:
+        ce0 = e0 + (j0 + b) * k
+        cn1 = n1 - (i0 + a) * k
+        boxes.append(shp_box(ce0, cn1 - k, ce0 + k, cn1))
+    if not boxes:
+        return None
+    u = unary_union(boxes).intersection(poly_en)
+    return None if u.is_empty else u
+
+
+def _dist_grade(vals):
+    """块分布 → (主导区定级, 是否决定性, 各区占比 dict)。"""
+    n = len(vals)
+    frac = {0: 0.0, 1: 0.0, 2: 0.0}
+    for _a, _b, _s, _t, z in vals:
+        frac[z] += 1.0 / n
+    top = max(frac, key=lambda z: frac[z])
+    return _ZONE_GRADE[top], frac[top] >= PLURALITY_DECISIVE, frac
+
+
+def _apply_dist_grade(r, vals, stats, seg_note=""):
+    """分布定级的应用规则（与聚合口径同构：先验/实勘只标注；
+    差两档且主导明确才翻级；差一档决定区倾斜、居中区未定对）。"""
+    lad, decisive, frac = _dist_grade(vals)
+    cur = _RUNG.get(r["kind"])
+    if cur is None or cur == 410:
+        return
+    note = (f"；点云低带（L3，分布定级）：27 m 块 {len(vals)} 个，"
+            f"405 区 {frac[0]:.0%} / 406 区 {frac[1]:.0%} / "
+            f"408 区 {frac[2]:.0%} → 主导 {lad}"
+            f"{'（决定性）' if decisive else ''}{seg_note}")
+    if r.get("field_override") or r.get("prior_ignited"):
+        r["evidence"] += note + "（先验/实勘已定级，低带仅标注）"
+        if lad >= 408 and cur <= 405:
+            r["survey_emit"] = True
+            stats["conflicts"] += 1
+            r["evidence"] += ("；低带与定级冲突（低带重级 vs "
+                              "405），立项复核")
+        return
+    stats["dist_graded"] += 1
+    if lad == cur:
+        r["evidence"] += note + "（低带与结构级一致）"
+        return
+    rung_diff = abs(_RUNG_IDX[lad] - _RUNG_IDX[cur])
+    if rung_diff >= 2:
+        if decisive or frac[{405: 0, 406: 1, 408: 2}[lad]] >= 0.50:
+            r["kind"] = _kind_for(r["kind"], lad)
+            r["lb_applied"] = "ladder-dist"
+            r["survey_emit"] = True
+            r["evidence"] += note + (f"（低带分布定默认级 {lad}）")
+            stats["ladder_set"] += 1
+        else:
+            r["survey_emit"] = True
+            r["evidence"] += note + "（分布分裂、两档对立，立项复核）"
+            stats["boundary_pairs"] += 1
+    elif decisive:
+        r["kind"] = _kind_for(r["kind"], lad)
+        r["lb_applied"] = "tilt-dist"
+        r["survey_emit"] = True
+        r["evidence"] += note + (f"（低带决定区，倾斜至 {lad}）")
+        stats["tilted"] += 1
+    elif {lad, cur} in ({406, 408}, {405, 406}):
+        r["survey_emit"] = True
+        r["evidence"] += note + "（未定对，低带居中、入实勘）"
+        stats["boundary_pairs"] += 1
+    else:
+        r["evidence"] += note
+
+
 def _find_candidates(grid, poly_en, share9, has_c3, e0, n1, k):
     """面内 9 m 格门限聚类 → 410 候选（真北坐标面列表）。"""
     from scipy import ndimage as ndi
@@ -457,10 +652,14 @@ def apply_lowband(records, grid):
     stats = {"stands": 0, "covered": 0, "gate_unknown": 0,
              "ladder_set": 0, "tilted": 0, "boundary_pairs": 0,
              "candidates": 0, "cand_high": 0, "conflicts": 0,
+             "segmented": 0, "dist_graded": 0,
              "caliber": "c3" if grid.has_c3 else "height-band"}
     share9, has_c3, k, (e0, n1) = grid.share_grid9()
     candidates = []
-    for r in records:
+    ri = 0
+    while ri < len(records):
+        r = records[ri]
+        ri += 1
         if r.get("source") != "canopy":
             continue
         stats["stands"] += 1
@@ -494,7 +693,50 @@ def apply_lowband(records, grid):
             stats["candidates"] += 1
             if cand["high_conf"]:
                 stats["cand_high"] += 1
-        # ---- 默认级阶梯 / 倾斜 ----
+        # ---- 定级：分布口径优先（v6.43），小林分回退聚合 ----
+        blocks = _stand_blocks(grid, poly_en)
+        if blocks is not None and len(blocks[1]) >= DIST_MIN_BLOCKS:
+            zones, vals, org, bk, e0n1 = blocks
+            clusters = _seed_clusters(zones)
+            if clusters:
+                cellmap = {(a, b): (a, b, s, t, z)
+                           for a, b, s, t, z in vals}
+                carved = set()
+                subs = []
+                for _zone, cells in clusters:
+                    sub_poly_en = _blocks_poly(cells, org, bk,
+                                               e0n1, poly_en)
+                    if (sub_poly_en is None
+                            or sub_poly_en.area < 300.0):
+                        continue
+                    nr = dict(r)
+                    nr["poly"] = grid.poly_to_xy(sub_poly_en)
+                    nr["lb"] = dict(r.get("lb") or {})
+                    nr["lb_segment"] = True
+                    _apply_dist_grade(
+                        nr, [cellmap[c] for c in cells
+                             if c in cellmap], stats,
+                        seg_note="；林分按低带异质性切出")
+                    subs.append(nr)
+                    carved |= cells
+                if subs:
+                    rest = [v for v in vals
+                            if (v[0], v[1]) not in carved]
+                    if rest:
+                        # 母林分保留原面、按剩余块定级；子面
+                        # 紧随其后入列（绘制层序在上）。
+                        _apply_dist_grade(
+                            r, rest, stats,
+                            seg_note="；切出子面后按剩余块定级")
+                        records[ri:ri] = subs
+                        ri += len(subs)
+                    else:
+                        records[ri - 1:ri] = subs
+                    stats["segmented"] += 1
+                    continue
+            _apply_dist_grade(r, vals, stats)
+            continue
+        # ---- 默认级阶梯 / 倾斜（聚合口径回退） ----
         lad, decisive = _ladder(share)
         if lad is None:
             continue
@@ -539,6 +781,223 @@ def apply_lowband(records, grid):
         else:
             r["evidence"] += note
     return stats, candidates
+
+
+# ------------------------------------------------------------------
+# 簇化（v6.44，QE 红圈对照 R1/R2/R3）：林分不再整面平涂——
+# 以 9 m 格实测信号（冠层高度 ∪ 低带份额）切出植被簇，簇间
+# 留空隙（底图开阔地透出 = 白色收缩）、贴路 3 m 通过带不并
+# 入簇（份额达绿篱级 ≥0.06 者除外：那是种在路边的实体篱）。
+# 簇按簇内份额各自定级（_zone_of 封顶 408——410 永不自动
+# 定级）；先验点火的林分只切形不改级；实勘定级
+# （field_override）与 410 已定级面整段跳过。
+# ------------------------------------------------------------------
+CLUMP_MIN_CELLS = 2
+CLUMP_MIN_AREA = 120.0
+CLUMP_MIN_STAND_CELLS = 4
+VERGE_M = 3.0
+VERGE_KEEP_SHARE = 0.06
+CANOPY_MIN_H = 2.0
+
+
+def _canopy9_window(grid, i0, i1, j0, j1, k, e0, n1):
+    """9 m 窗口内的冠层存在面（maxh3 按坐标重采样取大）。"""
+    mh = grid.maxh3
+    out = np.zeros((i1 - i0, j1 - j0), dtype=bool)
+    if mh is None:
+        return out
+    d, st = grid.d_half, grid.d_step
+    for a in range(i1 - i0):
+        n_hi = n1 - (i0 + a) * k
+        n_lo = n_hi - k
+        i3a = max(0, int(math.floor((d - (n_hi + st / 2)) / st)))
+        i3b = min(mh.shape[0],
+                  int(math.ceil((d - (n_lo - st / 2)) / st)))
+        if i3b <= i3a:
+            continue
+        for b in range(j1 - j0):
+            e_lo = e0 + (j0 + b) * k
+            e_hi = e_lo + k
+            j3a = max(0, int(math.floor((e_lo - st / 2 + d) / st)))
+            j3b = min(mh.shape[1],
+                      int(math.ceil((e_hi + st / 2 + d) / st)))
+            if j3b <= j3a:
+                continue
+            win = mh[i3a:i3b, j3a:j3b]
+            win = win[win > -900]
+            if win.size and float(np.nanmax(win)) >= CANOPY_MIN_H:
+                out[a, b] = True
+    return out
+
+
+def carve_clumps(records, grid, path_lines_xy, wildland=False):
+    """就地把有低带覆盖的林分切成实测信号簇，返回
+    (stats, footprints_xy)。
+
+    wildland 为帧级体制（调用方按林分总面积占帧面积
+    ≥35% 判定）：郊野帧全帧走郊野口径——冠层∪低带信
+    号、簇下 405 垫底、从不撤销（闭合林冠下低带空是遮
+    蔽而非开阔地，v1.6 定律四；KEW 实测教训：地理语境
+    把 KEW 标成「公园」，单面指标——冠层 any-hit 份额、
+    mean_frac——都分不开公园散树与郊野闭合林，只有帧
+    级林冠占比分得开）。
+
+    path_lines_xy 为引擎图面坐标的道路折线（贴路通过带
+    用）。records 的替换与 apply_lowband 的林分细分同构：
+    子面替换母面、绘制层序即列表序。footprints_xy 是被
+    切/撤销林分的原面（图面坐标）——调用方须据此把
+    areas 层的旧 OSM 植被面（forest/veg_*）在该足迹内
+    挖除，否则簇间空隙会露出旧层白面（实测教训：NE 坡
+    簇化后白片依旧，源头是 areas 层 OSM wood 白填）。
+    """
+    footprints = []
+    from scipy import ndimage as ndi
+    from shapely.geometry import LineString, Point
+    from shapely.ops import unary_union
+
+    stats = {"clumped": 0, "clumps": 0, "dissolved": 0}
+    share9, _has, k, (e0, n1) = grid.share_grid9()
+    verge = None
+    if path_lines_xy:
+        lines_en = [LineString([grid.to_en(x, y) for x, y in cs])
+                    for cs in path_lines_xy if len(cs) >= 2]
+        if lines_en:
+            verge = unary_union([g.buffer(VERGE_M)
+                                 for g in lines_en])
+    ri = 0
+    while ri < len(records):
+        r = records[ri]
+        ri += 1
+        if r.get("source") != "canopy" or r.get("lb_status") != "ok":
+            continue
+        if r.get("field_override") or r.get("lb_clump"):
+            continue
+        if _RUNG.get(r["kind"]) == 410:
+            continue
+        poly_en = grid.poly_to_en(r["poly"])
+        minx, miny, maxx, maxy = poly_en.bounds
+        j0 = max(0, int(math.floor((minx - e0) / k)))
+        j1 = min(share9.shape[1], int(math.ceil((maxx - e0) / k)))
+        i0 = max(0, int(math.floor((n1 - maxy) / k)))
+        i1 = min(share9.shape[0], int(math.ceil((n1 - miny) / k)))
+        if i1 <= i0 or j1 <= j0:
+            continue
+        mask = np.zeros((i1 - i0, j1 - j0), dtype=bool)
+        for a in range(i1 - i0):
+            cy = n1 - (i0 + a + 0.5) * k
+            for b in range(j1 - j0):
+                cx = e0 + (j0 + b + 0.5) * k
+                if poly_en.contains(Point(cx, cy)):
+                    mask[a, b] = True
+        if int(mask.sum()) < CLUMP_MIN_STAND_CELLS:
+            continue
+        sub_share = share9[i0:i1, j0:j1]
+        canopy = _canopy9_window(grid, i0, i1, j0, j1, k, e0, n1)
+        # 信号口径按语境分（v1.6 上下文先行）：公园/城市——
+        # 大树冠下是草坪与园路，簇的存在由低带实测决定；
+        # 冠层只在低带无回波（NaN，遮蔽不可见）时作信号。
+        # 郊野——冠层本身即植被体，冠层∪低带为信号。
+        park_ctx = (not wildland) and \
+            r.get("context") in ("公园", "城市")
+        if park_ctx:
+            sig = mask & ((sub_share >= LADDER_406)
+                          | (np.isnan(sub_share) & canopy))
+        else:
+            sig = mask & (canopy | (sub_share >= LADDER_406))
+        sig_raw = sig
+        sig = ndi.binary_closing(sig,
+                                 structure=np.ones((3, 3))) & mask
+        if verge is not None:
+            keep = np.zeros_like(sig)
+            for a, b in zip(*np.nonzero(sig)):
+                s = float(sub_share[a, b])
+                if not math.isnan(s) and s >= VERGE_KEEP_SHARE:
+                    keep[a, b] = True
+                    continue
+                cx = e0 + (j0 + b + 0.5) * k
+                cy = n1 - (i0 + a + 0.5) * k
+                if not verge.contains(Point(cx, cy)):
+                    keep[a, b] = True
+            sig = keep
+        lab, cnt = ndi.label(sig, structure=np.ones((3, 3)))
+        subs = []
+        covered = 0.0
+        for c in range(1, cnt + 1):
+            cells = {(int(a), int(b))
+                     for a, b in zip(*np.nonzero(lab == c))}
+            if len(cells) < CLUMP_MIN_CELLS:
+                continue
+            cp = _blocks_poly(cells, (i0, j0), k, (e0, n1), poly_en)
+            if cp is None or cp.area < CLUMP_MIN_AREA:
+                continue
+            nr = dict(r)
+            nr["poly"] = grid.poly_to_xy(cp)
+            nr["lb"] = dict(r.get("lb") or {})
+            nr["lb_clump"] = True
+            if not r.get("prior_ignited"):
+                # 定级只用信号格（闭运算桥接格是草坪/空地，
+                # 计入会把簇的均值份额稀释回 405 区——实测
+                # 教训）；信号格无份额（纯遮蔽冠层簇）时回
+                # 退到全部格。
+                grade_cells = [(a, b) for a, b in cells
+                               if sig_raw[a, b]] or list(cells)
+                vals = [float(sub_share[a, b]) for a, b in grade_cells
+                        if not math.isnan(float(sub_share[a, b]))]
+                if vals:
+                    grade = _ZONE_GRADE[
+                        _zone_of(sum(vals) / len(vals))]
+                    nr["kind"] = _kind_for(r["kind"], grade)
+            nr["evidence"] = (r.get("evidence") or "") + \
+                "；簇化（v6.44）：按实测信号切簇、簇间留隙、" \
+                "贴路留通过带"
+            subs.append(nr)
+            covered += cp.area
+        import os as _os
+        if _os.environ.get("ORIMAP_LB_DEBUG"):
+            _cen = poly_en.centroid
+            print(f"  CARVE ctx={r.get('context')} kind={r['kind']}"
+                  f" cen=({_cen.x:.0f},{_cen.y:.0f})"
+                  f" cells={int(mask.sum())} sig={int(sig.sum())}"
+                  f" subs={len(subs)} cov={covered:.0f}/"
+                  f"{poly_en.area:.0f} prior={bool(r.get('prior_ignited'))}"
+                  f" survey={bool(r.get('survey_emit'))}")
+        if not subs:
+            # 公园/城市语境且低带实测为空阔（有足量实测
+            # 格、信号格可忽略：≤1 格或占比 <8%）：该面是
+            # 实测的开阔地——整面撤销，底图开阔地透出、
+            # 单株树由点层表达（成图口径）。L3 实测压过
+            # L2 先验的存在判断（数据新鲜度规则：新数据
+            # 为准），故先验/立项标记不挡撤销；405 档的
+            # 读图结果不变（开阔地即白/黄底）。
+            measured = int((mask & ~np.isnan(sub_share)).sum())
+            negligible = int(sig.sum()) <= 1 or \
+                float(sig.sum()) < 0.08 * float(mask.sum())
+            if park_ctx and negligible \
+                    and measured >= CLUMP_MIN_STAND_CELLS:
+                footprints.append(r["poly"])
+                del records[ri - 1]
+                ri -= 1
+                stats["dissolved"] += 1
+            continue
+        if len(subs) == 1 and covered >= 0.92 * poly_en.area:
+            continue
+        footprints.append(r["poly"])
+        if not park_ctx:
+            # 郊野：簇间空隙是林地地面（405），不是开阔
+            # 地——母面以 405 垫底、簇在其上（KEW 实测：
+            # 无垫底时空隙透出开阔地黄，与成图口径冲突）
+            base = dict(r)
+            base["kind"] = _kind_for(r["kind"], 405)
+            base["lb"] = dict(r.get("lb") or {})
+            base["lb_clump"] = True
+            base["evidence"] = (r.get("evidence") or "") + \
+                "；簇化垫底（v6.44）：郊野簇间按 405 林地"
+            subs = [base] + subs
+        records[ri - 1:ri] = subs
+        ri += len(subs) - 1
+        stats["clumped"] += 1
+        stats["clumps"] += len(subs)
+    return stats, footprints
 
 
 def candidate_items(candidates, proj):

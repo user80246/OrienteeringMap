@@ -1848,6 +1848,12 @@ def organize(elements, proj, half_w, half_h):
                 _wcls = "305"
             waters_line.append((coords, _interm, _wcls))
             continue
+        if tags.get("handrail") == "yes" and \
+                tags.get("highway") in ("steps", "footway", "path"):
+            # 护栏（v6.44，QE 红圈 R7）：台阶/步道上的扶手
+            # 是特殊地物——另存 barriers 走围栏线型绘制；
+            # 不加 continue，本段仍按道路处理。
+            barriers.append(("handrail", coords))
         if tags.get("barrier"):
             barriers.append((tags.get("barrier"), coords))
             continue
@@ -3146,7 +3152,13 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                     poly = poly.buffer(0)
             except Exception:
                 pass
-        polys = list(poly.geoms) if isinstance(poly, MultiPolygon) else [poly]
+        # difference 可产出 GeometryCollection（多边形＋线
+        # 残段），只取多边形部件（KEW 实测崩溃教训）
+        if hasattr(poly, "geoms"):
+            polys = [q for q in poly.geoms
+                     if q.geom_type == "Polygon"]
+        else:
+            polys = [poly]
         for p in polys:
             if p.is_valid and not p.is_empty:
                 ax.add_patch(_fill_patch(p, pal[kind], 0.5))
@@ -3242,6 +3254,23 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     edgecolor=C_COURSE,
                                     lw=_lw(0.18),
                                     zorder=1.01))
+                            elif kind == "flowerbed":
+                                # 花坛（v6.44，QE 红圈 R5）：
+                                # 成图口径为紫格网禁入面——无
+                                # 实心填充，双向斜纹交叉成格
+                                # （同 construction 的 hatch 画
+                                # 法），黑硬边由链后既有代码
+                                # 补画。旧口径实心紫填读作普
+                                # 通禁区斑块、坛形丢失。
+                                for _hh in ("///", "\\\\\\"):
+                                    ax.add_patch(MplPolygon(
+                                        np.asarray(
+                                            _rp.exterior.coords),
+                                        closed=True,
+                                        facecolor="none",
+                                        edgecolor=pal["flowerbed"],
+                                        lw=_lw(0.12), hatch=_hh,
+                                        zorder=0.4 if _under else 1))
                             elif kind == "storage_tank":
                                 # 储罐（v6.39 §八）：灰色轮廓，
                                 # 不填黑圆盘、不填色。
@@ -3657,6 +3686,19 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                             _draw_steps(ax, _pc, mm,
                                         plan.get("width_m"),
                                         _lw(0.15), _lw(0.12))
+                continue
+            if sym in _BAND_EDGE and plan.get("as_line"):
+                # v6.44（R6）：步道线符号（505 按线绘制，
+                # ISSprOM 口径 0.35 mm 黑实线）——不成带、
+                # 无套边。仅填充遍绘制。
+                if passes == 1:
+                    for _pc in plan["pieces"]:
+                        if len(_pc) >= 2:
+                            xs, ys = zip(*_pc)
+                            ax.plot(xs, ys, color="black",
+                                    lw=_lw(0.35), zorder=5,
+                                    solid_capstyle="round",
+                                    solid_joinstyle="round")
                 continue
             if sym in _BAND_EDGE:
                 _tot_pt, _fill_pt, _fill_c = _band_geom(plan)
@@ -4765,6 +4807,88 @@ def main():
             if _lb_grid is not None:
                 _lb_stats, _lb_cands = _lbm.apply_lowband(
                     canopy_records, _lb_grid)
+                # v6.44 簇化（QE 红圈 R1–R3）：定级后按实测
+                # 信号把林分切成簇、簇间留隙、贴路留通过带。
+                # 帧级体制：林分总面积 ≥35% 帧面积 → 郊野
+                # 帧（簇化走郊野口径，见 carve_clumps）
+                _veg_area = sum(_r["poly"].area
+                                for _r in canopy_records)
+                _wild = _veg_area >= 0.35 * 4 * half_w * half_h
+                _cv_stats, _cv_foot = _lbm.carve_clumps(
+                    canopy_records, _lb_grid,
+                    [cs for _h, cs in roads], wildland=_wild)
+                if _cv_stats["clumped"] or _cv_stats["dissolved"]:
+                    print(f"  综合：植被簇化 {_cv_stats['clumped']}"
+                          f" 林分 → {_cv_stats['clumps']} 簇"
+                          f"、实测开阔面撤销 "
+                          f"{_cv_stats['dissolved']} 处"
+                          "（簇间留隙、贴路通过带，v6.44）")
+                if _cv_foot:
+                    # 簇间空隙必须露底图开阔地：把 areas 层
+                    # 的旧 OSM 植被面在被切/撤销林分的足迹
+                    # 内挖除（否则旧层白填从空隙透出）。
+                    try:
+                        from shapely.ops import \
+                            unary_union as _uu_cv
+                        _foot_u = _uu_cv(_cv_foot)
+                        _new_areas, _n_mask = [], 0
+                        for _k, _p in areas:
+                            if _k in ("forest", "veg_slow",
+                                      "veg_walk", "veg_fight") \
+                                    and _p.intersects(_foot_u):
+                                _n_mask += 1
+                                for _q in _gen._polygonal_parts(
+                                        _p.difference(_foot_u)):
+                                    if _q.area >= 25.0:
+                                        _new_areas.append((_k, _q))
+                            else:
+                                _new_areas.append((_k, _p))
+                        areas = _new_areas
+                        print(f"  综合：旧植被面足迹挖除 "
+                              f"{_n_mask} 面（簇间露底图）")
+                    except Exception as _e:
+                        print(f"  综合：旧植被面挖除跳过（{_e}）")
+                if style == "sprint":
+                    # areas 层旧 OSM 植被面同受实测约束：转
+                    # 伪记录走同一簇化/撤销口径（R1/R2）。
+                    # 16,606 m² 的 wood 大面若不过此关，簇间
+                    # 空隙仍被旧层白填（NE 坡实测教训）。体
+                    # 制从 _wild（帧级林冠占比）：公园帧低带
+                    # 定存在、可撤销；郊野帧冠层∪低带、簇下
+                    # 垫底、不撤销（KEW 实测教训）。
+                    _veg_kinds = ("forest", "veg_slow",
+                                  "veg_walk", "veg_fight")
+                    _pseudo = [{"kind": _k, "poly": _p,
+                                "source": "canopy",
+                                "lb_status": "ok",
+                                "context": "郊野" if _wild
+                                else "公园",
+                                "evidence": "OSM 植被面（旧层）"}
+                               for _k, _p in areas
+                               if _k in _veg_kinds]
+                    if _pseudo:
+                        _lg_stats, _lg_foot = _lbm.carve_clumps(
+                            _pseudo, _lb_grid,
+                            [cs for _h, cs in roads],
+                            wildland=_wild)
+                        # areas 层不变式是单 Polygon（簇化可
+                        # 产出 MultiPolygon/GC，须拆平、弃碎
+                        # 屑——KEW 实测崩溃教训）
+                        _kept = []
+                        for _r in _pseudo:
+                            for _q in _gen._polygonal_parts(
+                                    _r["poly"]):
+                                if _q.area >= 25.0:
+                                    _kept.append((_r["kind"], _q))
+                        areas = [(_k, _p) for _k, _p in areas
+                                 if _k not in _veg_kinds] + _kept
+                        if _lg_stats["clumped"] \
+                                or _lg_stats["dissolved"]:
+                            print(f"  综合：旧植被面实测化 "
+                                  f"{_lg_stats['clumped']} 面 → "
+                                  f"{_lg_stats['clumps']} 簇、"
+                                  f"撤销 "
+                                  f"{_lg_stats['dissolved']} 面")
                 canopy_draw = [(r["kind"], r["poly"])
                                for r in canopy_records]
                 print(f"  综合：点云低带裁决 {_lb_stats['covered']}"
@@ -4777,7 +4901,9 @@ def main():
                       f"{_lb_stats['gate_unknown']}、先验冲突 "
                       f"{_lb_stats['conflicts']}、410 候选 "
                       f"{_lb_stats['candidates']} 片（高置信 "
-                      f"{_lb_stats['cand_high']}）")
+                      f"{_lb_stats['cand_high']}）、分布定级 "
+                      f"{_lb_stats.get('dist_graded', 0)}、林分细分 "
+                      f"{_lb_stats.get('segmented', 0)}")
             else:
                 print(f"  综合：点云低带层未启用（{_lb_err}），"
                       "植被按冠层结构＋知识库口径")
@@ -4874,6 +5000,17 @@ def main():
     # 两套严格分开；绘制计划含虚线相位（路口接合/桥划居
     # 中）与无桥过溪断点。road_levels/road_widths 保留为
     # 派生兼容量（.omap 回退映射、质检计数、台阶宽度）。
+    # v6.44 几何预处理（QE 红圈 R4/R7）：台阶段合并成段、
+    # 广场微段网综合为铺装面——须在定级之前（被综合掉的
+    # 段不进定级/核查口径，广场面进 areas 走 501 面渲染）。
+    roads, org_meta["road_meta"], _prep_stats = \
+        _gen.prepare_roads(roads, org_meta["road_meta"],
+                           areas, style)
+    if _prep_stats["steps_merged"] or _prep_stats["plazas"]:
+        print(f"  综合：台阶成段合并 {_prep_stats['steps_merged']} 段"
+              f"、广场综合 {_prep_stats['plazas']} 处"
+              f"（删内段 {_prep_stats['plaza_dropped']}、"
+              f"裁穿越段 {_prep_stats['plaza_clipped']}）")
     road_records = _gen.build_road_records(org_meta["road_meta"],
                                            style=style)
     road_plans = _gen.analyse_road_network(

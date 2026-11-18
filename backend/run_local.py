@@ -18,7 +18,7 @@ os.environ.setdefault("ORIMAP_DATA_DIR", str(PACKAGE_DIR / "data"))
 os.environ.setdefault("ORIMAP_FRONTEND_DIST", str(PACKAGE_DIR / "frontend-dist"))
 
 PORT = 25117
-VERSION = "本地版 v1.27"
+VERSION = "本地版 v1.28"
 
 if __name__ == "__main__":
     import uvicorn
