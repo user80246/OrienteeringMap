@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-定向越野地图生成器 · 本地网页界面 v6.33
+定向越野地图生成器 · 本地网页界面 v6.42
 布局：左侧 MapLibre 互动地图（选制图范围），右侧参数面板。
 运行：python web_ui.py  然后浏览器打开 http://127.0.0.1:18765
 只监听本机，不对外开放。地图瓦片与数据均为全球服务，本软件全球可用。
@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-PORT = 28317
+PORT = 30117
 
 PAGE = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -24,7 +24,7 @@ PAGE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>定向越野地图生成器</title>
-<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<link href="/static/maplibre-gl.css" rel="stylesheet">
 <style>
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -164,9 +164,9 @@ PAGE = """<!DOCTYPE html>
     <circle cx="78" cy="31.5" r="1.8" fill="#1a1a1a"/>
     <line x1="5" y1="86" x2="78" y2="92" stroke="#7A4E22" stroke-width="4" stroke-linecap="round"/>
   </svg>
-  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.33 新版</span></h1>
-  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 SRTM） · 版本 v6.33</p>
-  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.33 改进</b>（Grousewoods 盲考拆解）：①<b>住宅地按禁入绘制</b>——短距离图上住宅用地改画禁入紫（ISSprOM 520），不再是可通行的浅色铺装；OSM 没标住宅面的小区按建筑密度推定补面（公园等公共地面优先、不会误伤）。②<b>补抓 amenity 场地</b>——停车场、学校、医院等以普通面（way）标注的地面此前抓不到，建筑群只剩楼、没有地面（如 Grouse Mountain 山脚设施区在图上近乎消失），现已补齐。林地式样画法不变。此前全部改进（地名注记、裁海等）保留。
+  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.42 新版</span></h1>
+  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.42</p>
+  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.42 改进（点云低带定级专版）</b>：①<b>点云低带层（L3）接入定级</b>——体系升 v1.6 并落库（知识库 58 条规则）：有点云覆盖的图框，0.3–2 m 身体带回波按 City 2022 复跑定值裁决——<b>410 候选</b>改由相对份额门检出（lb_share_c3 ≥ 0.06、高置信 ≥ 0.10，只立项进实勘清单、不自动定级；绝对密度门已退役）、无先验林分的<b>默认级由林分低带占用落档</b>、地面回波门把关；无点云覆盖时行为与 v6.41 完全一致。②<b>双诊断图随图交付</b>：实际冠层覆盖图 ＋ 预测通行性及置信度图（410 候选品红圈出）。③<b>质检加固</b>：渲染一致性检查失败不再静默（原因入 JSON 并显式告警「未验证」）；10 m 不一致格下钻 2.5 m 细网格复核，区分真不一致与边缘效应。④<b>高程精度与图纸标注</b>：页脚与质检报告明示精度等级（HRDEM 竞赛级 / 30 m 数据「地形示意级」），图纸尺寸报告最小标准纸。⑤<b>随版回归包</b>（regression/）：知识库完整性、低带特征协议、.omap 地理参考自洽三项离线自检。此前改进（v6.41 保孔渲染与一致性复核、v6.40 评审四件事等）全部保留。</p>
 </header>
 <main>
   <div id="mapWrap">
@@ -230,10 +230,10 @@ PAGE = """<!DOCTYPE html>
       </div>
       <div class="row">
         <div><label>磁北线颜色</label>
-          <input type="color" id="northColor" value="#e30613"></div>
+          <input type="color" id="northColor" value="#009ee0"></div>
         <div><label>磁北线线宽（pt）</label>
           <input type="number" id="northWidth" step="0.05"
-                 min="0.1" max="2" value="0.45"></div>
+                 min="0.1" max="2" value="0.34"></div>
         <div><label>磁北线间距（可空）</label>
           <input type="number" id="northSpacing" step="1" min="1"
                  placeholder="短距离 mm / 林地 m"></div>
@@ -296,15 +296,23 @@ PAGE = """<!DOCTYPE html>
         <a id="dlSurveyTable" href="#" style="display:none">实勘明细表（可打印）★新</a>
         <a id="dlMapqc" href="#" download style="display:none">地图质检 TXT ★新</a>
         <a id="dlMapqcJson" href="#" download style="display:none">地图质检 JSON ★新</a>
+        <a id="dlDiagCanopy" href="#" download style="display:none">诊断图一 · 冠层覆盖（点云实测）★新</a>
+        <a id="dlDiagPass" href="#" download style="display:none">诊断图二 · 通行性预测/置信度 ★新</a>
       </div>
       <div id="auditBox" style="display:none;margin-top:10px"></div>
     </div>
   </aside>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="/static/maplibre-gl.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 let lastName = "";
+if (typeof maplibregl === "undefined") {
+  // 地图库未能加载（本地文件缺失等极端情况）：明确提示，不静默塌版
+  document.getElementById("map").innerHTML =
+    "<div style='padding:28px;font-size:16px;color:#b00020'>地图库加载失败，请刷新页面重试</div>";
+  throw new Error("MapLibre GL JS failed to load");
+}
 const map = new maplibregl.Map({
   container: "map",
   style: {
@@ -686,7 +694,7 @@ function twinUpdates(col, entry) {
     return { e_sym: entry.id,
              e: E_TWIN_JS[entry.id] || D_TWIN_JS[entry.id] || zh };
   if (col === "g") {
-    const m = /^11\.1(N|NE|E|SE|S|SW|W|NW)$/.exec(entry.id);
+    const m = /^11\\.1(N|NE|E|SE|S|SW|W|NW)$/.exec(entry.id);
     if (m) return { g_sym: entry.id, side: m[1], g: "" };
     return { g_sym: entry.id, g: G_TWIN_JS[entry.id] || zh };
   }
@@ -1030,6 +1038,15 @@ function showResult(s, job) {
     $("dlMapqc").style.display = "none";
     $("dlMapqcJson").style.display = "none";
   }
+  if (s.diagCanopy) {
+    $("dlDiagCanopy").href = s.diagCanopy;
+    $("dlDiagCanopy").style.display = "";
+    $("dlDiagPass").href = s.diagPass;
+    $("dlDiagPass").style.display = "";
+  } else {
+    $("dlDiagCanopy").style.display = "none";
+    $("dlDiagPass").style.display = "none";
+  }
   const ab = $("auditBox");
   if (Array.isArray(s.audit)) {
     ab.style.display = "block";
@@ -1102,7 +1119,7 @@ $("go").onclick = async () => {
     declination: $("declination").value === ""
       ? null : parseFloat($("declination").value),
     northColor: $("northColor").value,
-    northWidth: parseFloat($("northWidth").value) || 0.45,
+    northWidth: parseFloat($("northWidth").value) || 0.34,
     northSpacing: $("northSpacing").value === ""
       ? null : parseFloat($("northSpacing").value),
     points: userPts,
@@ -1265,6 +1282,12 @@ def run_generation(job_id, req):
         if _qp.exists():
             job["mapqcTxt"] = rel(f"{base}-mapqc.txt")
             job["mapqcJson"] = rel(f"{base}-mapqc.json")
+        _dg1 = Path(f"{base}-diag-canopy.png")
+        if not _dg1.is_absolute():
+            _dg1 = BASE / _dg1
+        if _dg1.exists():
+            job["diagCanopy"] = rel(f"{base}-diag-canopy.png")
+            job["diagPass"] = rel(f"{base}-diag-passability.png")
         if _ap.exists():
             job["auditTxt"] = rel(f"{base}-audit.txt")
             try:
@@ -1336,6 +1359,17 @@ class Handler(BaseHTTPRequestHandler):
             rel = _unq(self.path[len("/files/"):])
             fp = (BASE / rel).resolve()
             if fp.is_file() and str(fp).startswith(str(BASE)):
+                ctype = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
+                self._send(200, fp.read_bytes(), ctype)
+            else:
+                self._send(404, b"not found", "text/plain")
+        elif self.path.startswith("/static/"):
+            # 本地内置静态资源（MapLibre 库文件，随包附带，不走 CDN）；
+            # resolve + static 目录前缀校验，防目录穿越。
+            fp = (BASE / "static" /
+                  self.path[len("/static/"):]).resolve()
+            static_root = (BASE / "static").resolve()
+            if fp.is_file() and str(fp).startswith(str(static_root)):
                 ctype = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
                 self._send(200, fp.read_bytes(), ctype)
             else:
@@ -1423,8 +1457,8 @@ if __name__ == "__main__":
         raise SystemExit(1)
     url = f"http://127.0.0.1:{port}"
     print("=" * 52)
-    print(f"定向地图生成器 v6.33 已启动：{url}")
-    print("看到上面这行 v6.33 字样，说明运行的是新版程序。")
+    print(f"定向地图生成器 v6.42 已启动：{url}")
+    print("看到上面这行 v6.42 字样，说明运行的是新版程序。")
     print("（左侧是地图、右侧是参数面板，才是本程序的界面）")
     try:
         webbrowser.open(url)

@@ -93,6 +93,15 @@ def audit_course(points, total, climb, half_w, half_h, mode="normal"):
     if controls and not has_finish:
         add("NO_FINISH", SEV_ERROR,
             "路线缺少终点：有检查点但未指定终点位置")
+    # D2 修复（2026-11-16 故障排查）：起/终点已由生成端自动安放并
+    # 画进成品时，不再报缺失错误，降为提示，标明系自动安放。
+    for p in points:
+        if p["role"] == "start" and p.get("auto"):
+            add("AUTO_START", SEV_NOTE,
+                "起点由程序自动安放（未显式指定），位置可按需调整")
+        if p["role"] == "finish" and p.get("auto"):
+            add("AUTO_FINISH", SEV_NOTE,
+                "终点由程序自动安放（未显式指定），位置可按需调整")
     if not score:
         for p in controls:
             if p.get("code") is not None and p["code"] < MIN_CODE:

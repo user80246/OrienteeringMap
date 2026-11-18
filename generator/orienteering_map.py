@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-自动定向越野地图生成器 v6.33
+自动定向越野地图生成器 v6.35
 ==========================
 输入一个地点（地名或经纬度），自动：
   1. 从 OpenStreetMap（Overpass API）拉取公开地理数据：道路、小径、建筑、水系、植被/土地覆盖；
   2. 拉取高程生成等高线：加拿大范围内优先用 NRCan HRDEM（机载 LiDAR 衍生的
-     1 米地面模型，经 STAC/COG 读取），无覆盖或失败时回退 OpenTopoData（SRTM）；
+     1 米地面模型，经 STAC/COG 读取）；其余地区默认用 Copernicus DEM
+     GLO-30（30 米，AWS 公开桶 COG 窗口读取，v6.35 起）；两者都失败时
+     才回退 OpenTopoData（SRTM）；
   3. 按定向越野地图（ISOM/ISSprOM 简化风格）渲染成可打印的 A4 地图；
   4. 自动生成一条比赛路线：起点（三角）、检查点（圆圈+序号）、终点（双圆），
      检查点优先落在小径交汇点、建筑角、水边等真实地物上；
@@ -14,7 +16,8 @@
 
 数据来源与许可：
   - 地物 © OpenStreetMap contributors（ODbL）
-  - 高程 SRTM via OpenTopoData
+  - 高程：加拿大 HRDEM（NRCan）；其余 Copernicus DEM GLO-30
+    （© ESA/Airbus，Copernicus Programme）；兜底 SRTM via OpenTopoData
 注意：本工具生成的地图为训练/练习用途，未经实地勘测与制图审核，
       不是正式比赛认证地图；野外使用请遵守当地公园与土地管理规定。
 
@@ -26,6 +29,7 @@
 import argparse
 import json
 import math
+import os
 import re
 import random
 import sys
@@ -93,17 +97,46 @@ MAP_W_MM = 208
 MAP_H_MM = 180
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 
+# 标准纸（mm，短边×长边，面积升序）——图纸随图幅推导后（v6.9
+# 规则）报告最小可容纳的标准纸，供打印选纸；报告不改图纸
+# 尺寸、不改比例尺（比例尺只许用户显式改，2026-11-11 裁定）。
+_PAPER_SIZES = [("A5", 148, 210), ("A4", 210, 297),
+                ("A3", 297, 420), ("A2", 420, 594),
+                ("A1", 594, 841), ("A0", 841, 1189)]
+
+
+def _paper_fit(w_mm, h_mm):
+    """图纸尺寸 → (标准纸名, 向)；超出 A0 返回自定义。"""
+    for name, pw, ph in _PAPER_SIZES:
+        if w_mm <= pw and h_mm <= ph:
+            return name, "竖"
+        if w_mm <= ph and h_mm <= pw:
+            return name, "横"
+    return "自定义尺寸", ""
+
+
+def _sheet_size_mm(half_w, half_h, scale, body_only=False):
+    """图纸尺寸推导（与 render 同式）：地图幅面 = 范围×比例
+    尺；独立版加紧凑边距（左 8 / 右 6 / 底 10 / 顶 5＋信息
+    带 17 mm），图体模式恰等于地图幅面。"""
+    map_w = 2 * half_w * 1000.0 / scale
+    map_h = 2 * half_h * 1000.0 / scale
+    if body_only:
+        return map_w, map_h
+    return 8 + map_w + 6, 10 + map_h + 17 + 5
+
 # ---------------- 配色（定向风格，简化版 ISOM/ISSprOM） ----------------
 C_FOREST   = "#D9ECCB"   # 林地（浅绿）
 C_SCRUB    = "#B5D99C"   # 灌木（中绿）
 C_OPEN     = "#F7E8A0"   # 开阔地/草地（黄）
 C_PARK     = "#E4EFC0"   # 公园草坪（黄绿）
-C_SAND     = "#F9EFC4"   # 沙地
+C_SAND     = "#EAD27E"   # 沙地（v6.39：旧 #F9EFC4 近米白，与 401 黄/白地
+                         # 分不开（Jericho 对照）；改黄褐成带，与 open 黄可区分）
 C_WATER    = "#009EE0"   # 水体（蓝，ISOM 标准蓝）
 C_BUILDING = "#333333"   # 建筑（近黑）
 C_CONTOUR  = "#C08A48"   # 等高线（棕）
 C_COURSE   = "#B400B4"   # 路线（品红紫，定向标准色）
-C_TREE     = "#009444"   # 独立树符号（绿）
+C_TREE     = "#01B123"   # 独立树符号（绿；v6.40 取 QE 成图主绿，色标表注记）
 
 # 风格调色板：林地 ISOM（白=可跑林地，黄=开阔地，绿=植被按可跑性）
 #             短距离 ISSprOM（建筑深灰，铺装面浅棕，草坪黄绿）
@@ -113,23 +146,38 @@ C_TREE     = "#009444"   # 独立树符号（绿）
 # (35,207,253)、QE 公园 (11,249,255)——同属明亮的青蓝家族；
 # 大面海水取该家族的平静浅蓝定值 #66CCF5。点状水符号
 # （泉/喷泉/饮水点）仍用 C_WATER 的 ISOM 标准蓝，不随面色。
+# v6.40 整表换色（Lijian 定规「颜色完全参照成图色标」，
+# reference/palette-from-finished-maps-2026-11-17.md 按标号
+# 对位）：水面 301 → 纯青 #00FFFF；401 黄 → #FFBB36；
+# 406/408/410 绿三档 → #C2FFBA/#8AFF73/#3DFF17（荧光系，
+# 替换原 ISOM 百分比薄荷系）；407/409 纹理线色随 410；
+# 501 铺装 → #F2C9AA；502 路填 → #E8A774；520 分两路——
+# 花坛/临时禁入紫品红 #A659C0、住宅园地橄榄 #9EBA00；
+# 521 建筑 → 中灰 #7F7F7F（两样式；林地图 ISOM 本为黑，
+# 本轮从成图色标）。
 PALETTES = {
-    "forest": {"forest": "#FFFFFF", "open": "#FFD873",
-               "veg_slow": "#B3DFC7", "veg_walk": "#66BF8F",
-               "veg_fight": "#009444", "bare_rock": "#BFBFBF",
-               "under_slow": "#FFFFFF", "under_fight": "#B3DFC7",
+    "forest": {"forest": "#FFFFFF", "open": "#FFBB36",
+               "veg_slow": "#C2FFBA", "veg_walk": "#8AFF73",
+               "veg_fight": "#3DFF17", "bare_rock": "#BFBFBF",
+               "under_slow": "#FFFFFF", "under_fight": "#C2FFBA",
                "scree": "#DCDCDC", "orchard": "#F2F7E4", "marsh": "#D9ECEA",
-               "park": "#FFF0A0", "sand": "#F9EFC4", "water": "#66CCF5",
-               "building": "#2B2B2B", "road_fill": "#FFFFFF",
-               "paved": "#F2ECDC", "residential": "#F2ECDC"},
-    "sprint": {"forest": "#FFFFFF", "open": "#FFC94D",
-               "veg_slow": "#B3DFC7", "veg_walk": "#66BF8F",
-               "veg_fight": "#009444", "bare_rock": "#BFBFBF",
-               "under_slow": "#FFFFFF", "under_fight": "#B3DFC7",
+               "park": "#FFBB36", "sand": "#EAD27E", "track": "#D9B98A", "water": "#00FFFF",
+               "building": "#7F7F7F", "road_fill": "#E8A774",
+               "paved": "#F2C9AA", "residential": "#9EBA00",
+               "campus": "#F2C9AA", "flowerbed": "#A659C0",
+               "construction": "#FFFFFF", "roof": "#E8E8E8",
+               "storage_tank": "#FFFFFF"},
+    "sprint": {"forest": "#FFFFFF", "open": "#FFBB36",
+               "veg_slow": "#C2FFBA", "veg_walk": "#8AFF73",
+               "veg_fight": "#3DFF17", "bare_rock": "#BFBFBF",
+               "under_slow": "#FFFFFF", "under_fight": "#C2FFBA",
                "scree": "#DCDCDC", "orchard": "#F2F7E4", "marsh": "#D9ECEA",
-               "park": "#FFC94D", "sand": "#F9EFC4", "water": "#66CCF5",
-               "building": "#595959", "road_fill": "#E3D0AB",
-               "paved": "#EDDCB6", "residential": "#D191FF"},
+               "park": "#FFBB36", "sand": "#EAD27E", "track": "#D9B98A", "water": "#00FFFF",
+               "building": "#7F7F7F", "road_fill": "#E8A774",
+               "paved": "#F2C9AA", "residential": "#9EBA00",
+               "campus": "#F2C9AA", "flowerbed": "#A659C0",
+               "construction": "#FFFFFF", "roof": "#E8E8E8",
+               "storage_tank": "#FFFFFF"},
 }
 
 
@@ -193,27 +241,20 @@ def _frame_bbox(proj, half_w, half_h):
 
 
 def fetch_osm(south, west, north, east, retries=6):
+    # v6.39 抓取全量（§三）：way 改全量（含无标签要素）——旧
+    # 固定标签菜单有系统性盲区：leisure=track 正规标签漏抓
+    # （BCIT way 73770073）、无标签闭合环不可达（Camosun 跑
+    # 道双环）。relation 多边形菜单与 node 菜单保留（relation
+    # leisure 正则补 track）；无标签 way 的识别在 organize
+    # 做（同心双环→跑道环带、单环→细轮廓＋计数，不静默丢
+    # 弃）。完整性校验（remark/零要素判失败）在下方保留。
     q = f"""
     [out:json][timeout:90];
     (
-      way({south},{west},{north},{east})["highway"];
-      way({south},{west},{north},{east})["building"];
-      way({south},{west},{north},{east})["natural"~"water|wood|scrub|heath|grassland|beach|sand|bare_rock|scree|wetland"];
-      way({south},{west},{north},{east})["landuse"~"forest|grass|meadow|recreation_ground|cemetery|orchard|vineyard|farmland|construction|military|residential|commercial|retail|industrial|education|institutional|religious"];
-      way({south},{west},{north},{east})["amenity"~"parking|university|school|hospital|college"];
-      way({south},{west},{north},{east})["railway"~"rail|light_rail|subway|tram"];
-      way({south},{west},{north},{east})["power"="line"];
-      way({south},{west},{north},{east})["aerialway"];
-      way({south},{west},{north},{east})["leisure"~"park|pitch|common|garden"];
-      way({south},{west},{north},{east})["leisure"="swimming_pool"];
-      way({south},{west},{north},{east})["golf"];
-      way({south},{west},{north},{east})["waterway"];
-      way({south},{west},{north},{east})["barrier"];
-      way({south},{west},{north},{east})["natural"="coastline"];
-      way({south},{west},{north},{east})["natural"="cliff"];
+      way({south},{west},{north},{east});
       relation({south},{west},{north},{east})["type"="multipolygon"]["natural"~"water|wood|scrub|heath|grassland|beach|sand|bare_rock|scree|wetland"];
-      relation({south},{west},{north},{east})["type"="multipolygon"]["landuse"~"forest|grass|meadow|recreation_ground|cemetery|orchard|vineyard|farmland|construction|military|residential|commercial|retail|industrial|education|institutional|religious|parking"];
-      relation({south},{west},{north},{east})["type"="multipolygon"]["leisure"~"park|pitch|common|garden"];
+      relation({south},{west},{north},{east})["type"="multipolygon"]["landuse"~"forest|grass|meadow|recreation_ground|cemetery|orchard|vineyard|farmland|construction|military|residential|commercial|retail|industrial|education|institutional|religious|parking|flowerbed"];
+      relation({south},{west},{north},{east})["type"="multipolygon"]["leisure"~"park|pitch|common|garden|track"];
       relation({south},{west},{north},{east})["type"="multipolygon"]["waterway"="riverbank"];
       relation({south},{west},{north},{east})["type"="multipolygon"]["amenity"~"parking|university|school|hospital|college"];
       node({south},{west},{north},{east})["natural"="tree"];
@@ -245,9 +286,17 @@ def fetch_osm(south, west, north, east, retries=6):
                 # 也不出残图。
                 remark = payload.get("remark") or ""
                 elements = payload.get("elements", [])
-                if remark or not elements:
-                    last_err = (f"部分响应（remark: {remark[:80]}）"
-                                if remark else "零要素响应")
+                if remark:
+                    last_err = f"部分响应（remark: {remark[:80]}）"
+                elif not elements:
+                    # D5 修复（2026-11-16 故障排查）：HTTP 200、无
+                    # remark、零要素是 Overpass 的确定性答复（区域
+                    # 无数据，如全海洋框），重试不会改变结果——
+                    # 立即报错，不再空等六轮退避（原需约 227 s）。
+                    # 部分响应（remark）与网络错误仍走完整重试。
+                    raise SystemExit(
+                        "Overpass 返回零要素：该区域无 OSM 数据，"
+                        "无法生成地图（请换有陆地/道路的区域）")
                 else:
                     return elements
             else:
@@ -282,6 +331,130 @@ def fetch_elevation(proj, half_w, half_h, nx=44, ny=31):
             grid[j, i] = 0.0 if e is None else float(e)
         print(f"  高程采样 {min(k + B, len(pts))}/{len(pts)}")
         time.sleep(1.1)  # OpenTopoData 免费额度：约 1 次/秒
+    return xs, ys, grid
+
+
+def _glo30_tile_name(lat, lon):
+    """Copernicus DEM GLO-30 瓦片名（1°×1° 分幅，按西南角命名）。"""
+    la = math.floor(lat)
+    lo = math.floor(lon)
+    ns = f"N{la:02d}" if la >= 0 else f"S{-la:02d}"
+    ew = f"E{lo:03d}" if lo >= 0 else f"W{-lo:03d}"
+    return f"Copernicus_DSM_COG_10_{ns}_00_{ew}_00_DEM"
+
+
+def _glo30_sample(href, lats, lons):
+    """把一个 GLO-30 COG 瓦片双线性采样到给定经纬点集上；
+    无 rasterio / 读取失败 / 无效值过多时返回 None。
+    与 _hrdem_sample 同套路（/vsicurl/ 窗口读 + 双线性）。"""
+    try:
+        import rasterio
+        from rasterio.crs import CRS
+        from rasterio.transform import rowcol
+        from rasterio.warp import transform as _warp_transform
+        from rasterio.windows import Window
+    except Exception:
+        return None
+    lats = np.asarray(lats, dtype=float)
+    lons = np.asarray(lons, dtype=float)
+    try:
+        with rasterio.Env(GDAL_HTTP_UNSAFESSL="YES",
+                          GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+                          GDAL_HTTP_TIMEOUT="60",
+                          # D1 修复（2026-11-16）：补连接/低速超时，
+                          # 防慢速滴漏连接把读取拖死。
+                          GDAL_HTTP_CONNECTTIMEOUT="15",
+                          GDAL_HTTP_LOW_SPEED_LIMIT="512",
+                          GDAL_HTTP_LOW_SPEED_TIME="30",
+                          CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif"):
+            with rasterio.open("/vsicurl/" + href) as ds:
+                nodata = ds.nodata
+                X, Y = _warp_transform(CRS.from_epsg(4326), ds.crs,
+                                       lons.tolist(), lats.tolist())
+                rows, cols = rowcol(ds.transform, X, Y)
+                rows = np.asarray(rows, dtype=float)
+                cols = np.asarray(cols, dtype=float)
+                r0, r1 = int(rows.min()), int(rows.max())
+                c0, c1 = int(cols.min()), int(cols.max())
+                arr = ds.read(1, window=Window(c0, r0, c1 - c0 + 1,
+                                               r1 - r0 + 1)).astype(float)
+    except Exception:
+        return None
+    ri = rows - r0
+    ci = cols - c0
+    r_lo = np.clip(np.floor(ri).astype(int), 0, arr.shape[0] - 2)
+    c_lo = np.clip(np.floor(ci).astype(int), 0, arr.shape[1] - 2)
+    fr = ri - np.floor(ri)
+    fc = ci - np.floor(ci)
+
+    def _bad(v):
+        return (v == nodata) | (v < -1000)
+    bad = (_bad(arr[r_lo, c_lo]) | _bad(arr[r_lo, c_lo + 1])
+           | _bad(arr[r_lo + 1, c_lo]) | _bad(arr[r_lo + 1, c_lo + 1]))
+    if float(bad.mean()) > 0.35:
+        return None                      # 覆盖太残缺
+    grid = (arr[r_lo, c_lo] * (1 - fr) * (1 - fc)
+            + arr[r_lo, c_lo + 1] * (1 - fr) * fc
+            + arr[r_lo + 1, c_lo] * fr * (1 - fc)
+            + arr[r_lo + 1, c_lo + 1] * fr * fc)
+    if bad.any():
+        good = grid[~bad]
+        if len(good) == 0:
+            return None
+        grid = np.where(bad, float(good.mean()), grid)
+    return grid
+
+
+def fetch_elevation_glo30(proj, half_w, half_h):
+    """Copernicus DEM GLO-30（30 米 DSM）采样到本地网格；无覆盖/
+    缺依赖/失败返回 None（调用方回退 SRTM，绝不因此中断出图）。
+
+    数据：Copernicus DEM GLO-30（ESA/Airbus，TanDEM-X 衍生，开放
+    许可），托管于 AWS 公开桶 copernicus-dem-30m，匿名 COG 窗口
+    读取——只取图幅覆盖到的字节（北京奥森框实测约 3.5 秒），无需
+    账号。网格步长约 28 米（不细于原生 1 角秒采样，避免虚增分辨
+    率），大图幅时放大步长封顶格数。环境变量 ORIMAP_GLO30_BASE
+    可改桶地址（镜像/测试用）。
+    """
+    try:
+        import rasterio  # noqa: F401
+    except Exception:
+        return None
+    base = os.environ.get(
+        "ORIMAP_GLO30_BASE",
+        "https://copernicus-dem-30m.s3.amazonaws.com").rstrip("/")
+    step = max(28.0, 2 * half_w / 340, 2 * half_h / 300)
+    nx = int(2 * half_w / step) + 1
+    ny = int(2 * half_h / step) + 1
+    xs = np.linspace(-half_w, half_w, nx)
+    ys = np.linspace(-half_h, half_h, ny)
+    lats = np.empty((ny, nx))
+    lons = np.empty((ny, nx))
+    for j, y in enumerate(ys):
+        for i, x in enumerate(xs):
+            lats[j, i], lons[j, i] = proj.inverse(x, y)
+    tiles = {}
+    for j in range(ny):
+        for i in range(nx):
+            key = (math.floor(lats[j, i]), math.floor(lons[j, i]))
+            tiles.setdefault(key, []).append((j, i))
+    grid = np.full((ny, nx), np.nan)
+    for key in sorted(tiles):
+        name = _glo30_tile_name(*key)
+        href = f"{base}/{name}/{name}.tif"
+        pts = tiles[key]
+        vals = _glo30_sample(href,
+                             np.array([lats[j, i] for j, i in pts]),
+                             np.array([lons[j, i] for j, i in pts]))
+        if vals is None:
+            return None
+        for (j, i), v in zip(pts, vals):
+            grid[j, i] = v
+    bad = ~np.isfinite(grid)
+    if float(bad.mean()) > 0.35:
+        return None
+    if bad.any():
+        grid = np.where(bad, float(np.nanmean(grid)), grid)
     return xs, ys, grid
 
 
@@ -337,7 +510,15 @@ def _hrdem_sample(href, proj, xs, ys):
             lats[j, i], lons[j, i] = proj.inverse(x, y)
     try:
         with rasterio.Env(GDAL_HTTP_UNSAFESSL="YES",
-                          GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
+                          GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+                          # D1 修复（2026-11-16 故障排查）：连接/低速超时，
+                          # 连接不死不活时让读取抛错、落入高程回退链，
+                          # 不再无限挂起（此前本函数无任何超时）。
+                          GDAL_HTTP_CONNECTTIMEOUT="15",
+                          GDAL_HTTP_TIMEOUT="120",
+                          GDAL_HTTP_LOW_SPEED_LIMIT="512",
+                          GDAL_HTTP_LOW_SPEED_TIME="30",
+                          CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif"):
             with rasterio.open("/vsicurl/" + href) as ds:
                 nodata = ds.nodata
                 X, Y = _warp_transform(CRS.from_epsg(4326), ds.crs,
@@ -621,11 +802,21 @@ def fetch_canopy(proj, half_w, half_h, mask_geom=None):
 
 
 def fetch_elevation_smart(proj, half_w, half_h):
-    """高程入口：HRDEM 优先，失败回退 SRTM。返回 (xs, ys, grid, source)。"""
+    """高程入口：HRDEM（加拿大）优先，其次 Copernicus DEM GLO-30
+    （v6.35 起为加拿大以外默认），两者都失败才回退 SRTM。
+    返回 (xs, ys, grid, source)。"""
     got = fetch_elevation_hrdem(proj, half_w, half_h)
     if got is not None:
         xs, ys, grid = got
         return xs, ys, grid, "hrdem"
+    try:
+        got = fetch_elevation_glo30(proj, half_w, half_h)
+    except Exception:
+        got = None
+    if got is not None:
+        xs, ys, grid = got
+        return xs, ys, grid, "glo30"
+    print("  GLO-30 获取失败（网络不通/瓦片缺失），回退 SRTM 高程…")
     xs, ys, grid = fetch_elevation(proj, half_w, half_h)
     return xs, ys, grid, "srtm"
 
@@ -818,8 +1009,14 @@ def _sea_polygons(segs_latlon, proj, half_w, half_h):
 
 
 def _is_oob(tags):
-    """禁区判定（ISOM 紫色）：施工区、军事区，以及明确标了
+    """禁区判定（ISOM 紫色）：军事区，以及明确标了
     禁止进入（access=no）的土地利用或休闲面。
+
+    v6.39 施工换根：landuse=construction 不再判禁区——施工
+    是临时状态，旧版走 oob 在短距离图上被画成实心紫、误读
+    为永久 520（BCIT/Downtown/Central Park 三见）。施工面
+    改由 classify_area 判 "construction" 类，渲染为紫色斜
+    纹 + 细紫边（临时禁区口径），永不实心填充。
 
     v6.28 收口：access=private 不再直接判禁区。四地对照实测
     （Stanley / QE / Trout Lake / BC Children）里，GVOC 成品
@@ -829,7 +1026,9 @@ def _is_oob(tags):
     把半个城区染成禁区。这类面改走 classify 正常绘制，并
     记入实勘明细的疑似禁区候选请现场确认（见 organize）。"""
     lu = tags.get("landuse", "")
-    if lu in ("construction", "military"):
+    if lu == "construction":
+        return False    # 施工面永不走 oob 实心紫（v6.39，见上）
+    if lu == "military":
         return True
     if tags.get("access") == "no" \
             and (lu or tags.get("leisure")):
@@ -900,9 +1099,10 @@ def _is_fake_sea(q, land_pts, frame_area):
             and any(q.contains(pt) for pt in land_pts))
 
 
-def _sea_fill_map(areas, frame_area):
-    """水面填充/导出的「裁海」映射（v6.31）：{id(原子多边形):
-    [裁后子多边形,...]}，只含面积超过图幅 5% 的水子多边形。
+def _sea_fill_map(areas, frame_area, frame_poly=None):
+    """水面填充/导出的「裁海」映射（v6.31；v6.39 海岸换根）：
+    {id(原子多边形): [裁后子多边形,...]}，只含面积超过图幅
+    5% 的水子多边形。
 
     净化并集此前只用于掩膜与裁切；渲染填充用的是原始水面，
     而水层 z=1 画在林地（z=0.4）与冠层（z=0.5）之上——海岸线
@@ -911,21 +1111,53 @@ def _sea_fill_map(areas, frame_area):
     林地采样点全蓝）。v6.28 拆解曾误判「陆地层会盖住假海」：
     只有同为 z=1 的公园/开阔/铺地面盖得住，林地与冠层盖不住。
 
-    修法不是整块丢弃（Stanley 实测四个海面候选全员中招：
-    连形状基本正确的那个也包住了个别陆地代表点，全丢则
-    真海变白），而是把每个大水面候选按「全部非水面陆地面
-    的并集」裁切：假闭合被裁回真实海域，好候选只被削掉
-    它误吞的陆地碎片。裁切只用面数据（海岸线贴合度高），
-    不用冠层格（格边会啃食岸线）。"""
+    v6.31 修法：把每个大水面候选按「全部非水面陆地面的并
+    集」裁切。但该口径三轮复发（v6.39 §二）：无 OSM 面的陆
+    地（Stanley 公园腹地、downtown 街区内部）不在并集里，
+    不受保护，假海候选在这些地方照样刷蓝——实测 Stanley
+    框裁后仍有 ≈4.4% 图幅的陆地被误涂（最大一块 45 ha 在
+    公园南岸/downtown 水岸陆侧）。
+
+    v6.39 换根：陆地改由海岸线定义——海岸线推导的海面之
+    外即陆地。框内的大水面候选（海岸线推导海面与 OSM 大
+    水面同在此列）互相重叠时，取其**共识交集**为真海：
+    Stanley 实测 4 个大候选里形状正确的那个（占框 63.1%）
+    与 3 个错误闭合（92.7%–100%）的交集占框 55.7%，公园
+    腹地与水岸陆侧均在交集之外；单个候选时交集即其本身
+    （内陆大湖行为不变）。裁切陆地 =（框 − 共识海）∪ 非
+    水 OSM 面并集。共识不成立（多候选交集为空或不足最小
+    候选的 25%，如互不重叠的多个大湖）时回退 v6.31 口径，
+    只用 OSM 陆地并集裁。frame_poly 缺省（旧调用）同样回
+    退旧口径。裁切只裁水面，陆地面本身不动（Jericho 边
+    界：码头/沙滩面不被裁）。"""
     try:
         from shapely.ops import unary_union as _uu
         land = [q for k, p in areas if k != "water"
                 for q in (list(p.geoms) if isinstance(p, MultiPolygon)
                           else [p])
                 if q.is_valid and not q.is_empty]
-        if not land:
+        big = [q for k, p in areas if k == "water"
+               for q in (list(p.geoms) if isinstance(p, MultiPolygon)
+                         else [p])
+               if q.is_valid and not q.is_empty
+               and q.area > 0.05 * frame_area]
+        land_u = _uu(land) if land else None
+        # 海岸共识陆侧（v6.39）：框 − 共识海，与 OSM 陆地并集取并集
+        if frame_poly is not None and len(big) >= 2:
+            try:
+                _cons = big[0]
+                for _q in big[1:]:
+                    _cons = _cons.intersection(_q)
+                if _cons is not None and not _cons.is_empty \
+                        and _cons.area >= 0.25 * min(q.area for q in big):
+                    _coast_land = frame_poly.difference(_cons)
+                    if not _coast_land.is_empty:
+                        land_u = _coast_land if land_u is None \
+                            else _uu([land_u, _coast_land])
+            except Exception:
+                pass
+        if land_u is None:
             return {}
-        land_u = _uu(land)
         out = {}
         for k, p in areas:
             if k != "water":
@@ -948,6 +1180,141 @@ def _sea_fill_map(areas, frame_area):
         return {}
 
 
+def _island_cut_areas(areas, frame_area):
+    """水面内岛落陆面（v6.39 §二）：落在水面内的非水面（岛）
+    此前在渲染时被水盖住或只剩描线（Jericho 吞岛、Central
+    Park 只描线、Sumas 幽灵岛——同一根：水面填充不挖岛、
+    且面渲染只描外环不理内环）。修法：把完全落在水面内的
+    陆地面从水面几何里挖除（difference 出内环），渲染端
+    水面改走复合路径（外环＋内环）使洞真正露底，岛按自身
+    类别落色（见 draw_map 水面分支）。
+
+    判据（逐个水面判定，不用全体水面并集）：陆地面的代表
+    点在该水面内、且交集 ≥ 自身面积 90%、且面积 ≤ 水面
+    50%。两道防假海守卫（Stanley 首测教训：错误闭合的假
+    海面覆盖全框时，公园整面会被误判成「岛」、园内真湖
+    反被岛屿并集吞掉）：
+    - 含陆地代表点 >30 个的大水面是假海候选（实测错误闭
+      合含 ~500 个、真海面 22 个），不作挖岛对象；
+    - 陆地面若完整包住另一块水面（≥100 m²），它是陆块
+      本体（公园包住园内湖），不是岛，不作岛候选。
+    sand/marsh 不作岛候选：两者与水面的重叠另有专门口径
+    （潮滩下延/沼泽岸侧裁，见 organize 沙面段）。返回新
+    areas（水面被挖洞者替换，其余原样），失败原样返回。"""
+    try:
+        land_pts = _land_rep_points(areas)
+        water_subs = []
+        for _wi, (k, p) in enumerate(areas):
+            if k != "water":
+                continue
+            for q in (list(p.geoms) if isinstance(p, MultiPolygon)
+                      else [p]):
+                if q.is_valid and not q.is_empty:
+                    water_subs.append((_wi, q))
+        if not water_subs:
+            return areas
+        land_subs = []
+        for k, p in areas:
+            if k in ("water", "sand", "marsh"):
+                continue
+            for q in (list(p.geoms) if isinstance(p, MultiPolygon)
+                      else [p]):
+                if q.is_valid and not q.is_empty and q.area >= 1.0:
+                    land_subs.append(q)
+        # 陆块守卫：包住别的水面的陆地面不是岛
+        def _is_landmass(q):
+            for _wi2, w2 in water_subs:
+                if w2.area >= 100.0 and q.contains(
+                        w2.representative_point()) \
+                        and q.intersection(w2).area >= 0.95 * w2.area:
+                    return True
+            return False
+
+        cut_by_idx = {}
+        for wi, w in water_subs:
+            if w.area > 0.05 * frame_area:
+                _n_in = sum(1 for pt in land_pts if w.contains(pt))
+                if _n_in > 30:
+                    continue        # 假海候选：不挖岛
+            for q in land_subs:
+                try:
+                    if q.area > 0.5 * w.area:
+                        continue
+                    if not w.contains(q.representative_point()):
+                        continue
+                    if q.intersection(w).area < 0.9 * q.area:
+                        continue
+                    if _is_landmass(q):
+                        continue
+                    cut_by_idx.setdefault(wi, []).append(q)
+                except Exception:
+                    continue
+        if not cut_by_idx:
+            return areas
+        from shapely.ops import unary_union as _uu
+        out = []
+        for wi, (k, p) in enumerate(areas):
+            if k != "water" or wi not in cut_by_idx:
+                out.append((k, p))
+                continue
+            try:
+                c = p.difference(_uu(cut_by_idx[wi]))
+                if not c.is_valid:
+                    c = c.buffer(0)
+                if c.is_empty:
+                    out.append((k, p))   # 挖空属异常：保留原面
+                else:
+                    out.append((k, c))
+            except Exception:
+                out.append((k, p))
+        return out
+    except Exception:
+        return areas
+
+
+def _ring_polygon(coords):
+    """闭合/近闭合折线 → 面（近闭合者补首点闭合）；无效返回 None。"""
+    try:
+        cs = list(coords)
+        if len(cs) < 4:
+            return None
+        if cs[0] != cs[-1]:
+            cs = cs + [cs[0]]
+        p = Polygon(cs)
+        if not p.is_valid:
+            p = p.buffer(0)
+        return p if (p is not None and not p.is_empty) else None
+    except Exception:
+        return None
+
+
+def _track_annulus(coords, width_m=7.0):
+    """跑道环带面（v6.39 §三）：闭合环 → 外环与内缩环之间的
+    环带。环按外缘解释：内环 = 外面内缩 width_m（标准跑道
+    带宽 5–9 m，Camosun 双环实测 5–6.5 m，取 7 m）。内缩
+    后面积不足外面 25%（细长/小环不合外缘解释）时改按中
+    线解释：外扩/内缩各半宽。再失败返回 None（调用方回
+    退普通线画法）。"""
+    p = _ring_polygon(coords)
+    if p is None or p.area < 100.0:
+        return None
+    try:
+        inner = p.buffer(-width_m)
+        if inner is not None and inner.is_valid \
+                and not inner.is_empty \
+                and inner.area >= 0.25 * p.area:
+            ann = p.difference(inner)
+            return ann if ann.is_valid and not ann.is_empty else None
+        outer = p.buffer(width_m / 2.0)
+        inner2 = p.buffer(-width_m / 2.0)
+        if inner2 is None or inner2.is_empty or not inner2.is_valid:
+            return None
+        ann = outer.difference(inner2)
+        return ann if ann.is_valid and not ann.is_empty else None
+    except Exception:
+        return None
+
+
 def classify_area(tags):
     """返回地物类别名（颜色在渲染时按风格调色板决定）。"""
     nat = tags.get("natural", "")
@@ -957,6 +1324,10 @@ def classify_area(tags):
         return "water"
     if nat == "wetland":
         return "marsh"              # 沼泽（ISOM：浅蓝底 + 蓝线纹）
+    if lu == "construction":
+        # 施工地（v6.39 §五）：独立类别，渲染紫斜纹 + 细紫
+        # 边（临时禁区），永不实心紫（见 _is_oob 换根说明）。
+        return "construction"
     # 高尔夫球场细分（golf=*）：球道 = 开阔地，沙坑 = 沙地；
     # 果岭/发球台已在 organize 阶段按禁区收走（v6.24），到
     # 不了这里（此处保留 open 仅作未闭合等异常情形的回退）；
@@ -990,22 +1361,69 @@ def classify_area(tags):
         return "orchard"
     if le in ("park", "common", "garden") or lu in ("recreation_ground", "cemetery"):
         return "park"
+    if le == "track":
+        # 跑道关系面（v6.39 §三）：multipolygon 的内外环经
+        # _relation_polygon 挖洞后即环带本体，按 track 类
+        # 落图（碎石/土色带面＋黑边，见 draw_map）。way 形
+        # 式的 track 在 organize 另行拦截成环带，不走这里。
+        return "track"
     if le == "pitch":
         # 球场优先于建成区口径（v6.27 加固）：pitch 要素若
         # 同时挂了 amenity=school / landuse=education（学校
-        # 操场常见），旧顺序会先命中 paved 画成米色硬地；
-        # 球场本体按开阔地（草坪黄）画，学校其余地面另有
-        # 要素承担。
+        # 操场常见），旧顺序会先命中 paved 画成米色硬地。
+        # v6.39 §五 surface 分流（候选 A）：此前 classify 对
+        # pitch 一律返回 "open"、surface 完全未参与——BCCH
+        # 拆解所称「分流已生效」实测只是其草地球场恰与 open
+        # 同色、沥青/碎石场并无分流（Central Park 沥青网球
+        # 场被平涂 401 即此根）。现按整场 surface 标签分流，
+        # 整场标签必须被尊重（Trout Lake 棒球内场整场
+        # fine_gravel 不得平涂 401）：
+        #   沥青/混凝土/铺装类 → paved（501 铺装面）
+        #   沙 / 红土(clay)    → sand
+        #   碎石类             → scree（209 碎石面，本引擎
+        #                        既有碎石类别，非 sand 近亲色）
+        #   草/人工草/无标签/其他 → open（401）
+        _surf = str(tags.get("surface") or "").strip().lower()
+        if _surf in ("asphalt", "concrete", "concrete:plates",
+                     "concrete:lanes", "paved", "paving_stones",
+                     "sett", "cobblestone", "unhewn_cobblestone",
+                     "bricks", "brick", "metal", "wood", "tiles",
+                     "tartan", "rubber", "acrylic"):
+            return "paved"
+        if _surf in ("sand", "clay"):
+            return "sand"
+        if _surf in ("gravel", "fine_gravel", "pebblestone",
+                     "compacted", "crushed_limestone", "rock",
+                     "woodchips", "dirt", "earth", "ground",
+                     "mud", "unpaved"):
+            return "scree"
         return "open"
     if lu == "residential":
         # 住宅用地独立成类（v6.33，Grousewoods 盲考）：短距离
         # 式样下是禁入私有地（ISSprOM 520），不能与可通行的
         # 铺装地混同；林地式样仍作建成区底色（调色板同 paved）。
         return "residential"
-    if lu in ("commercial", "retail", "industrial", "education",
-              "institutional", "civic_admin", "religious", "parking") \
-            or tags.get("amenity") in ("parking", "university", "school",
+    if lu == "flowerbed" or le == "flowerbed":
+        # 花坛/花箱（v6.36，E1）：独立成类——禁入处理（紫）
+        # ＋硬边成线（渲染端描黑边），不再无声消失（UBC 红
+        # 圈实测旧版整类漏画）。须在下方 paved 分支之前判。
+        return "flowerbed"
+    if lu in ("education", "institutional") \
+            or tags.get("amenity") in ("university", "school",
                                        "hospital", "college"):
+        # 校园/机构用地（v6.36，漏林修复）：amenity=university
+        # 这类「容器型用地」不是铺装面——UBC 校园面达 2.65
+        # km²，旧版归 paved 后果有三：①被用作冠层掩膜，面内
+        # 真实林地的林冠面被整片剔除（East Mall 林块漏画的
+        # 直接原因）；②公园让位时把面内公园减掉、自身以大
+        # 面优先序压在小地物上，整块呈空白米色；③面内单株
+        # 树按 paved 规则被拦。改判 campus：底色与 paved 同
+        # （无覆盖处仍读作建成区地面），但只作背景层（画在
+        # 冠层之下）、不进冠层掩膜、不参与公园让位减法。
+        return "campus"
+    if lu in ("commercial", "retail", "industrial",
+              "civic_admin", "religious", "parking") \
+            or tags.get("amenity") in ("parking",):
         return "paved"
     if nat in ("beach", "sand"):
         return "sand"
@@ -1063,13 +1481,29 @@ ROAD_STYLE = {
     "living_street": (4.0, 2.6, "#000000", "#E8E8E8", None),
     "pedestrian": (4.0, 2.6, "#000000", "#E8E8E8", None),
     "track": (2.4, 1.5, "#7A4E22", "#D9B98A", None),
-    "path": (0.5, 0.5, "#000000", "#000000", (2.8, 1.4)),
-    "footway": (0.7, 0.7, "#000000", "#000000", (5.7, 1.4)),
-    "cycleway": (0.7, 0.7, "#000000", "#000000", (5.7, 1.4)),
-    "bridleway": (0.7, 0.7, "#000000", "#000000", (5.7, 1.4)),
-    "steps": (0.7, 0.7, "#000000", "#000000", (1.6, 1.6)),
+    # v6.36（P1）：path/footway/cycleway/bridleway 的回退线型
+    # 改实线——505 本就是实线符号，旧版一律虚线是先验错误
+    # （有六级定级时走 LEVEL_STYLE，本表只作未定级回退）。
+    "path": (0.5, 0.5, "#000000", "#000000", None),
+    "footway": (0.7, 0.7, "#000000", "#000000", None),
+    "cycleway": (0.7, 0.7, "#000000", "#000000", None),
+    "bridleway": (0.7, 0.7, "#000000", "#000000", None),
+    # steps 不再走线型表：v6.36 起由 draw_map 的 532 专用
+    # 绘制（双边线＋横杠、真实宽度）接管，旧 (1.6, 1.6) 粗
+    # 虚线（红圈实测呈黑色斜叉、非标准符号）已废除。
 }
 PATH_CLASSES = {"path", "footway", "cycleway", "bridleway", "track", "steps"}
+
+# 车行道类别默认地面宽（米，v6.36 真宽带口径）：width 标签
+# 缺失时（覆盖率约 0.2%）按类别典型路宽出真宽带，总宽下限
+# 0.58 mm 纸面（ISOM 502 口径）。建模默认值、非实测——
+# 审计表注明。
+ROAD_GROUND_W_M = {"motorway": 11.0, "trunk": 11.0,
+                   "primary": 8.5, "secondary": 7.5,
+                   "tertiary": 6.5, "residential": 5.5,
+                   "unclassified": 5.5, "service": 3.5,
+                   "living_street": 5.0, "pedestrian": 4.0,
+                   "track": 3.0}
 
 # 六级分类线型（v6.20）：定级规则在 generalisation.
 # classify_road_level；这里只定图面表达，全部取 ISOM/
@@ -1079,7 +1513,7 @@ PATH_CLASSES = {"path", "footway", "cycleway", "bridleway", "track", "steps"}
 # 按 highway 分型的 502/503/504 道路符号）。
 LEVEL_STYLE = {
     2: (2.6, 1.8, "#000000", "#FFFFFF", None),          # ②宽阔步道：窄车道式（ISOM 504 系）
-    3: (0.75, 0.75, "#000000", "#000000", (5.7, 1.4)),   # ③普通小径（ISOM 505 虚线）
+    3: (0.75, 0.75, "#000000", "#000000", None),         # ③标准步道（ISSprOM 505 实线；v6.36 翻转——旧注「505 虚线」系误标，505 本为实线）
     4: (0.6, 0.6, "#000000", "#000000", (2.4, 1.7)),     # ④不明显小径（ISOM 506 细虚线）
     5: (0.6, 0.6, "#7F7F7F", "#7F7F7F", (2.4, 1.7)),     # ⑤可能无法通行：灰色 506 式虚线
     6: (0.6, 0.6, "#000000", "#000000", (0.8, 1.8)),     # ⑥疑似路径：点线（最弱表达）
@@ -1121,8 +1555,12 @@ def organize(elements, proj, half_w, half_h):
     golf_pending = []        # 待判定的果岭/发球台 (poly, tags)
     relations = []           # multipolygon 关系（大湖/河面/整片林地等）
     coast_segs = []          # 海岸线分段（经纬度），稍后推导海面
+    track_lines = []         # leisure=track 线（v6.39）：环→环带面，开放线→道路
+    bare_rings = []          # 无标签闭合/近闭合环（v6.39）：尾部几何识别（双环→跑道、单环→轮廓＋计数）
     pool_polys = []          # 泳池面 (poly, coords)：成片判定后统一分类
     points = []              # 点地物 (x, y, kind)：tree/bench/drinking_water
+    parking_omitted = {"parking_space": 0, "parking_aisle": 0}
+    drinking_water_n = 0     # 饮水点省略计数（v6.39 §七：不上图面）
     path_lines = []          # 用于找检查点候选（小径/步道折线）
     feature_pts = []         # (x, y, 说明)
     vertex_count = {}
@@ -1154,7 +1592,11 @@ def organize(elements, proj, half_w, half_h):
                 points.append((x, y, "bench"))
                 feature_pts.append((x, y, "长凳"))
             elif tags.get("amenity") == "drinking_water":
-                points.append((x, y, "drinking_water"))
+                # 饮水点不上图面（v6.39 §七，Downtown D6）：低
+                # 参照价值点，显著性过滤——从绘制集（points）
+                # 剔除，只保留 feature_pts 候选与省略计数（有据
+                # 省略，日志计数在 main）。旧版蓝点自创字形废除。
+                drinking_water_n += 1
                 feature_pts.append((x, y, "饮水点"))
             elif tags.get("natural") == "spring":
                 points.append((x, y, "spring"))
@@ -1221,15 +1663,49 @@ def organize(elements, proj, half_w, half_h):
         if tags.get("aerialway"):
             aerialways.append(coords)
             continue
+        if tags.get("leisure") == "track":
+            # 跑道（v6.39 §三）：旧抓取菜单漏 leisure=track
+            # （BCIT way 73770073），分类也无此入口。收集后
+            # 在尾部统一处理：闭合/近闭合环→环带面，开放线
+            # →按 highway=track 同口径进道路（普通小径画法）。
+            track_lines.append(coords)
+            continue
+        if tags.get("amenity") == "parking_space":
+            # 逐车位不落图（v6.39 §五，停车场口径）：全量抓
+            # 取后 amenity=parking_space 的逐车位 way 会进来
+            # （BCIT 实测 599 个）——分类层在此过滤、有据省
+            # 略并计数，不在 draw 层硬删；停车场本体
+            # （amenity=parking 面）照旧走 paved 铺装底，隔离
+            # 带等独立面照常绘制。
+            parking_omitted["parking_space"] += 1
+            continue
+        if tags.get("service") == "parking_aisle" \
+                or tags.get("highway") == "parking_aisle":
+            # 车道线不落图（同上）：parking_aisle 现以
+            # highway=service + service=parking_aisle 进来
+            # （BCIT 91 段），旧版当普通服务路逐条画线。
+            parking_omitted["parking_aisle"] += 1
+            continue
         if "building" in tags:
             if closed:
                 poly = Polygon(coords)
-                buildings.append(poly)
-                cen = poly.centroid
-                for vx, vy in coords[:-1]:
-                    ns = "北" if vy >= cen.y else "南"
-                    ew = "东" if vx >= cen.x else "西"
-                    feature_pts.append((vx, vy, f"建筑{ns}{ew}角"))
+                if tags.get("man_made") == "storage_tank" \
+                        or tags.get("building") == "storage_tank":
+                    # 储罐不作建筑（v6.39 §八）：圆罐旧版进
+                    # buildings 后被填成黑圆盘；改走
+                    # storage_tank 类——灰色轮廓、不填黑。
+                    _add_area("storage_tank", poly, tags)
+                elif tags.get("building") == "roof":
+                    # 只有屋顶不是建筑（v6.39 §八，QE 凉棚）：
+                    # 分流为浅灰轮廓类 roof，不填建筑色。
+                    _add_area("roof", poly, tags)
+                else:
+                    buildings.append(poly)
+                    cen = poly.centroid
+                    for vx, vy in coords[:-1]:
+                        ns = "北" if vy >= cen.y else "南"
+                        ew = "东" if vx >= cen.x else "西"
+                        feature_pts.append((vx, vy, f"建筑{ns}{ew}角"))
             continue
         if closed and tags.get("leisure") == "swimming_pool":
             # 泳池优先于禁区判定：后院池多带 access=private，会被
@@ -1242,7 +1718,9 @@ def organize(elements, proj, half_w, half_h):
         if closed and tags.get("leisure") == "golf_course":
             # 球场范围面：本身不着色（场内地物各自绘制），
             # 只登记为 v6.28 果岭/发球台禁区判定的容器。
-            golf_course_polys.append(Polygon(coords))
+            # v6.40 起容器连标签登记（球场类型分流要用
+            # golf:course / access / 面积，见尾部判定）。
+            golf_course_polys.append((Polygon(coords), tags))
             continue
         if closed and tags.get("golf") in ("green", "tee"):
             # 果岭/发球台禁区判定（v6.24 立规、v6.28 收口）：
@@ -1290,6 +1768,18 @@ def organize(elements, proj, half_w, half_h):
                 for vx, vy in coords[::3]:
                     feature_pts.append((vx, vy, "水边"))
             continue
+        if tags.get("man_made") == "cutline":
+            # 林间通道/作业痕迹（ISOM 508，v6.37）：无清晰
+            # 可跑小径的线状痕迹，进道路记录走 508 符号。
+            roads.append(("cutline", coords))
+            road_meta.append({
+                "highway": "cutline", "weak": False,
+                "surface": None, "width": None,
+                "trail_visibility": None, "access": None,
+                "tracktype": None, "sac_scale": None,
+                "disused": None, "abandoned": None,
+                "bridge": None, "name": tags.get("name")})
+            continue
         if tags.get("railway"):
             railways.append(coords)
             continue
@@ -1322,7 +1812,11 @@ def organize(elements, proj, half_w, half_h):
                 "tracktype": tags.get("tracktype"),
                 "sac_scale": tags.get("sac_scale"),
                 "disused": tags.get("disused"),
-                "abandoned": tags.get("abandoned")})
+                "abandoned": tags.get("abandoned"),
+                # v6.37 双轴记录补字段：桥梁（连接语法判桥）
+                # 与名称（命名路线 = 明显程度证据）
+                "bridge": tags.get("bridge"),
+                "name": tags.get("name")})
             if tags.get("bridge") in ("yes", "viaduct"):
                 bridges.append(coords)
             if hw in PATH_CLASSES:
@@ -1333,10 +1827,36 @@ def organize(elements, proj, half_w, half_h):
             continue
         if tags.get("waterway"):
             _interm = tags.get("intermittent") == "yes" or "seasonal" in tags
-            waters_line.append((coords, _interm))
+            # v6.34 水系分级（审计 R23）：间歇/季节性 → 306；
+            # river 或 width 标签 ≥2 m → 304；其余（stream/
+            # ditch/drain/canal 无宽可考）→ 305 保守小级。
+            # 旧版不分级、渲染一律 0.56 mm 粗线（规范小水道
+            # 0.18–0.21 mm 的约 3 倍），小水沟画成大河。
+            _ww = tags.get("waterway")
+            _wval = None
+            if tags.get("width"):
+                try:
+                    _wval = float(str(tags["width"]).split()[0]
+                                  .replace(",", "."))
+                except Exception:
+                    _wval = None
+            if _interm:
+                _wcls = "306"
+            elif _ww == "river" or (_wval is not None and _wval >= 2.0):
+                _wcls = "304"
+            else:
+                _wcls = "305"
+            waters_line.append((coords, _interm, _wcls))
             continue
         if tags.get("barrier"):
             barriers.append((tags.get("barrier"), coords))
+            continue
+        if not tags and len(coords) >= 4 and \
+                math.dist(coords[0], coords[-1]) <= 15.0:
+            # 无标签闭合/近闭合环（v6.39 §三）：全量抓取后
+            # 才可见（Camosun 跑道双环即此类）。不在此处定
+            # 性——尾部与关系面/建筑去重后做几何识别。
+            bare_rings.append(coords)
     # 多边形关系：大湖、河面、整片林地/公园在 OSM 里常以 multipolygon 关系存储，
     # 只读 way 会整片漏掉（例如 Deer Lake 湖面）
     for rel in relations:
@@ -1344,20 +1864,27 @@ def organize(elements, proj, half_w, half_h):
             # 建筑也可以是 multipolygon 关系（带庭院/洞的综合体）
             poly = _relation_polygon(rel, proj)
             if poly is not None:
-                subs = list(poly.geoms) if isinstance(poly, MultiPolygon) \
-                    else [poly]
-                for sp in subs:
-                    buildings.append(sp)
-                    cen = sp.centroid
-                    for vx, vy in list(sp.exterior.coords)[:-1]:
-                        ns = "北" if vy >= cen.y else "南"
-                        ew = "东" if vx >= cen.x else "西"
-                        feature_pts.append((vx, vy, f"建筑{ns}{ew}角"))
+                _rt = rel.get("tags", {})
+                if _rt.get("man_made") == "storage_tank" \
+                        or _rt.get("building") == "storage_tank":
+                    _add_area("storage_tank", poly, _rt)
+                elif _rt.get("building") == "roof":
+                    _add_area("roof", poly, _rt)
+                else:
+                    subs = list(poly.geoms) if isinstance(poly, MultiPolygon) \
+                        else [poly]
+                    for sp in subs:
+                        buildings.append(sp)
+                        cen = sp.centroid
+                        for vx, vy in list(sp.exterior.coords)[:-1]:
+                            ns = "北" if vy >= cen.y else "南"
+                            ew = "东" if vx >= cen.x else "西"
+                            feature_pts.append((vx, vy, f"建筑{ns}{ew}角"))
             continue
         if rel.get("tags", {}).get("leisure") == "golf_course":
             poly = _relation_polygon(rel, proj)
             if poly is not None:
-                golf_course_polys.append(poly)
+                golf_course_polys.append((poly, rel.get("tags", {})))
             continue
         if _is_oob(rel.get("tags", {})):
             poly = _relation_polygon(rel, proj)
@@ -1470,9 +1997,104 @@ def organize(elements, proj, half_w, half_h):
             area_meta = _fixed_meta
     except Exception:
         pass
+    # 跑道环带 + 无标签环识别（v6.39 §三）
+    track_annuli = 0
+    unidentified_rings = []
+    try:
+        # 开放 track 线（非环）→ 道路（highway=track 同口径）
+        for _tc in track_lines:
+            _gap = math.dist(_tc[0], _tc[-1]) if len(_tc) >= 2 else 999.0
+            if len(_tc) >= 4 and _gap <= 15.0:
+                _ring = _tc if _gap == 0.0 else _tc + [_tc[0]]
+                _ann = _track_annulus(_ring)
+                if _ann is not None:
+                    _add_area("track", _ann)
+                    track_annuli += 1
+                    continue
+            roads.append(("track", _tc))
+            road_meta.append({
+                "highway": "track", "weak": False,
+                "surface": None, "width": None,
+                "trail_visibility": None, "access": None,
+                "tracktype": None, "sac_scale": None,
+                "disused": None, "abandoned": None,
+                "bridge": None, "name": None})
+            path_lines.append(_tc)
+        # 无标签环：先剔除与既有面/建筑几乎重合者（多边形
+        # 关系的成员 way 在全量抓取下会以无标签环再出现一
+        # 次，不能重复识别），再做同心双环配对。
+        _kept_rings = []
+        for _bc in bare_rings:
+            _bp = _ring_polygon(_bc)
+            if _bp is None or _bp.area < 20.0:
+                continue
+            _dup = False
+            for _k2, _p2 in areas:
+                _subs2 = list(_p2.geoms) \
+                    if isinstance(_p2, MultiPolygon) else [_p2]
+                for _q2 in _subs2:
+                    if _q2.is_valid and not _q2.is_empty and \
+                            abs(_q2.area - _bp.area) <= 0.05 * _bp.area \
+                            and _bp.intersection(_q2).area \
+                            >= 0.95 * _bp.area:
+                        _dup = True
+                        break
+                if _dup:
+                    break
+            if not _dup:
+                for _b2 in buildings:
+                    if abs(_b2.area - _bp.area) <= 0.05 * _bp.area \
+                            and _bp.intersection(_b2).area \
+                            >= 0.95 * _bp.area:
+                        _dup = True
+                        break
+            if not _dup:
+                _kept_rings.append((_bc, _bp))
+        _used = [False] * len(_kept_rings)
+        for _i, (_bc, _bp) in enumerate(_kept_rings):
+            if _used[_i]:
+                continue
+            _partner = None
+            for _j, (_bc2, _bp2) in enumerate(_kept_rings):
+                if _j == _i or _used[_j]:
+                    continue
+                _small, _big = (_bp, _bp2) if _bp.area <= _bp2.area \
+                    else (_bp2, _bp)
+                _ratio = _small.area / _big.area
+                if not (0.55 <= _ratio <= 0.97):
+                    continue
+                if _big.intersection(_small).area < 0.95 * _small.area:
+                    continue
+                if _small.centroid.distance(_big.centroid) \
+                        > max(25.0, 0.15 * math.sqrt(_big.area)):
+                    continue
+                _partner = _j
+                break
+            if _partner is not None:
+                _small, _big = (_bp, _kept_rings[_partner][1]) \
+                    if _bp.area <= _kept_rings[_partner][1].area \
+                    else (_kept_rings[_partner][1], _bp)
+                _ann = _big.difference(_small)
+                if _ann.is_valid and not _ann.is_empty:
+                    _add_area("track", _ann)
+                    track_annuli += 1
+                    _used[_i] = _used[_partner] = True
+                    continue
+            unidentified_rings.append(_bc if _bc[0] == _bc[-1]
+                                      else _bc + [_bc[0]])
+            _used[_i] = True
+    except Exception:
+        pass
+    # 水面内岛落陆面（v6.39 §二）：岛面从水面填充中挖除，
+    # 岛按自身类别落色（判据与挖除见 _island_cut_areas）。
+    # 须在沙面段之后：沙滩/沼泽的贴岸处理先行，岛屿挖除只
+    # 动完全落在水面内的陆地面。area_meta 与 areas 不再同
+    # 步增删（只替换水面几何），平行关系不变。
+    areas = _island_cut_areas(areas, 4 * half_w * half_h)
     # 小径与溪流交汇处（经典检查点特征）
     try:
-        _wlines = [LineString(w) for w, _i in waters_line if len(w) >= 2]
+        _wlines = [LineString(w) for w, _i, _c in waters_line
+                   if len(w) >= 2]
         for _pl in path_lines:
             _ls = LineString(_pl)
             for _wl in _wlines:
@@ -1524,7 +2146,7 @@ def organize(elements, proj, half_w, half_h):
                   for seg in _clip(cs)]
         roads = [(h, seg) for h, seg, _m in _rclip]
         road_meta = [_m for _h, _s, _m in _rclip]
-        waters_line = [(seg, i) for cs, i in waters_line
+        waters_line = [(seg, i, c) for cs, i, c in waters_line
                        for seg in _clip(cs)]
         barriers = [(k, seg) for k, cs in barriers for seg in _clip(cs)]
         railways = [seg for cs in railways for seg in _clip(cs)]
@@ -1534,25 +2156,130 @@ def organize(elements, proj, half_w, half_h):
         bridges = [seg for cs in bridges for seg in _clip(cs)]
     except Exception:
         pass
-    # 果岭/发球台判定收尾（v6.28）：在球场容器内、或自身带
-    # access=no/private 的 → 禁区；其余（市政小球场的散落
-    # 果岭）→ 开阔地。关系型球场在关系分支里同样登记。
+    # 果岭/发球台判定收尾（v6.28；v6.40 球场类型分流）：
+    # 自身带 access=no/private → 禁区（不变）。在容器内则
+    # 按球场类型分流：pitch_and_putt（golf:course 标签）或
+    # 市政小球场（容器无 access 限制且面积 <15 ha）→ 果岭/
+    # 发球台按开阔地画、不判紫、不逐斑（QE Pitch & Putt
+    # 实测：way 37393626 容器 7.1 ha、内 32 个果岭/发球台
+    # 旧版全判实心紫、成图同区为开阔地——v6.39 全量抓取把
+    # 容器抓进来后 v6.28 的前提失效、误判复活）；正规球场
+    # （UBC 大学球场型）维持禁区。其余（无容器）→ 开阔地。
+    _golf_small = _golf_big = 0
     for _gp, _gt in golf_pending:
-        _inside = any(cp.contains(_gp.representative_point())
-                      for cp in golf_course_polys)
-        if _inside or _gt.get("access") in ("no", "private"):
+        _cont = None
+        for _cp, _ct in golf_course_polys:
+            if _cp.contains(_gp.representative_point()):
+                _cont = (_cp, _ct)
+                break
+        if _gt.get("access") in ("no", "private"):
             oob.append(_gp)
+        elif _cont is not None:
+            _cp, _ct = _cont
+            _small = _ct.get("golf:course") == "pitch_and_putt" \
+                or (_ct.get("access") not in ("no", "private")
+                    and _cp.area < 150000.0)
+            if _small:
+                _golf_small += 1
+                _add_area("open", _gp, _gt)
+            else:
+                _golf_big += 1
+                oob.append(_gp)
         else:
             _add_area("open", _gp, _gt)
-    # 独立树抽稀（v6.28）：OSM 的 natural=tree 逐棵入库，
-    # 公园里成百上千（Trout Lake 实测 724 棵），逐棵画圈
-    # 满图噪声。GVOC 成品图只标显著树——按 8 m 最小间距
-    # 贪心保留（成行行道树保留行列印象，密簇只留疏格）。
+    if _golf_small:
+        print(f"  综合：小球场（pitch-and-putt/市政）果岭发球台 "
+              f"{_golf_small} 个按开阔地绘制、不判禁入紫（v6.40）")
+    # 广场/球场合并（v6.39 §五）：相接/重叠的同类铺装面
+    # （paved）在落图前并成一个面——广场被 OSM 切成多块时
+    # 逐块画会在块间留下假缝（QE 山顶、BCCH 前庭）；球场
+    # 按 surface 分流后落入 paved/sand/scree 三类，相接的
+    # 同类球场面同理由此合并（Central Park 12 片沥青网球
+    # 场旧版逐片黄矩形，现并成铺装块，只剩围栏线分隔——
+    # 围栏走 barriers 独立层、不受合并影响）。合并只动几
+    # 何并集（unary_union 的连通分量），不改类别；间隙不
+    # 相接的面不会被并。原面计数记入 area_merge_stats，
+    # 由 main 打印。area_meta 与 areas 平行：合并分量取
+    # 组内最大面的 meta。
+    area_merge_stats = {}
+    try:
+        for _mk in ("paved", "sand", "scree"):
+            _idxs = [i for i, (k, _p) in enumerate(areas)
+                     if k == _mk]
+            if len(_idxs) < 2:
+                continue
+            _polys = [areas[i][1] for i in _idxs]
+            _uni = unary_union(_polys)
+            if _uni is None or _uni.is_empty:
+                continue
+            _comps = list(_uni.geoms) if hasattr(_uni, "geoms") \
+                else [_uni]
+            _comps = [c for c in _comps
+                      if c.geom_type in ("Polygon", "MultiPolygon")
+                      and not c.is_empty]
+            if len(_comps) >= len(_polys):
+                continue
+            _new_areas, _new_meta = [], []
+            _used = [False] * len(areas)
+            for i in _idxs:
+                _used[i] = True
+            for i, ((k, p), m) in enumerate(zip(areas, area_meta)):
+                if not _used[i]:
+                    _new_areas.append((k, p))
+                    _new_meta.append(m)
+            for _c in _comps:
+                _best_i, _best_a = None, -1.0
+                for _j, _p in enumerate(_polys):
+                    try:
+                        _ov = _p.intersection(_c).area
+                    except Exception:
+                        _ov = 0.0
+                    if _ov > _best_a:
+                        _best_a, _best_i = _ov, _j
+                _new_areas.append((_mk, _c))
+                _new_meta.append(
+                    area_meta[_idxs[_best_i]]
+                    if _best_i is not None else None)
+            areas, area_meta = _new_areas, _new_meta
+            area_merge_stats[_mk] = (len(_polys), len(_comps))
+    except Exception:
+        area_merge_stats = {}
+    # 独立树抽稀（v6.28；v6.36 改参照价值口径）：OSM 的
+    # natural=tree 逐棵入库，公园里成百上千（Trout Lake
+    # 实测 724 棵），逐棵画圈满图噪声。旧法一律按 8 m 间距
+    # 贪心——孤立显著树也可能被邻近杂树挤掉，而参照价值恰
+    # 在孤立（Lijian 2026-11-16 判据：留舍看参照物特征是
+    # 否明显）。新法：25 m 内无同类的孤立树无条件保留；其
+    # 余仍按 8 m 最小间距贪心（成行行道树保留行列印象，
+    # 密簇只留疏格，最终选画与点屏在主程序端完成）。
     if points:
+        _tree_pts = [(_px, _py) for _px, _py, _pk in points
+                     if _pk == "tree"]
+        _iso_grid = {}
+        for _tx, _ty in _tree_pts:
+            _iso_grid.setdefault(
+                (int(_tx // 25), int(_ty // 25)), []).append((_tx, _ty))
+
+        def _isolated(_tx, _ty):
+            _c = (int(_tx // 25), int(_ty // 25))
+            for _di in (-1, 0, 1):
+                for _dj in (-1, 0, 1):
+                    for _qx, _qy in _iso_grid.get(
+                            (_c[0] + _di, _c[1] + _dj), ()):
+                        if (_qx, _qy) != (_tx, _ty) and \
+                                (_tx - _qx) ** 2 + (_ty - _qy) ** 2 < 625:
+                            return False
+            return True
+
         _kept, _cells = [], {}
         for _px, _py, _pk in points:
             if _pk != "tree":
                 _kept.append((_px, _py, _pk))
+                continue
+            if _isolated(_px, _py):
+                _kept.append((_px, _py, _pk))
+                _cells.setdefault(
+                    (int(_px // 8), int(_py // 8)), []).append((_px, _py))
                 continue
             _cell = (int(_px // 8), int(_py // 8))
             _hit = False
@@ -1570,12 +2297,23 @@ def organize(elements, proj, half_w, half_h):
             if not _hit:
                 _kept.append((_px, _py, _pk))
                 _cells.setdefault(_cell, []).append((_px, _py))
+            else:
+                # v6.40（撒点废止令，Lijian 2026-11-17）：
+                # 疏化掉的成簇树不再消失——降为 tree_dot
+                # 真位置点（渲染端按 417 小圈/点画在原位），
+                # 密度即真实分布；不再有任何规则网格撒点。
+                _kept.append((_px, _py, "tree_dot"))
         points = _kept
     return (areas, buildings, roads, waters_line, barriers, feature_pts,
             points, railways, powerlines, cliffs, bridges, peaks,
             oob, aerialways,
             {"area_meta": area_meta, "road_meta": road_meta,
-             "suspect_areas": suspect_areas, "labels": labels})
+             "suspect_areas": suspect_areas, "labels": labels,
+             "unidentified_rings": unidentified_rings,
+             "track_annuli": track_annuli,
+             "parking_omitted": parking_omitted,
+             "drinking_water_omitted": drinking_water_n,
+             "area_merge_stats": area_merge_stats})
 
 
 # ---------------- 自动路线生成 ----------------
@@ -1853,6 +2591,47 @@ def _chaikin(coords, iters=2):
     return pts
 
 
+def _chaikin_capped(coords, max_drift_m=0.5, iters=2):
+    """漂移受限平滑（v6.39 §四）：Chaikin 切角在稀疏节点弯路
+    上实测漂移达 9.81–10.75 m（BCCH/Trout Lake），路形失真。
+    本函数先做常规 _chaikin，再逐点量测到**原折线**的距离
+    （坐标为投影地面米，见 Projector），超 max_drift_m 的点
+    沿「该点→原线最近点」方向按比例拉回至恰达上限——拉回
+    后每点漂移 ≤ 上限由构造保证。端点漂移恒 0、不动。计
+    算失败回退原线（不平滑也不失真）。仅用于道路绘制调用
+    点；面环（_chaikin_ring）与等高线平滑不走这里。"""
+    orig = [tuple(p) for p in coords]
+    if len(orig) < 3:
+        return orig
+    try:
+        sm = _chaikin(orig, iters)
+        segs = [(a, b) for a, b in zip(orig, orig[1:])
+                if math.dist(a, b) > 0]
+        if not segs:
+            return orig
+        out = []
+        for px, py in sm:
+            best_d, best_q = None, None
+            for (ax_, ay_), (bx_, by_) in segs:
+                vx, vy = bx_ - ax_, by_ - ay_
+                L2 = vx * vx + vy * vy
+                t = 0.0 if L2 == 0 else max(
+                    0.0, min(1.0, ((px - ax_) * vx + (py - ay_) * vy) / L2))
+                qx, qy = ax_ + t * vx, ay_ + t * vy
+                d = math.hypot(px - qx, py - qy)
+                if best_d is None or d < best_d:
+                    best_d, best_q = d, (qx, qy)
+            if best_d is not None and best_d > max_drift_m:
+                r = max_drift_m / best_d
+                out.append((best_q[0] + (px - best_q[0]) * r,
+                            best_q[1] + (py - best_q[1]) * r))
+            else:
+                out.append((px, py))
+        return out
+    except Exception:
+        return orig
+
+
 def _chaikin_ring(coords, iters=2):
     """闭合环平滑（用于面状地物边界）。"""
     pts = [tuple(p) for p in coords]
@@ -2062,14 +2841,28 @@ def _draw_finch_emblem(fig):
 
 
 
-def _draw_cliff(ax, coords, mm):
-    """悬崖一条线：黑线 + 下坡侧（行进方向右侧）齿线。"""
+def _draw_cliff(ax, coords, mm, main_lw=1.0, teeth_lw=0.34,
+                teeth_step=0.5, teeth_len=0.6, color="black"):
+    """悬崖一条线：黑线 + 下坡侧（行进方向右侧）齿线。
+
+    v6.34（审计 R40）：齿距/齿宽/主线宽由调用方按 ISOM/
+    ISSprOM 201 规范纸面值折算传入（main_lw/teeth_lw 为磅，
+    teeth_step/teeth_len 为纸面 mm，已含比例尺因子 sf）：
+    ISOM 主线 0.35 mm、齿 0.12 mm @0.5 mm CC；ISSprOM 主线
+    0.50 mm、齿 0.18 mm @0.75 mm CC。旧版齿距恒 3.5 mm，
+    为规范的 5–7 倍，崖面读作稀梳。v6.39：齿长由 1.1 mm
+    收到规范下限 0.6 mm——主线/齿宽/齿距此前已是规范值，
+    唯齿长近下限两倍，QE 采石场崖线呈「黑毛毛虫」（成图
+    为细线疏齿、克制）；0.6 mm 与既有规范常量同量级。
+    v6.36：加 color 参数——土坎（ISOM 104）同构但用棕
+    色，调用方定向后复用本函数（齿恒在行进方向右侧 =
+    下坡侧）。"""
     if len(coords) < 2:
         return
     xs, ys = zip(*coords)
-    ax.plot(xs, ys, color="black", lw=1.5, zorder=5,
+    ax.plot(xs, ys, color=color, lw=main_lw, zorder=5,
             solid_capstyle="round")
-    acc, nxt = 0.0, 3.5 * mm
+    acc, nxt = 0.0, teeth_step * mm
     for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
         seg = math.dist((x1, y1), (x2, y2))
         if seg == 0:
@@ -2078,12 +2871,82 @@ def _draw_cliff(ax, coords, mm):
         d = nxt - acc
         while d < seg:
             cx_, cy_ = x1 + ux * d, y1 + uy * d
-            ax.plot([cx_, cx_ + uy * 1.1 * mm],
-                    [cy_, cy_ - ux * 1.1 * mm],
-                    color="black", lw=0.7, zorder=5)
-            d += 3.5 * mm
+            ax.plot([cx_, cx_ + uy * teeth_len * mm],
+                    [cy_, cy_ - ux * teeth_len * mm],
+                    color=color, lw=teeth_lw, zorder=5)
+            d += teeth_step * mm
         nxt = acc + d   # 相位必须随段推进，否则 d 变负、齿线反向喷满图面
         acc += seg
+
+
+def _draw_steps(ax, coords, mm, width_m, edge_lw, rung_lw):
+    """台阶 ISSprOM 532（v6.36，S1）：双边线 + 横杠、真实宽度成带。
+
+    旧画法 (1.6, 1.6) 粗虚线在图面呈黑色斜叉一片（UBC 红圈
+    实测），不是任何标准符号，废除。宽度：OSM width 标签
+    （主程序经 road_widths 传入）优先，无标签默认 2.5 m；
+    纸面窄于 0.5 mm 时按 0.5 mm 兜底（最小可读宽）。横杠
+    间距约 0.5 mm 纸面（踏步示意，非逐级实测）。
+    """
+    if len(coords) < 2:
+        return
+    try:
+        ls = LineString(coords)
+        if ls.length < 0.5:
+            return
+        w = max(width_m or 2.5, 0.5 * mm)
+        half = w / 2.0
+        for _side in (1, -1):
+            _off = ls.offset_curve(_side * half)
+            _geoms = list(_off.geoms) if hasattr(_off, "geoms") \
+                else [_off]
+            for _g in _geoms:
+                if len(_g.coords) >= 2:
+                    ox, oy = zip(*_g.coords)
+                    ax.plot(ox, oy, color="black", lw=edge_lw,
+                            zorder=5, solid_capstyle="round")
+        _step = 0.5 * mm
+        _d = _step * 0.5
+        while _d < ls.length:
+            _p = ls.interpolate(_d)
+            _p2 = ls.interpolate(min(_d + 0.01, ls.length))
+            _ux, _uy = _p2.x - _p.x, _p2.y - _p.y
+            _n = math.hypot(_ux, _uy)
+            if _n > 0:
+                _nx, _ny = -_uy / _n, _ux / _n
+                ax.plot([_p.x - _nx * half, _p.x + _nx * half],
+                        [_p.y - _ny * half, _p.y + _ny * half],
+                        color="black", lw=rung_lw, zorder=5)
+            _d += _step
+    except Exception:
+        # 几何异常回退：至少画一条中心实线，不让台阶无声消失
+        xs, ys = zip(*coords)
+        ax.plot(xs, ys, color="black", lw=edge_lw, zorder=5)
+
+
+def _hscreen_segments(poly, spacing_g):
+    """水平线网屏（ISOM 407/409：横线纹、朝北向）的线段表。
+
+    在 poly 包围盒内按 spacing_g（地面米）生成等距水平线，
+    逐线与多边形求交裁切，返回可绘线段（坐标列表）。线距
+    由调用方按规范纸面 CC 值 × sf × mm 折算——matplotlib
+    原生 hatch 给不出精确 mm 线距，故不用 hatch。"""
+    from shapely.geometry import LineString as _LSeg
+    minx, miny, maxx, maxy = poly.bounds
+    segs = []
+    y = math.floor(miny / spacing_g) * spacing_g
+    while y <= maxy:
+        try:
+            inter = _LSeg([(minx - 1.0, y), (maxx + 1.0, y)]).intersection(poly)
+        except Exception:
+            inter = None
+        if inter is not None and not inter.is_empty:
+            parts = list(inter.geoms) if hasattr(inter, "geoms") else [inter]
+            for g in parts:
+                if g.geom_type == "LineString" and len(g.coords) >= 2:
+                    segs.append(list(g.coords))
+        y += spacing_g
+    return segs
 
 
 def building_draw_parts(poly):
@@ -2136,6 +2999,44 @@ def classify_building_fills(buildings):
     return counts
 
 
+def _fill_patch(p, facecolor, zorder, edgecolor="none", lw=0.0,
+                hatch=None, alpha=None):
+    """面填充 patch：带孔多边形走复合路径保孔（外环 CCW＋
+    内环 CW、非零环绕，与水面/跑道环带、禁区同范式）；
+    无孔时退化为普通外环填充，行为与旧版一致。
+
+    v6.41（渲染/指派一致性审计定位）：只按外环实心填充
+    会丢弃孔洞——栅格面化的主导等级面（外环包全框、带
+    上百孔的「矩阵面」）一画，孔内先画的异级斑块整片被
+    洗成矩阵色（McCartney 实测 405→406 盖印 44 ha）。
+    一切实心/纹理填充统一走本函数，孔内底图自然露底。"""
+    kw = dict(facecolor=facecolor, edgecolor=edgecolor,
+              zorder=zorder)
+    if lw:
+        kw["lw"] = lw
+    if hatch:
+        kw["hatch"] = hatch
+    if alpha is not None:
+        kw["alpha"] = alpha
+    if len(p.interiors) == 0:
+        return MplPolygon(np.asarray(p.exterior.coords),
+                          closed=True, **kw)
+    from matplotlib.path import Path as _MplPathF
+    from matplotlib.patches import PathPatch as _PathPatchF
+    from shapely.ops import orient as _orientF
+    _op = _orientF(p, sign=1.0)
+    _verts, _codes = [], []
+    for _ring in [_op.exterior, *_op.interiors]:
+        _rc = list(_ring.coords)
+        if len(_rc) < 3:
+            continue
+        _verts.extend(_rc)
+        _codes.extend([_MplPathF.MOVETO]
+                      + [_MplPathF.LINETO] * (len(_rc) - 2)
+                      + [_MplPathF.CLOSEPOLY])
+    return _PathPatchF(_MplPathF(_verts, _codes), **kw)
+
+
 def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
              areas, buildings, roads, waters_line, barriers,
              elev, interval, course, codes, total_len, climb, points, style,
@@ -2143,23 +3044,74 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
              cliffs=(), bridges=(), peaks=(), elev_source="srtm",
              canopy=(), oob=(), aerialways=(),
              mode="normal", score_total=None, time_limit=None,
-             decl_deg=0.0, north_color="#E30613", north_lw=0.45,
+             decl_deg=0.0, north_color="#009EE0", north_lw=0.34,
              north_spacing=None, contour_pack=None, road_levels=None,
-             labels=()):
+             labels=(), road_widths=None, banks=(), road_plans=None,
+             landforms=(), unidentified_rings=(), forbidden_roads=(),
+             body_only=False):
     has_course = course is not None
     start, controls, finish = course if has_course else (None, [], None)
     pal = PALETTES[style]
     mm = scale / 1000.0                    # 图上 1mm 对应的地面米数
+    # ---- v6.34 符号尺寸比例尺机制（审计 R57，系统性总根源）----
+    # ISOM 尺寸定于 1:15000、ISSprOM 定于 1:4000（各符号的
+    # 「基准尺寸」）；放大比例尺时符号须等比放大（ISOM
+    # §2.9.1：1:10000 放大 150%），小于基准比例尺时不缩小
+    # （可读性下限，与路线符号 enl 的地面恒定口径有别：
+    # 地图符号以纸面可读为准）。旧版全部符号为纸面恒定磅值，
+    # 1:10000 林地图与短距离图的等高线等系统性偏细约 1/3。
+    # sf 作用于纸面定义的符号：等高线 101/102/103、水系线
+    # 304/305/306、悬崖 201、石块 204、高程点 603、植被
+    # 网屏 402/407/409 的线距与线宽。地面真宽类（道路
+    # 502/503，审计 R29）不走此机制，另行处理。
+    _REF_SCALE = 4000 if style == "sprint" else 15000
+    sf = max(1.0, _REF_SCALE / scale)
+    MMPT = 2.83465                         # 1 mm = 2.83465 pt
+
+    def _lw(mm_paper):
+        """基准比例尺纸面 mm → 本图线宽磅值。"""
+        return mm_paper * sf * MMPT
+    # 等高线基准尺寸（mm @基准比例尺）与 103 虚线型式
+    if style == "sprint":
+        _c101, _c102, _c103 = 0.21, 0.30, 0.15
+        _c103_dash = (3.0, 0.3)            # ISSprOM 103
+    else:
+        _c101, _c102, _c103 = 0.14, 0.25, 0.10
+        _c103_dash = (2.0, 0.2)            # ISOM 103
     # 幅面由「范围 × 比例尺」推导（v6.9 用户规则：选定范围整片按
     # 选定比例尺出图，不缩范围、不改比例尺，纸张随之变大；
     # 边距与侧栏宽保持 A4 版式数值，范围恰为 A4 时与旧版完全一致）
     map_w_mm = 2 * half_w * 1000.0 / scale
     map_h_mm = 2 * half_h * 1000.0 / scale
-    fig_w_mm = 8 + map_w_mm + 5 + 70 + 6
-    fig_h_mm = 12 + map_h_mm + 18
-    fig = plt.figure(figsize=(fig_w_mm / 25.4, fig_h_mm / 25.4), dpi=300)
-    ax = fig.add_axes([8 / fig_w_mm, 12 / fig_h_mm,
-                       map_w_mm / fig_w_mm, map_h_mm / fig_h_mm])
+    # v6.40 版式（Lijian 2026-11-17 评审）：地图主体优先——
+    # 取消整高右侧栏（70 mm × 全高，信息块只占顶部约 22 mm、
+    # 其余全是空白），家具压成顶部紧凑信息带（17 mm）＋底
+    # 部页脚一行；图纸按地图幅面＋紧凑边距排版（左 8 /
+    # 右 6 / 底 10 / 顶 5 mm），消除大面积上下留白。图纸尺
+    # 寸随幅面走，真实比例尺不变（不许为填页改比例尺）。
+    # 只出图体模式（编辑器链路，v6.41+）：编辑器第一站生成的
+    # 底图只作稿纸底衬，标题/比例尺条/页脚由编辑器稿纸统一
+    # 出一套——图体模式下图纸恰等于地图幅面、无任何家具
+    # （顶部信息带、图内比例尺条、页脚文字全省），磁北线与
+    # 指北标属图体保留。独立版默认关、行为不变。
+    if body_only:
+        fig_w_mm = map_w_mm
+        fig_h_mm = map_h_mm
+    else:
+        fig_w_mm = 8 + map_w_mm + 6
+        fig_h_mm = 10 + map_h_mm + 17 + 5
+    _pf = _paper_fit(fig_w_mm, fig_h_mm)
+    print(f"  图纸：{fig_w_mm:.0f}×{fig_h_mm:.0f} mm"
+          f"（最小标准纸 {_pf[0]}{_pf[1]}向；图纸随图幅、"
+          "比例尺不变）")
+    # v6.36：出图 DPI 300 → 600（用户队列）——细线（505/532/
+    # 点屏）在 300 dpi 下发虚，600 与印刷端一致。
+    fig = plt.figure(figsize=(fig_w_mm / 25.4, fig_h_mm / 25.4), dpi=600)
+    if body_only:
+        ax = fig.add_axes([0, 0, 1, 1])
+    else:
+        ax = fig.add_axes([8 / fig_w_mm, 10 / fig_h_mm,
+                           map_w_mm / fig_w_mm, map_h_mm / fig_h_mm])
     ax.set_xlim(-half_w, half_w)
     ax.set_ylim(-half_h, half_h)
     ax.set_aspect("equal")
@@ -2175,9 +3127,14 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     # 并集裁切再填充（见 _sea_fill_map）。此前填充用原始水面，
     # 水层 z=1 又在林地/冠层之上，假海整框闭合时整片陆地被
     # 刷成水蓝（Stanley 二轮拆解 2026-11-12）。
-    _sea_fill = _sea_fill_map(areas, 4 * half_w * half_h)
+    _sea_fill = _sea_fill_map(
+        areas, 4 * half_w * half_h,
+        frame_poly=Polygon([(-half_w, -half_h), (half_w, -half_h),
+                            (half_w, half_h), (-half_w, half_h)]))
     # 冠层植被背景层（HRDEM DSM−DTM 推算的林相分级）：只作底子，
     # OSM 已测绘的植被/土地面画在它上面、以 OSM 为准。
+    # v6.41：填充走 _fill_patch 复合路径保孔——带孔的矩阵面
+    # 不再把孔内先画的异级冠层面整片盖印（审计定位）。
     # 先按水面裁切：冠层是栅格块拼面，不裁会在海岸线/湖岸以
     # 方块切进水里（UBC 对照图实测，v6.17）；陆侧边缘仍保留
     # v6.13 的平滑轮廓，裁口沿岸线走。
@@ -2192,28 +3149,39 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
         polys = list(poly.geoms) if isinstance(poly, MultiPolygon) else [poly]
         for p in polys:
             if p.is_valid and not p.is_empty:
-                ax.add_patch(MplPolygon(np.asarray(p.exterior.coords),
-                                        closed=True, facecolor=pal[kind],
-                                        edgecolor="none", zorder=0.5))
+                ax.add_patch(_fill_patch(p, pal[kind], 0.5))
                 if kind in ("under_slow", "under_fight"):
-                    # 灌木层符号（ISOM 407/409）：底色上加绿色竖纹，
-                    # 式样同森林禁区竖纹的画法（ hatch + 同色收口线 ）
-                    ax.add_patch(MplPolygon(
-                        np.asarray(p.exterior.coords), closed=True,
-                        facecolor="none", edgecolor="#009444", lw=0.4,
-                        hatch="||||||", zorder=0.55))
-                    ax.add_patch(MplPolygon(
-                        np.asarray(p.exterior.coords), closed=True,
-                        facecolor="none", edgecolor="#009444", lw=0.6,
-                        alpha=0.65, zorder=0.55))
+                    # 灌木层符号（ISOM 407/409）：底色上加绿色
+                    # **横线**纹（朝北向）。v6.34（审计 R13/
+                    # R14）：旧版为竖纹 hatch、方向反了且线距
+                    # 不受控；规范 407 线 0.12 mm @0.84 mm CC、
+                    # 409 线 0.14 mm @0.42 mm CC（409 底色为
+                    # 406 浅绿，即调色板 under_fight）。线段按
+                    # 规范线距实算裁切（_hscreen_segments）。
+                    from matplotlib.collections import \
+                        LineCollection as _LC
+                    _scr_cc, _scr_lw = (0.84, 0.12) \
+                        if kind == "under_slow" else (0.42, 0.14)
+                    _segs = _hscreen_segments(p, _scr_cc * sf * mm)
+                    if _segs:
+                        ax.add_collection(_LC(
+                            _segs, colors="#3DFF17",
+                            linewidths=_lw(_scr_lw), zorder=0.55))
+                    for _ring in [p.exterior, *p.interiors]:
+                        ax.add_patch(MplPolygon(
+                            np.asarray(_ring.coords), closed=True,
+                            facecolor="none", edgecolor="#3DFF17",
+                            lw=0.6, alpha=0.65, zorder=0.55))
 
     # 土地覆盖（大块先画）。未标密度的 OSM 林地（405 白）先画到冠层
     # 层之下：这类面只说明"有林"，疏密以冠层分级为准，否则整片白会
     # 把冠层绿全盖掉（BC 山区的大 wood 关系面实测达数十 km²）；其余
-    # 土地覆盖照旧画在冠层之上、以 OSM 测绘为准。
+    # 土地覆盖照旧画在冠层之上、以 OSM 测绘为准。v6.36：campus
+    # （校园/机构容器用地）同入下层——它只是底色背景，面内的
+    # 冠层、公园、球场等一律以各自图层为准（漏林修复）。
     for _under in (True, False):
         for kind, poly in sorted(areas, key=lambda a: -a[1].area):
-            if (kind == "forest") != _under:
+            if (kind in ("forest", "campus")) != _under:
                 continue
             polys = list(poly.geoms) if isinstance(poly, MultiPolygon) \
                 else [poly]
@@ -2223,11 +3191,84 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                         if kind == "water" else [p]
                     for _rp in _draw:
                         if _rp.is_valid and not _rp.is_empty:
-                            ax.add_patch(MplPolygon(
-                                np.asarray(_rp.exterior.coords),
-                                closed=True, facecolor=pal[kind],
-                                edgecolor="none",
-                                zorder=0.4 if _under else 1))
+                            if kind in ("water", "track") \
+                                    and len(_rp.interiors) > 0:
+                                # 复合路径填充（v6.39）：水面内
+                                # 岛（内环）与跑道环带（内环）必
+                                # 须露底——只描外环的 MplPolygon
+                                # 会把洞填满（吞岛/跑道内场被盖
+                                # 的渲染根）。外环 CCW＋内环 CW
+                                # 非零环绕（同禁区画法）。
+                                from matplotlib.path import \
+                                    Path as _MplPathW
+                                from matplotlib.patches import \
+                                    PathPatch as _PathPatchW
+                                from shapely.ops import \
+                                    orient as _orientW
+                                _op = _orientW(_rp, sign=1.0)
+                                _verts, _codes = [], []
+                                for _ring in [_op.exterior,
+                                              *_op.interiors]:
+                                    _rc = list(_ring.coords)
+                                    _verts.extend(_rc)
+                                    _codes.extend(
+                                        [_MplPathW.MOVETO]
+                                        + [_MplPathW.LINETO]
+                                        * (len(_rc) - 2)
+                                        + [_MplPathW.CLOSEPOLY])
+                                ax.add_patch(_PathPatchW(
+                                    _MplPathW(_verts, _codes),
+                                    facecolor=pal[kind],
+                                    edgecolor="none",
+                                    zorder=0.4 if _under else 1))
+                            elif kind == "construction":
+                                # 施工面（v6.39 §五）：紫色斜纹
+                                # （参照本图既有 hatch 画法——森
+                                # 林式禁区 709 的 PathPatch hatch
+                                # 与沼泽 hatch 同族）+ 细紫边，
+                                # 无实心填充：底为图面白，斜纹
+                                # 色由 edgecolor 承载（matplotlib
+                                # hatch 口径），第二块无纹 patch
+                                # 只收边线。
+                                ax.add_patch(MplPolygon(
+                                    np.asarray(_rp.exterior.coords),
+                                    closed=True, facecolor="none",
+                                    edgecolor=C_COURSE,
+                                    lw=_lw(0.12), hatch="///",
+                                    zorder=0.4 if _under else 1))
+                                ax.add_patch(MplPolygon(
+                                    np.asarray(_rp.exterior.coords),
+                                    closed=True, facecolor="none",
+                                    edgecolor=C_COURSE,
+                                    lw=_lw(0.18),
+                                    zorder=1.01))
+                            elif kind == "storage_tank":
+                                # 储罐（v6.39 §八）：灰色轮廓，
+                                # 不填黑圆盘、不填色。
+                                ax.add_patch(MplPolygon(
+                                    np.asarray(_rp.exterior.coords),
+                                    closed=True, facecolor="none",
+                                    edgecolor="#808080",
+                                    lw=_lw(0.18),
+                                    zorder=0.4 if _under else 1))
+                            elif kind == "roof":
+                                # 屋顶/凉棚（v6.39 §八）：浅灰
+                                # 面 + 灰轮廓，不作建筑深色。
+                                ax.add_patch(MplPolygon(
+                                    np.asarray(_rp.exterior.coords),
+                                    closed=True, facecolor=pal[kind],
+                                    edgecolor="#808080",
+                                    lw=_lw(0.1),
+                                    zorder=0.4 if _under else 1))
+                            else:
+                                # v6.41：默认实心填充同走复合
+                                # 路径保孔（areas 侧植被面带孔
+                                # 时的潜伏同类盖印一并消除；
+                                # 水面/跑道分支已有保孔范式，
+                                # 不动）。
+                                ax.add_patch(_fill_patch(
+                                    _rp, pal[kind],
+                                    0.4 if _under else 1))
                             if kind == "residential" and style == "sprint":
                                 # 禁入面收口（v6.33）：与 sprint 禁区
                                 # 同系的细紫边，压在填充之上、道路
@@ -2237,6 +3278,16 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     closed=True, facecolor="none",
                                     edgecolor=C_COURSE, lw=0.6,
                                     zorder=1.01))
+                            if kind == "flowerbed":
+                                # 花坛硬边（v6.36，E1）：禁入紫
+                                # 填充之上描黑细边成线——花坛是
+                                # 硬质边界地物，无边则读作普通
+                                # 紫区斑块。
+                                ax.add_patch(MplPolygon(
+                                    np.asarray(_rp.exterior.coords),
+                                    closed=True, facecolor="none",
+                                    edgecolor="black",
+                                    lw=_lw(0.1), zorder=1.01))
     # 地物边界：植被界为点线（ISOM），水岸为细线——图面立刻"收口"
     # 水岸线只描「全部水面并集」的轮廓：逐个水面描边时，重叠的
     # 大水面（如海湾 natural=water 面与自建海面）的内边界会以
@@ -2266,7 +3317,19 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                 continue
             ring = _chaikin_ring(list(p.exterior.coords))
             rx, ry = zip(*ring)
-            if kind == "marsh":
+            if kind == "track":
+                # 跑道环带（v6.39 §三）：内外黑边线收口（外环
+                # 在此描，内环逐个描），带面填充在面层已按复
+                # 合路径露底内场。不走 Chaikin 环平滑：环带宽
+                # 度即数据，不再二次变形。
+                _trx, _try = zip(*list(p.exterior.coords))
+                ax.plot(_trx, _try, color="black", lw=0.7, zorder=2,
+                        solid_capstyle="round")
+                for _iring in p.interiors:
+                    _irx, _iry = zip(*list(_iring.coords))
+                    ax.plot(_irx, _iry, color="black", lw=0.7,
+                            zorder=2, solid_capstyle="round")
+            elif kind == "marsh":
                 ax.plot(rx, ry, color=pal["water"], lw=0.6, alpha=0.55,
                         zorder=2, linestyle=(0, (0.4, 1.8)),
                         solid_capstyle="round")
@@ -2274,6 +3337,14 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                           "open", "park", "sand", "orchard"):
                 ax.plot(rx, ry, color="#40642F", lw=0.7, alpha=0.5, zorder=2,
                         linestyle=(0, (0.4, 1.8)), solid_capstyle="round")
+    # 未识别闭合环（v6.39 §三）：无标签单环无法定性，但不许
+    # 静默丢弃——画细灰轮廓留痕，计数在运行日志（organize
+    # 识别、main 打印）。地物本体待实勘/后续识别定性。
+    for _ur in unidentified_rings or ():
+        if len(_ur) >= 2:
+            _ux, _uy = zip(*_ur)
+            ax.plot(_ux, _uy, color="#555555", lw=0.5, zorder=2,
+                    solid_capstyle="round", solid_joinstyle="round")
     # 点屏避让（v6.23，Orienteering Mappers Int.「椅子帖」共识
     # 借鉴）：散树/果园点屏不得压住等高线与点状地物——布点前
     # 建避让索引：等高线按 ≤0.6mm 间距加密登记（避让半径
@@ -2327,37 +3398,15 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
             for x, y in dots:
                 ax.add_patch(Circle((x, y), 0.55 * mm, facecolor="#3E7A34",
                                     edgecolor="none", zorder=2, alpha=0.85))
-    # 疏林点阵（ISOM/ISSprOM 402：开阔地散布树木 → 底色上加绿色圆点网屏，
-    # 参照 GVOC 成品图画法；已有独立树符号处不加点，避免双重表达）
-    _tree_xy = [(x, y) for x, y, k in points if k == "tree"]
-    for kind, poly in areas:
-        if kind not in ("park", "open"):
-            continue
-        polys = list(poly.geoms) if isinstance(poly, MultiPolygon) else [poly]
-        for p in polys:
-            if not p.is_valid or p.is_empty:
-                continue
-            if kind == "open":
-                inside = sum(1 for (tx, ty) in _tree_xy
-                             if p.contains(Point(tx, ty)))
-                if inside < 3:
-                    continue
-            step = 4.2 * mm
-            minx, miny, maxx, maxy = p.bounds
-            dots = []
-            for gx in np.arange(minx, maxx, step):
-                for gy in np.arange(miny, maxy, step):
-                    if not p.contains(Point(gx, gy)):
-                        continue
-                    if _dot_blocked(gx, gy):
-                        continue
-                    dots.append((gx, gy))
-            if len(dots) > 5000:
-                dots = dots[:: int(np.ceil(len(dots) / 5000))]
-            for (gx, gy) in dots:
-                ax.add_patch(Circle((gx, gy), 0.42 * mm, facecolor="none",
-                                    edgecolor="#3E7A34", lw=0.5, zorder=2,
-                                    alpha=0.8))
+    # 疏林 402（v6.40 撒点废止令，Lijian 2026-11-17 定规）：
+    # 旧版在 park/open 面上按 0.75 mm CC 规则网格匀撒绿点
+    # （park 面无树证据门槛，QE 框实测 ≈380 点/ha、与真树
+    # ≈4.3 棵/ha 差一至两个数量级）——冠层撒点不代表疏密/
+    # 通过率，无意义，生成路径关停。402 只留底色；散树一律
+    # 按真实位置画（points 的 tree / tree_dot，见点地物段：
+    # 数据源 OSM natural=tree 等真实树位，无树位数据处不画
+    # 点）。符号本身保留：有真实疏树证据的面由其真位置点
+    # 自然成屏，疏密即真实分布。
     # 沼泽纹理（ISOM 307/308：浅蓝底上加蓝色横线纹）
     for kind, poly in areas:
         if kind != "marsh":
@@ -2365,10 +3414,9 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
         polys = list(poly.geoms) if isinstance(poly, MultiPolygon) else [poly]
         for p in polys:
             if p.is_valid and not p.is_empty:
-                ax.add_patch(MplPolygon(
-                    np.asarray(p.exterior.coords), closed=True,
-                    facecolor="none", edgecolor=pal["water"], lw=0.3,
-                    hatch="--", zorder=2))
+                ax.add_patch(_fill_patch(
+                    p, "none", 2, edgecolor=pal["water"], lw=0.3,
+                    hatch="--"))
     # 禁区（画法按图种分，v6.17 Lijian 定）：
     # 短距离 ISSprOM：实心浅紫填充——对照 GVOC UBC 成品图采样
     # 定值 #D191FF，细紫轮廓收口；森林 ISOM：紫色竖条纹——对照
@@ -2396,7 +3444,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
             _path = _MplPath(_verts, _codes)
             if style == "sprint":
                 ax.add_patch(_PathPatch(
-                    _path, facecolor="#D191FF",
+                    _path, facecolor="#A659C0",
                     edgecolor=C_COURSE, lw=0.8, zorder=2.6))
             else:
                 ax.add_patch(_PathPatch(
@@ -2409,13 +3457,34 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                     np.asarray(_p.exterior.coords),
                     closed=True, facecolor="none",
                     edgecolor="#CC00FF", lw=1.0, zorder=2.6))
-    # 水系线（间断性水道按 ISOM 用虚线）
-    for coords, _interm in waters_line:
+    # 水系线（v6.34 分级，审计 R23/R24）：304 宽水道
+    # 0.30 mm；305 小水道林地 0.18 / 短距离 0.21 mm；306
+    # 间歇水道同 305 线宽、虚线型式按规范（ISOM dash
+    # 1.25 / gap 0.25 mm；ISSprOM 1.87 / 0.37 mm）。线宽
+    # 与虚线均为基准比例尺纸面值 × sf。旧版一律 lw=1.6 pt
+    # = 0.56 mm，不分河溪沟。
+    _w305 = 0.21 if style == "sprint" else 0.18
+    _w306_dash = (1.87, 0.37) if style == "sprint" else (1.25, 0.25)
+    # 间歇溪可读性（v6.40，Camosun 复拆 §7）：306 在绿底
+    # 上细蓝虚线近乎消失——sprint/公园框线宽 0.21 → 0.25
+    # mm、色随 301 纯青（调色板 water 已换 #00FFFF），虚
+    # 线语法（dash 型式）不变。
+    for coords, _interm, _wcls in waters_line:
         xs, ys = zip(*_chaikin(coords))
-        kw = dict(color=pal["water"], lw=1.6, zorder=2,
+        kw = dict(color=pal["water"], zorder=2,
                   solid_capstyle="round")
-        if _interm:
-            kw["linestyle"] = (0, (5, 2.5))
+        if _wcls == "304":
+            kw["lw"] = _lw(0.30)
+        elif _wcls == "306":
+            kw["lw"] = _lw(0.25 if style == "sprint" else _w305)
+            # 虚线序值同 103 口径折算（matplotlib 序列乘线宽）；
+            # butt 端帽：round 端帽会把 dash 拉长 lw、gap 缩短
+            # lw，印出的型式偏离规范值（v6.34 实测修正）
+            kw["linestyle"] = (0, (_w306_dash[0] / _w305,
+                                   _w306_dash[1] / _w305))
+            kw["dash_capstyle"] = "butt"
+        else:
+            kw["lw"] = _lw(_w305)
         ax.plot(xs, ys, **kw)
     # 等高线 + 计曲线高程注记
     def _seg_len(_cs):
@@ -2434,15 +3503,25 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
         for _lv, _coords in contour_pack["lines"]:
             _idx = int(round(_lv / interval)) % 5 == 0
             ax.plot([p[0] for p in _coords], [p[1] for p in _coords],
-                    color=C_CONTOUR, lw=0.7 if _idx else 0.4,
+                    color=C_CONTOUR,
+                    lw=_lw(_c102 if _idx else _c101),
                     zorder=3, solid_capstyle="round",
                     solid_joinstyle="round")
         # 辅助等高线（v6.26，ISOM 103）：半距虚线，只在缓
-        # 坡整线间距过宽处补形（筛选在综合阶段完成）
+        # 坡整线间距过宽处补形（筛选在综合阶段完成）。
+        # v6.34（审计 R6）：线宽与虚线型式按规范——ISOM
+        # 0.10 mm、dash 2.0 / gap 0.2 mm；ISSprOM 0.15 mm、
+        # dash 3.0 / gap 0.3 mm（× sf）。注意 matplotlib 的
+        # 虚线序列会再乘以线宽（磅）：序值须按「目标 mm ÷
+        # 线宽 mm」折算（sf 约掉），否则实际 dash 只有名义
+        # 值的 lw 倍——旧版 (5,3) @lw0.35 实测 dash 仅
+        # 0.68 mm、近点线，根源在此。
         for _coords in contour_pack.get("form_lines") or []:
             ax.plot([p[0] for p in _coords], [p[1] for p in _coords],
-                    color=C_CONTOUR, lw=0.35, zorder=3,
-                    linestyle=(0, (5, 3)), dash_capstyle="round",
+                    color=C_CONTOUR, lw=_lw(_c103), zorder=3,
+                    linestyle=(0, (_c103_dash[0] / _c103,
+                                   _c103_dash[1] / _c103)),
+                    dash_capstyle="butt",
                     solid_joinstyle="round")
         for _lv, _coords in _sorted:
             if int(round(_lv / interval)) % 5 != 0:
@@ -2492,7 +3571,8 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
             except Exception:
                 pass
         cs = ax.contour(xs, ys, grid, levels=levels, colors=[C_CONTOUR],
-                        linewidths=[0.7 if int(round(l / interval)) % 5 == 0 else 0.4
+                        linewidths=[_lw(_c102) if int(round(l / interval)) % 5 == 0
+                                    else _lw(_c101)
                                     for l in levels], zorder=3)
         idx_levels = [l for l in levels if int(round(l / interval)) % 5 == 0]
         try:
@@ -2500,39 +3580,147 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                       colors=[C_CONTOUR])
         except Exception:
             pass
-    # 道路与小径（先套边后路面）；v6.20：六级分类线型——
-    # ①级沿用 ROAD_STYLE 按 highway 分型，②–⑥级用
-    # LEVEL_STYLE 覆盖（定级在综合阶段完成，见
-    # generalisation.classify_road_level）。
-    _lv_list = road_levels if road_levels is not None \
-        else [None] * len(roads)
+    # 道路与小径（先套边后路面）；v6.37：双轴符号 + 绘制
+    # 计划（generalisation.build_road_records 定符号，
+    # analyse_road_network 定连接语法）——虚线相位（清晰
+    # 路口接合 / 不明显路口错开 / 小桥一划居中）与无桥过
+    # 溪断点全在综合阶段定案，这里只按计划绘制。两套符
+    # 号系统（ISOM / ISSprOM）参数表在 generalisation.
+    # ROAD_DASH / ROAD_BAND_EDGE，严格分开、不混用。
+    # road_plans 缺失时按 road_levels 旧口径临时组装计划
+    # （兼容旧调用，符号为近似回退）。
+    import generalisation as _gen_r
+    if road_plans is None:
+        _sym_fb = {"forest": {1: "503", 2: "504", 3: "505",
+                              4: "506", 5: "506", 6: "507"},
+                   "sprint": {1: "501", 2: "505", 3: "505",
+                              4: "506", 5: "507", 6: "507"}}
+        road_plans = []
+        for (_hw, _cs), _lv, _wid in zip(
+                roads, road_levels or [None] * len(roads),
+                road_widths or [None] * len(roads)):
+            road_plans.append({
+                "symbol": "532" if _hw == "steps"
+                          else _sym_fb[style].get(_lv, "505"),
+                "pieces": [_cs], "offsets": None,
+                "hw": _hw,
+                "width_m": _wid})
+    _DASH = _gen_r.ROAD_DASH[style]
+    _LINEW = _gen_r.ROAD_LINE_W[style]
+    _BAND_EDGE = _gen_r.ROAD_BAND_EDGE[style]
+    _BAND_MIN = _gen_r.ROAD_BAND_MIN[style]
+    # 502 填充 = 50% 棕（ISOM 口径的半调棕）
+    _FILL_502 = "#E8A774"
+
+    # 501 带宽下限按路级分档（v6.40，道路专研 R1；纸面
+    # mm @1:4000，换算到本图比例尺）：真宽换算常把住宅路/
+    # 步道压到 0.6–0.8 mm 细带（QE 环路 4 m 路只剩 0.8 mm、
+    # 读感像直路即此），成图主路带 3.0–3.4 mm、步道带
+    # ≈1.3 mm。只抬符号带宽、不动几何（形状一致口径）。
+    _BAND_FLOOR_501 = {"motorway": 3.0, "trunk": 3.0,
+                       "primary": 2.8, "secondary": 2.4,
+                       "tertiary": 2.0, "residential": 1.6,
+                       "unclassified": 1.6, "living_street": 1.5,
+                       "service": 1.2, "pedestrian": 1.3,
+                       "footway": 1.3, "path": 1.3,
+                       "cycleway": 1.3, "track": 1.2}
+
+    def _band_geom(plan):
+        """成带符号 → (总宽 pt, 填充宽 pt, 填充色)。总宽 =
+        地面宽换算纸面，下限为规范最小符号宽度（×sf）。"""
+        sym = plan["symbol"]
+        _gw = plan.get("width_m") or 3.0
+        _tot_mm = max(_gw / mm, _BAND_MIN[sym] * sf)
+        if style == "sprint" and sym == "501":
+            _fl = _BAND_FLOOR_501.get(plan.get("hw") or "")
+            if _fl:
+                _tot_mm = max(_tot_mm, _fl * 4000.0 / scale)
+        _edge_pt = _lw(_BAND_EDGE[sym])
+        _tot_pt = _tot_mm * MMPT
+        _fill_pt = max(_tot_pt - 2 * _edge_pt, 0.3 * MMPT)
+        if style == "forest":
+            _fc = _FILL_502
+        elif sym == "501":
+            _fc = pal["paved"]
+        else:
+            _fc = pal["road_fill"]
+        return _tot_pt, _fill_pt, _fc
+
     for passes in (0, 1):
-        for (hw, coords), _lv in zip(roads, _lv_list):
-            st = LEVEL_STYLE.get(_lv) if _lv and _lv >= 2 \
-                else ROAD_STYLE.get(hw)
-            if not st:
+        for (hw, coords), plan in zip(roads, road_plans):
+            sym = plan["symbol"]
+            if sym == "532":
+                # 台阶 532 专用绘制（双边线+横杠成带）
+                if passes == 1:
+                    for _pc in plan["pieces"]:
+                        if len(_pc) >= 2:
+                            _draw_steps(ax, _pc, mm,
+                                        plan.get("width_m"),
+                                        _lw(0.15), _lw(0.12))
                 continue
-            casing_w, fill_w, casing_c, fill_c, dash = st
-            if style == "sprint" and fill_c == "#FFFFFF":
-                fill_c = pal["road_fill"]     # 短距离图：铺装面浅棕
-            xs, ys = zip(*_chaikin(coords))
-            if passes == 0 and casing_w > fill_w:
-                ax.plot(xs, ys, color=casing_c, lw=casing_w, zorder=4,
-                        solid_capstyle="round", solid_joinstyle="round")
-            elif passes == 1:
-                kw = dict(color=fill_c, lw=fill_w, zorder=5,
-                          solid_capstyle="round", solid_joinstyle="round")
-                _dash = None if (style == "sprint" and hw == "footway"
-                                 and _lv in (None, 1, 3)) \
-                    else dash      # ISSprOM 人行路为实线
-                if _dash:
-                    kw["linestyle"] = (0, _dash)
+            if sym in _BAND_EDGE:
+                _tot_pt, _fill_pt, _fill_c = _band_geom(plan)
+                for _pc in plan["pieces"]:
+                    if len(_pc) < 2:
+                        continue
+                    xs, ys = zip(*_chaikin_capped(_pc))
+                    if passes == 0:
+                        ax.plot(xs, ys, color="black",
+                                lw=_tot_pt, zorder=4,
+                                solid_capstyle="round",
+                                solid_joinstyle="round")
+                    else:
+                        ax.plot(xs, ys, color=_fill_c,
+                                lw=_fill_pt, zorder=5,
+                                solid_capstyle="round",
+                                solid_joinstyle="round")
+                continue
+            if passes == 0:
+                continue
+            # 线状符号：503 实线 / 504/505/506/507/508 虚线
+            # 族。虚线序列按「目标 mm ÷ 线宽 mm」折算
+            # （matplotlib 序列乘线宽，v6.34 实测口径）；
+            # 相位偏移由绘制计划给出（lw 单位）：清晰路口
+            # 划段居中于交点、不明显路口间隔居中于交点、
+            # 小桥一划居中跨水。虚线用 butt 端帽，相位所见
+            # 即所测（round 端帽会把划段拉长半线宽）。
+            if sym in _DASH:
+                _lw_mm, _seq_mm = _DASH[sym]
+                _seq = tuple(v / _lw_mm for v in _seq_mm)
+            else:
+                _lw_mm = _LINEW.get(sym, 0.35)
+                _seq = None
+            _line_pt = _lw(_lw_mm)
+            _offs = plan.get("offsets") \
+                or [0.0] * len(plan["pieces"])
+            for _pc, _off in zip(plan["pieces"], _offs):
+                if len(_pc) < 2:
+                    continue
+                xs, ys = zip(*_pc)
+                kw = dict(color="black", lw=_line_pt, zorder=5,
+                          solid_capstyle="round",
+                          solid_joinstyle="round")
+                if _seq:
+                    kw["linestyle"] = (_off, _seq)
+                    kw["dash_capstyle"] = "butt"
                 ax.plot(xs, ys, **kw)
+    # access 受限禁行线（v6.39 §六）：main 已按「access ∈
+    # {private, no} 且道路记录 restricted（legacy 级别 5，
+    # 受限最低类）」筛出段落，此处在道路层之上补画细紫线
+    # ——受限路网此前只按地面实况符号绘制、图面零禁行表达
+    # （Lynn 水厂 service 160 段 + path 70 段在数据里、图
+    # 上读作可通）。紫线压在原符号之上，原路形仍可辨。
+    for _fc in forbidden_roads or ():
+        if len(_fc) >= 2:
+            _fx, _fy = zip(*_fc)
+            ax.plot(_fx, _fy, color=C_COURSE, lw=_lw(0.25),
+                    zorder=5.5, solid_capstyle="round",
+                    solid_joinstyle="round")
     # 桥（桥面底色 + 两侧边线，ISOM 人行桥/车行桥简化）
     for coords in bridges:
         if len(coords) < 2:
             continue
-        bxs, bys = zip(*_chaikin(coords))
+        bxs, bys = zip(*_chaikin_capped(coords))
         _deck = pal["road_fill"] if style == "sprint" else "white"
         ax.plot(bxs, bys, color=_deck, lw=max(1.2, 3.4 * 2.83465 / mm * 0.28),
                 zorder=6, solid_capstyle="butt")
@@ -2575,6 +3763,13 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     # 先裁掉落在水面里的部分：OSM 的 cliff 线有时沿岸伸进海里，
     # 齿线画到水面上明显是错（实测 UBC 海图，海面黑像素九成来自于此）
     # （水面并集已在图层开头统一算好，此处直接复用 _water_union）
+    # v6.34（审计 R40）：201 尺寸按规范——ISOM 主线
+    # 0.35 mm、齿 0.12 mm @0.5 mm CC；ISSprOM 主线
+    # 0.50 mm、齿 0.18 mm @0.75 mm CC（均 × sf）。
+    if style == "sprint":
+        _cliff_main, _cliff_tooth, _cliff_cc = 0.50, 0.18, 0.75
+    else:
+        _cliff_main, _cliff_tooth, _cliff_cc = 0.35, 0.12, 0.5
     for coords in cliffs:
         _segs = [coords]
         if _water_union is not None and len(coords) >= 2:
@@ -2588,16 +3783,106 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
             except Exception:
                 _segs = [coords]
         for _sg in _segs:
-            _draw_cliff(ax, _sg, mm)
-    # 独立树（ISOM 417 突出大树）：纸面定尺寸 Ø1.6 mm。
-    # v6.28 前林地图式按地面 13.5 m 直径画，纸面随比例尺
-    # 漂移（1:5000 涨到 2.7 mm，又大又抢眼）；417 是选画
-    # 符号、图上尺寸恒定，选画过滤在 main 的综合阶段。
+            _draw_cliff(ax, _sg, mm, main_lw=_lw(_cliff_main),
+                        teeth_lw=_lw(_cliff_tooth),
+                        teeth_step=_cliff_cc * sf)
+    # 土坎（ISOM 104，v6.36 S1）：DTM 候选坎顶线，主程序已按
+    # DTM 梯度定向（行进方向右侧 = 下坡侧），棕色主线 + 齿。
+    for _bk in banks:
+        _draw_cliff(ax, _bk, mm, main_lw=_lw(0.2),
+                    teeth_lw=_lw(0.12), teeth_step=0.5 * sf,
+                    teeth_len=0.6, color=C_CONTOUR)
+    # 地貌符号上图（v6.38，Lijian 2026-11-16「地貌增加」）：
+    # 高程全周判读达标的小丘/凹地画正式符号——小丘 ISOM
+    # 111 棕色实心点、凹地 ISOM 114 棕色 V 形。未达标的
+    # 山嘴/浅洼不是闭合地貌，不画符号（只进核勘清单）；
+    # 达标者同样保留核勘项，图面符号属高程推测、待实勘
+    # 复核——画上图与入清单并行不悖。
+    for _lf in landforms:
+        _lx, _ly, _ldesc = _lf[0], _lf[1], _lf[2]
+        _lv = _lf[3] if len(_lf) > 3 else None
+        if not (_lv and _lv.get("ok")):
+            continue
+        if _ldesc == "小丘":
+            ax.add_patch(Circle((_lx, _ly), 0.25 * sf * mm,
+                                facecolor=C_CONTOUR, edgecolor="none",
+                                zorder=5))
+        elif _ldesc == "凹地":
+            _w2 = 0.45 * sf * mm
+            _h2 = 0.35 * sf * mm
+            ax.plot([_lx - _w2, _lx, _lx + _w2],
+                    [_ly + _h2, _ly - _h2, _ly + _h2],
+                    color=C_CONTOUR, lw=_lw(0.14), zorder=5,
+                    solid_capstyle="round",
+                    solid_joinstyle="round")
+    # 点符号避让（v6.40，QE 复拆 §5）：landmark × 若压住崖
+    # 线/道路中心线（间距 <0.9 mm 纸面），沿远离最近线段的
+    # 方向微移（上限 1.6 mm 纸面），不让符号与线叠压；只动
+    # landmark（参照物符号、位置容差大），其余点符号不动。
+    _avoid_lines = []
+    for _cs in cliffs or ():
+        if len(_cs) >= 2:
+            _avoid_lines.append(_cs)
+    for _pl in (road_plans or ()):
+        for _pc in _pl.get("pieces") or ():
+            if len(_pc) >= 2:
+                _avoid_lines.append(_pc)
+    _avoid_bb = []
+    for _cs in _avoid_lines:
+        _xs = [p[0] for p in _cs]
+        _ys = [p[1] for p in _cs]
+        _avoid_bb.append((min(_xs), min(_ys), max(_xs), max(_ys)))
+
+    def _nudge_landmark(_x, _y):
+        _clear = 0.9 * mm
+        _bd, _bpx, _bpy = None, 0.0, 0.0
+        for _cs, (_x0, _y0, _x1, _y1) in zip(_avoid_lines, _avoid_bb):
+            if _x < _x0 - _clear or _x > _x1 + _clear \
+                    or _y < _y0 - _clear or _y > _y1 + _clear:
+                continue
+            for (_ax, _ay), (_bx, _by) in zip(_cs, _cs[1:]):
+                _dx, _dy = _bx - _ax, _by - _ay
+                _L2 = _dx * _dx + _dy * _dy
+                _t = 0.0 if _L2 == 0 else max(0.0, min(1.0, (
+                    (_x - _ax) * _dx + (_y - _ay) * _dy) / _L2))
+                _qx, _qy = _ax + _t * _dx, _ay + _t * _dy
+                _d = math.hypot(_x - _qx, _y - _qy)
+                if _bd is None or _d < _bd:
+                    _bd, _bpx, _bpy = _d, _qx, _qy
+        if _bd is not None and _bd < _clear:
+            _shift = min(_clear - _bd + 0.1 * mm, 1.6 * mm)
+            if _bd > 1e-9:
+                _ux, _uy = (_x - _bpx) / _bd, (_y - _bpy) / _bd
+            else:
+                _ux, _uy = 0.0, 1.0
+            return _x + _ux * _shift, _y + _uy * _shift
+        return _x, _y
+
+    # 独立树（ISOM 417 突出大树）：v6.39 §七换形——旧版
+    # 空心粗环半径 0.8 mm（纸面 ø1.6 mm、含线宽实测
+    # 2.0–2.3 mm）为成图实心树点（ø≈0.36–0.67 mm）的
+    # 5.6 倍；改实心绿点，纸面 ø0.7 mm（半径 0.35 mm，
+    # 按本图既有口径以 mm（地面米/纸面 mm）换算），与成
+    # 图量级一致。选画过滤在 main 的综合阶段。
     for x, y, kind in points:
         if kind == "tree":
-            ax.add_patch(Circle((x, y), 0.8 * mm,
-                                fill=False, edgecolor=C_TREE, lw=1.1,
+            ax.add_patch(Circle((x, y), 0.35 * mm,
+                                facecolor=C_TREE, edgecolor="none",
                                 zorder=6))
+        elif kind == "tree_dot":
+            # 真位置树点（v6.40）：疏化成簇树的原位表达——
+            # 学 QE 成图 417 画法：短距离 = 绿色圆圈（半径
+            # 0.65 mm、ø1.3 mm，成图实测 1.3–1.8 mm@4000 的
+            # 下限档），林地 = 实心小点（半径 0.3 mm × sf）。
+            # 位置即 OSM 真实树位，无树位数据处不产生此点。
+            if style == "sprint":
+                ax.add_patch(Circle((x, y), 0.65 * mm, fill=False,
+                                    edgecolor=C_TREE, lw=_lw(0.14),
+                                    zorder=6))
+            else:
+                ax.add_patch(Circle((x, y), 0.3 * sf * mm,
+                                    facecolor=C_TREE, edgecolor="none",
+                                    zorder=6))
         elif kind == "tower":   # ISOM 524 高塔（简化 T 形）
             ax.plot([x - 0.9 * mm, x + 0.9 * mm], [y + 1.0 * mm, y + 1.0 * mm],
                     color="black", lw=1.1, zorder=6)
@@ -2609,25 +3894,38 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
             ax.add_patch(Circle((x, y), 0.18 * mm, facecolor=C_WATER,
                                 edgecolor="none", zorder=6))
         elif kind == "rock":
-            ax.add_patch(RegularPolygon((x, y), 3, radius=0.85 * mm,
-                                        facecolor="black", edgecolor="none",
-                                        zorder=6))
-        elif kind == "bench":   # 长凳：小黑矩形
-            ax.add_patch(plt.Rectangle((x - 0.9 * mm, y - 0.3 * mm),
-                                       1.8 * mm, 0.6 * mm, facecolor="black",
-                                       edgecolor="none", zorder=6))
-        elif kind == "drinking_water":   # 饮水点：蓝点
-            ax.add_patch(Circle((x, y), 0.55 * mm, facecolor=C_WATER,
-                                edgecolor="none", zorder=6))
-        elif kind == "fountain":   # 喷泉：蓝环 + 心点
-            ax.add_patch(Circle((x, y), 0.7 * mm, fill=False,
-                                edgecolor=C_WATER, lw=1.0, zorder=6))
-            ax.add_patch(Circle((x, y), 0.2 * mm, facecolor=C_WATER,
-                                edgecolor="none", zorder=6))
-        elif kind == "picnic_table":   # 野餐桌：棕色矩形框
-            ax.add_patch(plt.Rectangle((x - 0.8 * mm, y - 0.5 * mm),
-                                       1.6 * mm, 1.0 * mm, fill=False,
-                                       edgecolor="#5A4632", lw=0.9, zorder=6))
+            # ISOM/ISSprOM 204 石块：黑色实心**圆点** ø0.4 mm
+            # （林地）/ ø0.6 mm（短距离）@基准 × sf。v6.34
+            # （审计 R42）：旧版画实心三角——那是 207 石群
+            # 的符号，单石被读成石群，语义错位，现改圆点。
+            ax.add_patch(Circle((x, y),
+                                (0.3 if style == "sprint" else 0.2)
+                                * sf * mm,
+                                facecolor="black", edgecolor="none",
+                                zorder=6))
+        elif kind == "bench":
+            # 长凳不上图面（Lijian 2026-11-16 斜叉投诉定位）：
+            # ISOM/ISSprOM 无长凳图面符号，旧版 1.8×0.6 mm 黑
+            # 矩形（不旋转、满图黑杠、成排成梳）不是任何标准
+            # 符号。长凳保留在 feature_pts 作检查点特征候选
+            # （点说明里可用），图面不画。野餐桌同理（下）。
+            pass
+        elif kind == "drinking_water":
+            # 饮水点不上图面（v6.39 §七）：organize 已从绘制
+            # 集剔除并计数，此处保留 pass 分支防旧调用直传。
+            pass
+        elif kind == "fountain":
+            # 喷泉（v6.39 §七）：旧版蓝色 ◎ 系自创字形，废
+            # 除；改 ISSprOM 540 特殊地物 ○——黑圈、纸面
+            # ø1.2 mm（半径 0.6 mm 按 mm 口径换算）。二选一
+            # 取 ○ 而非并入水面：喷泉多在铺装广场上、并入
+            # 水面会把硬地误读为水体。
+            ax.add_patch(Circle((x, y), 0.6 * mm, fill=False,
+                                edgecolor="black", lw=1.0, zorder=6))
+        elif kind == "picnic_table":
+            # 野餐桌不上图面（同长凳口径）：无标准图面符号，
+            # 保留 feature_pts 候选即可。
+            pass
         elif kind == "cave":   # 山洞：棕色 ∧ 形（ISOM 山洞简化）
             ax.plot([x - 0.85 * mm, x, x + 0.85 * mm],
                     [y - 0.55 * mm, y + 0.65 * mm, y - 0.55 * mm],
@@ -2640,13 +3938,31 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                     color="black", lw=1.1, zorder=6)
             ax.add_patch(Circle((x, y + 1.15 * mm), 0.5 * mm, fill=False,
                                 edgecolor="black", lw=0.9, zorder=6))
-        elif kind == "landmark":   # 纪念碑/石堆/雕像：显著人造地物（黑方柱）
-            ax.add_patch(plt.Rectangle((x - 0.45 * mm, y - 0.55 * mm),
-                                       0.9 * mm, 1.1 * mm, facecolor="black",
-                                       edgecolor="none", zorder=6))
+        elif kind == "landmark":
+            # 人造地标（v6.39 §七）：纪念碑/石堆/雕像等显著
+            # 人造地物改 ISOM/ISSprOM 539 × 字形——旧版黑矩
+            # 形系自创字形，废除。× 由两条对角线构成，纸面
+            # 尺寸约 1.3 mm（半幅 0.65 mm 按 mm 口径换算，
+            # 与成图量测 × 1.3 mm 一致）。
+            # v6.40（QE 复拆 §5）：描边旧值 lw=1.1 pt ≈
+            # 0.39 mm、约规范 1.6 倍，且圆头端帽向外延出、
+            # 有效墨迹 ≈1.7 mm——改 0.2 mm 级描边＋平头端
+            # 帽（墨迹不再外延）；落点先过 _nudge_landmark
+            # 避让（不压崖线/道路）。
+            x, y = _nudge_landmark(x, y)
+            _lh = 0.65 * mm
+            ax.plot([x - _lh, x + _lh], [y - _lh, y + _lh],
+                    color="black", lw=_lw(0.2), zorder=6,
+                    solid_capstyle="butt")
+            ax.plot([x - _lh, x + _lh], [y + _lh, y - _lh],
+                    color="black", lw=_lw(0.2), zorder=6,
+                    solid_capstyle="butt")
     # 山顶/高程点（黑点 + 高程注记，ISOM 技术符号）
+    # v6.34（审计 R62）：603 高程点规范 ø0.3 mm @基准 × sf；
+    # 旧版半径 0.38 mm（ø0.76）约为规范 2.5 倍。
     for _px, _py, _ele, _nm in peaks:
-        ax.add_patch(Circle((_px, _py), 0.38 * mm, facecolor="black",
+        ax.add_patch(Circle((_px, _py), 0.15 * sf * mm,
+                            facecolor="black",
                             edgecolor="none", zorder=8))
         if _ele:
             ax.text(_px + 1.1 * mm, _py, _ele, fontsize=5.5, va="center",
@@ -2707,21 +4023,26 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                 d += 7 * mm
             nxt = acc + d   # 同输电线修法：相位随段推进，防止垂线反向喷洒
             acc += seg
-    # 磁北线（ISOM 601：林地图间距代表地面 300 米；短距离图上
-    # 25mm；实图惯例不带箭头）。投影已按磁偏角校正（v6.18）：
-    # 图面竖直 = 磁北，是 WMM2025 算出来的竖直，不是把竖直
-    # 定义成磁北。颜色/线宽/间距可调，默认值 = Lijian 定版的
-    # 红色家规矩（#E30613、0.45pt、现行间距）。
+    # 磁北线（ISOM/ISSprOM 601：林地图间距代表地面 300 米；
+    # 短距离图面 30 mm；实图惯例不带箭头）。投影已按磁偏角
+    # 校正（v6.18）：图面竖直 = 磁北，是 WMM2025 算出来的
+    # 竖直，不是把竖直定义成磁北。颜色/线宽/间距可调。
+    # v6.34（审计 R51/R52/R54）：默认色由红色 #E30613 改为
+    # 规范蓝 #009EE0（用户 2026-11-14 改判批准，红色定版
+    # 撤销；颜色仍可调）；默认线宽 0.34 pt = 蓝线规范
+    # 0.12 mm（旧 0.45 pt = 0.159 mm 偏粗）；去掉旧版
+    # alpha=0.55 半透明（非规范式样）；短距离默认间距
+    # 25 → 30 mm（ISSprOM 601）。
     if north_spacing:
         spacing = (north_spacing if style == "forest"
                    else north_spacing * mm)
     else:
-        spacing = 300.0 if style == "forest" else 25 * mm
+        spacing = 300.0 if style == "forest" else 30 * mm
     nx0 = math.ceil(-half_w / spacing)
     for k in range(nx0, int(half_w // spacing) + 1):
         x = k * spacing
         ax.plot([x, x], [-half_h, half_h], color=north_color,
-                lw=north_lw, alpha=0.55, zorder=7)
+                lw=north_lw, zorder=7)
     # ---- 地名注记（v6.32）----
     # OSM 名称：水体名优先，其次地点/海滩/海角名、公园与开阔
     # 地名，最后是带名字的显著点地物。成品图（GVOC 等）靠地
@@ -2807,57 +4128,54 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     # 图框
     ax.add_patch(plt.Rectangle((-half_w, -half_h), 2 * half_w, 2 * half_h,
                                fill=False, edgecolor="black", lw=1.4, zorder=11))
-    # 比例尺 0-300m（图内左下）
-    sb_y = -half_h + 14 * mm
-    sb_x0 = -half_w + 12 * mm
-    seg = 100.0
-    for i in range(3):
-        ax.add_patch(plt.Rectangle((sb_x0 + i * seg, sb_y), seg, 1.6 * mm,
-                                   facecolor="black" if i % 2 == 0 else "white",
-                                   edgecolor="black", lw=0.6, zorder=12))
-        ax.text(sb_x0 + i * seg, sb_y + 2.6 * mm, str(i * 100), fontsize=7,
-                ha="center", zorder=12)
-    ax.text(sb_x0 + 3 * seg, sb_y + 2.6 * mm, "300 m", fontsize=7, ha="center", zorder=12)
-    # ================= 右侧边栏（单位：mm） =================
-    sb = fig.add_axes([(13 + map_w_mm) / fig_w_mm, 12 / fig_h_mm,
-                       70 / fig_w_mm, map_h_mm / fig_h_mm])
-    sb.set_xlim(0, 70)
-    sb.set_ylim(0, map_h_mm)
-    _top = map_h_mm          # 信息块文字锚点（距侧栏顶的相对位置）
-    sb.axis("off")
-
-    def divider(y):
-        sb.plot([0, 70], [y, y], color="#999999", lw=0.7)
-
-    # 紧凑信息块（v6.3 按用户标注：侧栏只留这一块，缩小、上移；
-    # 说明表与图例不再印到图上，说明表在网页右侧面板填写/修改）
-    style_name = "短距离 ISSprOM 2019-2" if style == "sprint" else "林地 ISOM 2017-2"
-    sb.text(0, _top - 1, f"比例尺 1:{scale}", fontsize=12.5, fontweight="bold",
-            va="top")
-    sb.text(0, _top - 8.5, f"等高距 {interval:g} 米 · {style_name}（简化）",
-            fontsize=7.8, va="top", color="#333333")
-    # 磁偏角如实表述（v6.18）：投影按此角校正，图面竖直即磁北
-    sb.text(0, _top - 13.5,
-            f"磁偏角 {decl_deg:+.1f}° · 磁北线竖直（磁北）",
-            fontsize=7.8, va="top", color="#333333")
-    if has_course and mode == "score":
-        _sline = (f"积分赛 · {len(controls)} 个检查点"
-                  f" · 总分 {score_total or 0} 分")
-        if time_limit:
-            _sline += f" · 限时 {time_limit} 分钟"
-        sb.text(0, _top - 18.5, _sline,
+    # 比例尺 0-300m（图内左下）。图体模式下不画：比例尺条由
+    # 编辑器稿纸统一出唯一一套（双尺即 Lijian 2026-11-17
+    # 评审第 2 条的病根之一）。
+    if not body_only:
+        sb_y = -half_h + 14 * mm
+        sb_x0 = -half_w + 12 * mm
+        seg = 100.0
+        for i in range(3):
+            ax.add_patch(plt.Rectangle((sb_x0 + i * seg, sb_y), seg, 1.6 * mm,
+                                       facecolor="black" if i % 2 == 0 else "white",
+                                       edgecolor="black", lw=0.6, zorder=12))
+            ax.text(sb_x0 + i * seg, sb_y + 2.6 * mm, str(i * 100), fontsize=7,
+                    ha="center", zorder=12)
+        ax.text(sb_x0 + 3 * seg, sb_y + 2.6 * mm, "300 m", fontsize=7, ha="center", zorder=12)
+    # ============ 顶部紧凑信息带（单位：mm，v6.40） ============
+    # v6.3 紧凑信息块内容不变（比例尺/等高距/规范/磁偏角/
+    # 路线行），载体由整高右栏改为地图上方 17 mm 横带：
+    # 左列比例尺＋等高距·磁偏角，右列规范名＋路线行，带下
+    # 一条分隔线。说明表与图例仍不印到图上（网页右侧面板）。
+    if not body_only:  # 图体模式：无顶部信息带（编辑器稿纸统一出家具）
+        style_name = "短距离 ISSprOM 2019-2" if style == "sprint" else "林地 ISOM 2017-2"
+        if has_course and mode == "score":
+            _sline = (f"积分赛 · {len(controls)} 个检查点"
+                      f" · 总分 {score_total or 0} 分")
+            if time_limit:
+                _sline += f" · 限时 {time_limit} 分钟"
+        elif has_course:
+            _sline = (f"路线全长 约 {total_len:.0f} 米 · 爬升 约 {climb:.0f} 米"
+                      f" · {len(controls)} 个检查点")
+        else:
+            _sline = "无路线（底图）"
+        sb = fig.add_axes([8 / fig_w_mm, (10 + map_h_mm) / fig_h_mm,
+                           map_w_mm / fig_w_mm, 17 / fig_h_mm])
+        sb.set_xlim(0, map_w_mm)
+        sb.set_ylim(0, 17)
+        sb.axis("off")
+        sb.text(0, 16.2, f"比例尺 1:{scale}", fontsize=12.5,
+                fontweight="bold", va="top")
+        sb.text(map_w_mm, 16.2, f"{style_name}（简化）", fontsize=7.8,
+                va="top", ha="right", color="#333333")
+        # 磁偏角如实表述（v6.18）：投影按此角校正，图面竖直即磁北
+        sb.text(0, 8.8,
+                f"等高距 {interval:g} 米 · 磁偏角 {decl_deg:+.1f}°"
+                " · 磁北线竖直（磁北）",
                 fontsize=7.8, va="top", color="#333333")
-    elif has_course:
-        sb.text(0, _top - 18.5,
-                f"路线全长 约 {total_len:.0f} 米 · 爬升 约 {climb:.0f} 米"
-                f" · {len(controls)} 个检查点",
-                fontsize=7.8, va="top", color="#333333")
-    else:
-        sb.text(0, _top - 18.5, "无路线（底图）", fontsize=7.8, va="top",
-                color="#333333")
-    divider(_top - 22.5)
-
-    # （说明表与图例已按用户要求从图面移除，见上方紧凑信息块）
+        sb.text(map_w_mm, 8.8, _sline, fontsize=7.8, va="top",
+                ha="right", color="#333333")
+        sb.plot([0, map_w_mm], [1.0, 1.0], color="#999999", lw=0.7)
 
     # 磁北方向标（无框，置于地图内右上角；红灰箭头 + 绿 N，
     # 白色描边打底保证在城区图上可读。投影已按磁偏角校正
@@ -2892,14 +4210,28 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
             rotation_mode="anchor",
             path_effects=[_pe2.withStroke(linewidth=3.0,
                                           foreground="white")])
-    # 页脚（图面不再印标题与徽标，v6.3 按用户标注）
-    fig.text(0.99, 0.018,
-             "Training map - auto-generated, not field-checked. "
-             "Data: (c) OpenStreetMap contributors (ODbL); elevation: "
-             + ("HRDEM (NRCan LiDAR DTM, Open Government Licence - Canada)."
-                if elev_source == "hrdem" else "SRTM via OpenTopoData."),
-             fontsize=7, ha="right", color="#666666")
-    fig.savefig(f"{out_base}.png", dpi=300)
+    # 页脚（图面不再印标题与徽标，v6.3 按用户标注）。
+    # v6.40 规范统一（Lijian 2026-11-17 评审）：页脚署名行
+    # 的规范标注跟随样式（sprint→ISSprOM 2019-2、forest→
+    # ISOM 2017-2），与顶部信息带同口径，全图只用一套规范，
+    # 不再混用。比例尺全图亦只留一套：图内左下 0–300 m 条。
+    # 图体模式：无页脚文字（编辑器稿纸统一出家具）。
+    if not body_only:
+        _spec_tok = "ISSprOM 2019-2" if style == "sprint" else "ISOM 2017-2"
+        fig.text(0.99, 0.018,
+                 "Training map - auto-generated, not field-checked. "
+                 "Data: (c) OpenStreetMap contributors (ODbL); elevation: "
+                 + ("HRDEM (NRCan LiDAR DTM, Open Government Licence - Canada)."
+                    if elev_source == "hrdem" else
+                    "Copernicus DEM GLO-30 (ESA/Airbus, Copernicus Programme)."
+                    if elev_source == "glo30" else "SRTM via OpenTopoData.")
+                 + (" Elevation grade: competition (1 m DTM)."
+                    if elev_source == "hrdem" else
+                    " Elevation grade: SCHEMATIC ONLY (30 m-class data; "
+                    "contours indicative, not for competition use).")
+                 + f" Spec: {_spec_tok} (simplified).",
+                 fontsize=7, ha="right", color="#666666")
+    fig.savefig(f"{out_base}.png", dpi=600)
     fig.savefig(f"{out_base}.pdf")
     plt.close(fig)
 
@@ -2923,14 +4255,15 @@ def main():
                     help="磁偏角（度，东偏为正）：留空按图心经纬度 + "
                          "当天日期用 WMM2025 离线自动计算；给出数值 "
                          "则以该值为准（手动覆盖）")
-    ap.add_argument("--north-color", default="#E30613",
-                    help="磁北线颜色（默认 #E30613，用户定版红色）")
-    ap.add_argument("--north-width", type=float, default=0.45,
-                    help="磁北线线宽 pt（默认 0.45）")
+    ap.add_argument("--north-color", default="#009EE0",
+                    help="磁北线颜色（默认 #009EE0，ISOM 601 规范蓝；"
+                         "2026-11-14 用户改判，此前红色定版撤销）")
+    ap.add_argument("--north-width", type=float, default=0.34,
+                    help="磁北线线宽 pt（默认 0.34 = 蓝线规范 0.12 mm）")
     ap.add_argument("--north-spacing", type=float, default=None,
                     help="磁北线间距：短距离图为图面毫米、林地图为"
-                         "地面米（ISOM 601 口径）；留空用现行值"
-                         "（短距离 25mm / 林地 300m）")
+                         "地面米（ISOM 601 口径）；留空用规范值"
+                         "（短距离 30mm / 林地 300m）")
     ap.add_argument("--controls", type=int, default=8, help="检查点数量，默认 8")
     ap.add_argument("--interval", type=float, default=5, help="等高距（米），默认 5")
     ap.add_argument("--seed", type=int, default=42, help="路线随机种子，换个数字换一条路线")
@@ -2947,6 +4280,9 @@ def main():
                     help="用户自选检查点：'lat,lon;lat,lon;...'，按顺序成线")
     ap.add_argument("--no-course", action="store_true",
                     help="底图模式：不设检查点、不画路线，只出地图本身")
+    ap.add_argument("--body-only", action="store_true",
+                    help="只出图体：无顶部信息带/图内比例尺条/页脚文字，"
+                         "图纸恰等于地图幅面（编辑器链路专用；独立版默认关）")
     ap.add_argument("--out", default="output", help="输出目录")
     ap.add_argument("--start-pt", default=None,
                     help="自选模式指定起点位置 lat,lon（吸附到附近地物）")
@@ -3025,19 +4361,66 @@ def main():
     if oob_corridors:
         print(f"  禁区走廊：{oob_corridors} 处小径穿越禁区，"
               f"已留 0.4 mm 白走廊")
+    # 实勘判读回灌（Lijian 2026-11-16 定）：field-feedback/
+    # 里的判读包是最新的数据层——广场判读改铺装面并压掉
+    # 面内路径、「不存在」判读压段，先于一切综合与定级。
+    try:
+        import feedback as _fb
+        from pathlib import Path as _Path
+        areas, roads, _fb_applied = _fb.apply_field_feedback(
+            areas, roads, org_meta, buildings, proj, half_w, half_h,
+            _Path(__file__).with_name("field-feedback"))
+        for _a in _fb_applied:
+            print(f"  回灌：{_a['item']} {_a['detail']}")
+    except Exception as _e:
+        print(f"  回灌跳过（{_e}）")
+        _fb_applied = []
     style = args.style
     if style == "auto":
         style = "sprint" if scale <= 5000 else "forest"
     print(f"  面状地物 {len(areas)}、建筑 {len(buildings)}、道路/小径 {len(roads)}、"
           f"点地物 {len(points)}、候选地物点 {len(feature_pts)}、图式 {style}")
+    if org_meta.get("track_annuli"):
+        print(f"  跑道环带：{org_meta['track_annuli']} 处"
+              "（leisure=track 环/无标签同心双环识别，v6.39）")
+    if org_meta.get("unidentified_rings"):
+        print(f"  未识别闭合环 {len(org_meta['unidentified_rings'])} 个"
+              "（无标签单环，已画细轮廓，待定性）")
+    _park_om = org_meta.get("parking_omitted") or {}
+    if _park_om.get("parking_space") or _park_om.get("parking_aisle"):
+        print(f"  停车场细节省略：逐车位 "
+              f"{_park_om.get('parking_space', 0)} 个、车道线 "
+              f"{_park_om.get('parking_aisle', 0)} 段不落图"
+              "（v6.39 停车场口径：只画铺装底 + 隔离带，"
+              "有据省略、分类层过滤）")
+    if org_meta.get("drinking_water_omitted"):
+        print(f"  饮水点省略：{org_meta['drinking_water_omitted']} 个"
+              "不上图面（v6.39 显著性过滤，有据省略；"
+              "仍留检查点特征候选）")
+    for _mk, (_mb, _ma) in (org_meta.get("area_merge_stats")
+                            or {}).items():
+        print(f"  综合：相接同类面合并 {_mk} {_mb} → {_ma} 面"
+              "（广场/球场几何并集，类别不变，v6.39）")
+    # 公园并集（v6.39 §六紫否决用）：须在公园让位（下方会
+    # 把 park 面按覆盖差分缩小）之前按原始 park 面留存。
+    _park_union0 = None
+    try:
+        _pp0 = [p for k, p in areas if k == "park"]
+        _park_union0 = unary_union(_pp0) if _pp0 else None
+    except Exception:
+        _park_union0 = None
 
     print("拉取高程并生成等高线…")
     _xs, _ys, _grid, elev_source = fetch_elevation_smart(proj, half_w, half_h)
     elev = (_xs, _ys, _grid)
-    src_cn = "HRDEM（加拿大 LiDAR 1 米）" if elev_source == "hrdem" else "SRTM"
-    print(f"  高程来源：{src_cn}，网格 {_grid.shape[1]}×{_grid.shape[0]}")
+    src_cn = {"hrdem": "HRDEM（加拿大 LiDAR 1 米）",
+              "glo30": "Copernicus DEM GLO-30（30 米）"}.get(
+                  elev_source, "SRTM")
+    print(f"  高程来源：{src_cn}，网格 {_grid.shape[1]}×{_grid.shape[0]}"
+          + ("，精度等级：竞赛级" if elev_source == "hrdem"
+             else "，精度等级：地形示意级（30 m 级数据，等高线仅示意）"))
     landform_xy = []
-    if style == "forest" and half_w >= 500:
+    if half_w >= 500:
         lf_elev = elev
         if _grid.shape[0] > 62 or _grid.shape[1] > 88:
             _sy = max(1, _grid.shape[0] // 31)
@@ -3051,8 +4434,9 @@ def main():
             _ok = [t for t in lf if t[3]["ok"]]
             feature_pts.extend((x, y, d) for x, y, d, _v in _ok)
             print(f"  高程识别地形特征 {len(lf)} 个（小丘/凹地，"
-                  f"{src_cn} 推测；全周判读达标 {len(_ok)} 个作检查点"
-                  f"候选，未达标的判山嘴/浅洼、只进核勘清单）")
+                  f"{src_cn} 推测；全周判读达标 {len(_ok)} 个画"
+                  f"地貌符号上图＋作检查点候选，未达标的判山嘴/"
+                  f"浅洼、只进核勘清单）")
     # 峰值标注改用高程实测：OSM 的 ele 标签常与地面实测不符（如 QE 公园
     # 标 152 米、LiDAR 实测约 127 米），以图幅高程网格 45 米内最高点为准
     if peaks:
@@ -3078,13 +4462,116 @@ def main():
 
     # 短距离住宅地补面（v6.33）：OSM 住宅面覆盖不足时按建筑
     # 密度推定，须在冠层抓取之前——推定面一并进冠层掩膜。
+    _purple_cancelled = []   # v6.39 碎片取消面（§六，见下）
+    _res_faces = []
+    # v6.40 住宅语境集：被穿行/否决/碎片规则取消涂紫的住宅
+    # 面几何——紫取消了、街区语境还在，须交给植被裁决作建
+    # 成区语境（否则冠层把住宅街区涂成连续绿，评审第 3 条）。
+    _res_ctx = []
     if style == "sprint":
-        areas, org_meta["area_meta"], _res_faces = \
-            _gen.infer_sprint_residential(areas, org_meta["area_meta"],
-                                          buildings)
+        _road_lines = _gen.public_road_lines(roads,
+                                             org_meta["road_meta"])
+        (areas, org_meta["area_meta"], _res_faces,
+         _res_cancelled, _res_cancelled_faces) = \
+            _gen.infer_sprint_residential(
+                areas, org_meta["area_meta"], buildings, _road_lines)
+        _res_ctx += _res_cancelled_faces
         if _res_faces:
             print(f"  综合：建筑密度推定住宅地 {len(_res_faces)} 片"
                   "（OSM 住宅面未覆盖处，短距离禁入画法）")
+        if _res_cancelled:
+            print(f"  综合：推定住宅地 {_res_cancelled} 片内部有"
+                  "公共路穿行，取消禁入紫（Lijian 穿行规则）")
+        # OSM 直标住宅面同规（Lijian 2026-11-16）：内部有公共
+        # 路穿行的整片不画禁入紫，按地面实况绘制（建筑、道路
+        # 与其余地物照常上图）；无穿行证据的直标面照旧涂紫。
+        _kept_areas, _osm_cancelled = [], 0
+        for _k, _p in areas:
+            if _k == "residential" and _road_lines and \
+                    _gen.through_crossing_len(_p, _road_lines) \
+                    >= 15.0:
+                _osm_cancelled += 1
+                _res_ctx.append(_p)
+                continue
+            _kept_areas.append((_k, _p))
+        if _osm_cancelled:
+            areas = _kept_areas
+            print(f"  综合：OSM 直标住宅面 {_osm_cancelled} 片内部"
+                  "有公共路穿行，取消禁入紫（Lijian 穿行规则）")
+        # 公园语义否决（v6.39 §六）：推断紫面与 leisure=park
+        # 面相交——质心落在公园并集内，或交集 ≥该面面积
+        # 50%——整面取消涂紫（Lynn Inter River Park 反例：
+        # 公园北缘整块推断紫压住公园开敞地）。infer 内部虽
+        # 已按 cover 差分公园，此处按原始公园并集再设一道
+        # 语义否决，防公园面在差分口径外（分类差异/回灌）
+        # 漏网。被否决面从 areas 与 _res_faces 同步移除，
+        # 不入紫核对清单（紫从未落图，无可核对）。
+        if _park_union0 is not None and _res_faces:
+            _veto_ids = set()
+            for _sp in _res_faces:
+                try:
+                    _in_park = _park_union0.contains(
+                        _sp.representative_point())
+                    _ov = _sp.intersection(_park_union0).area
+                    if _in_park or (_sp.area > 0
+                                     and _ov >= 0.5 * _sp.area):
+                        _veto_ids.add(id(_sp))
+                except Exception:
+                    pass
+            if _veto_ids:
+                _res_ctx += [_sp for _sp in _res_faces
+                             if id(_sp) in _veto_ids]
+                _res_faces = [_sp for _sp in _res_faces
+                              if id(_sp) not in _veto_ids]
+                areas = [(_k, _p) for _k, _p in areas
+                         if id(_p) not in _veto_ids]
+                print(f"  综合：公园语义否决推断紫 "
+                      f"{len(_veto_ids)} 片（质心在公园内或与"
+                      "公园交集 ≥50%，取消涂紫，v6.39）")
+        # 高密建成区碎片停紫（v6.39 §六，Downtown D7）：紫面
+        # 在图框内的实际落图面积 <100 m²（大住宅多边形伸入
+        # 框内只剩一条碎屑，基线 downtown 45 片共 695 m²
+        # 即此类噪点），且所在区域建筑密度高——判据写明：
+        # 框内建筑总数 >400 栋（高密建成区，与 §八市区建筑
+        # 合并同阈值）——则不涂紫。碎片面从 areas 移除并记
+        # 入 _purple_cancelled，拟经 purple_faces 以「碎片
+        # 取消」来源转入册（build_survey_items 若不收取消
+        # 类来源，则只日志计数，见核勘接线处）。
+        if len(buildings) > 400:
+            try:
+                from shapely.geometry import box as _fbox
+                _frame_poly = _fbox(-half_w, -half_h,
+                                    half_w, half_h)
+                _kept2, _frag_n, _frag_a = [], 0, 0.0
+                for _k, _p in areas:
+                    if _k == "residential":
+                        try:
+                            _clip_a = _p.intersection(
+                                _frame_poly).area
+                        except Exception:
+                            _clip_a = _p.area
+                        if _clip_a < 100.0:
+                            _frag_n += 1
+                            _frag_a += _clip_a
+                            _purple_cancelled.append((_p, _clip_a))
+                            _res_ctx.append(_p)
+                            continue
+                    _kept2.append((_k, _p))
+                if _frag_n:
+                    areas = _kept2
+                    _res_faces = [_sp for _sp in _res_faces
+                                  if id(_sp) in
+                                  {id(_p) for _k, _p in areas
+                                   if _k == "residential"}]
+                    print(f"  综合：高密建成区紫碎片取消 "
+                          f"{_frag_n} 片（框内落图面积 <100 m²、"
+                          f"框内建筑 {len(buildings)} 栋 >400，"
+                          f"框内落图合计 {_frag_a:.1f} m²"
+                          + ("，均为框外零落图面" if _frag_a < 0.05
+                             else "")
+                          + "，不涂紫、拟转入册，v6.39）")
+            except Exception as _e:
+                print(f"  综合：紫碎片取消跳过（{_e}）")
 
     # 冠层植被分级（HRDEM DSM−DTM）：只作背景层，OSM 植被面优先。
     # 块中心落在建筑面或城区用地（paved）内的块剔除，避免居民区
@@ -3093,6 +4580,10 @@ def main():
     try:
         _mask_parts = list(buildings) + [p for k, p in areas
                                          if k in ("paved", "residential")]
+        # v6.40：被取消涂紫的住宅面同样进冠层掩膜——取消的
+        # 只是紫，街区内的建筑高度差不该再生成林冠块（与
+        # 保留紫面的既有掩膜口径一致）。
+        _mask_parts += _res_ctx
         _mask = unary_union(_mask_parts) if _mask_parts else None
         canopy, veg_note = fetch_canopy(proj, half_w, half_h, _mask)
     except Exception as e:
@@ -3185,31 +4676,261 @@ def main():
               f"410 定级 {_n410} 个，410 候选缺佐证降级 {_ndn} 个")
     osm_veg_records = _gen.osm_veg_records(areas,
                                            org_meta["area_meta"])
+    # 植被知识库裁决（v6.37，Workstream B）：按 SCHEMA 查
+    # 询契约给每个林冠面组装语境查库——实勘样本覆盖（最
+    # 新层）/ 先验与结构定级双证据定案 / 冲突与库门未过
+    # 立项。裁决后重建 canopy_draw（覆盖可能改判 kind）。
+    _veg_stats, _veg_extra_items = {}, []
+    try:
+        # 建成区语境补强（v6.40，Camosun 复拆 §2）：OSM 无
+        # landuse 面的住宅区（Camosun 东侧仅 5 个住宅面要
+        # 素）建成区并集为空、语境误判郊野，花园冠层洗绿
+        # 整片街区——按建筑密度（100 m 格 ≥8 栋，与推断住
+        # 宅同阈值）生成语境格面，仅作语境、永不渲染。
+        _built_ctx = []
+        if len(buildings) >= 50:
+            try:
+                from collections import Counter as _CtrB
+                from shapely.geometry import box as _bbox2
+                _cells = _CtrB()
+                for _b in buildings:
+                    _c = _b.centroid
+                    _cells[(math.floor(_c.x / 100.0),
+                            math.floor(_c.y / 100.0))] += 1
+                _built_ctx = [_bbox2(i * 100.0, j * 100.0,
+                                     (i + 1) * 100.0,
+                                     (j + 1) * 100.0)
+                              for (i, j), _n in _cells.items()
+                              if _n >= 8]
+            except Exception:
+                _built_ctx = []
+        _veg_stats, _veg_extra_items = _gen.apply_vegdb(
+            canopy_records, osm_veg_records, areas, proj,
+            [cs for _h, cs in roads],
+            extra_built_polys=_res_ctx + _built_ctx)
+        if _veg_stats.get("db_available"):
+            canopy_draw = [(r["kind"], r["poly"])
+                           for r in canopy_records]
+            # 先验点火率（v6.39 §一/任务项 1）：键名与
+            # generalisation.apply_vegdb 的 stats 定义对齐
+            # （ignition_rate / ignition / context_counts
+            # 均由该函数写入）；缺键时不追加、不报错。
+            _ign_txt = ""
+            if _veg_stats.get("ignition_rate") is not None:
+                _ign_txt = (f"、先验点火率 "
+                            f"{_veg_stats['ignition_rate']:.0%}"
+                            f"（点火 {_veg_stats.get('ignition', 0)}"
+                            f"/{_veg_stats['stands']} 面）")
+            print(f"  综合：植被库裁决 {_veg_stats['stands']} 面"
+                  f"{_ign_txt}"
+                  f"——先验一致 {_veg_stats['settled']}（同源"
+                  f"单证据 {_veg_stats.get('single_source', 0)}，"
+                  f"按 22:52 规则入清单待确认）、实勘覆盖（金"
+                  f"样本 {_veg_stats['field_gold']}/总判定 "
+                  f"{_veg_stats['field_batch']}）、冲突立项 "
+                  f"{_veg_stats['conflicts']}、库门未过 "
+                  f"{_veg_stats['gate_failures']}、默认白不立项 "
+                  f"{_veg_stats['white_no_match']}、判白灌木矛盾 "
+                  f"{_veg_stats.get('white_shrub_conflict', 0)}、"
+                  f"OSM 默认白冲突 {_veg_stats['osm_conflicts']}")
+        else:
+            print("  综合：植被库不可用（vegetation.db 未找到），"
+                  "林冠面按旧口径全量立项")
+    except Exception as _e:
+        print(f"  综合：植被库裁决跳过（{_e}），林冠面按旧口径"
+              f"全量立项")
+    # 冠层面矢量综合（v6.40）：栅格阶梯边 → 保形平滑曲线
+    # （抽稀去阶梯＋轻平滑，漂移 ≤0.3 mm 纸面、面积 ≤3%）。
+    if canopy_records:
+        try:
+            _sm = _gen.smooth_canopy_faces(canopy_records,
+                                           scale / 1000.0)
+            if _sm["faces"]:
+                canopy_draw = [(r["kind"], r["poly"])
+                               for r in canopy_records]
+                print(f"  综合：冠层面边界平滑 {_sm['faces']} 面"
+                      "（栅格阶梯边→平滑曲线，漂移受控，v6.40）")
+        except Exception as _e:
+            print(f"  综合：冠层面平滑跳过（{_e}）")
+    # 点云低带裁决（v6.42，体系 v1.6 的 L3 层）：原始点云的
+    # 0.3–2 m 身体带回波是比冠层结构更接近目标变量的实测——
+    # 有点云覆盖时按 City 2022 复跑定值裁决：410 候选检出
+    # （只立项）、无先验面的默认级由林分低带占用落档、地面
+    # 回波门把关。无覆盖时整段跳过，行为与 v6.41 一致。
+    _lb_grid, _lb_stats, _lb_cands = None, None, []
+    if canopy_records:
+        try:
+            import lidar_lowband as _lbm
+            _lb_grid, _lb_err = _lbm.load_grid(proj, half_w, half_h)
+            if _lb_grid is not None:
+                _lb_stats, _lb_cands = _lbm.apply_lowband(
+                    canopy_records, _lb_grid)
+                canopy_draw = [(r["kind"], r["poly"])
+                               for r in canopy_records]
+                print(f"  综合：点云低带裁决 {_lb_stats['covered']}"
+                      f"/{_lb_stats['stands']} 面有覆盖"
+                      f"（{_lb_grid.source_note}，"
+                      f"{_lb_stats['caliber']} 口径）——默认级落档 "
+                      f"{_lb_stats['ladder_set']}、倾斜 "
+                      f"{_lb_stats['tilted']}、未定对 "
+                      f"{_lb_stats['boundary_pairs']}、地面门未知 "
+                      f"{_lb_stats['gate_unknown']}、先验冲突 "
+                      f"{_lb_stats['conflicts']}、410 候选 "
+                      f"{_lb_stats['candidates']} 片（高置信 "
+                      f"{_lb_stats['cand_high']}）")
+            else:
+                print(f"  综合：点云低带层未启用（{_lb_err}），"
+                      "植被按冠层结构＋知识库口径")
+        except Exception as _e:
+            print(f"  综合：点云低带裁决跳过（{_e}）")
+    # 电力线走廊（v6.40，Camosun 复拆 §5 修正）：OSM 只有
+    # power=line 线要素、无任何走廊/清理带面——成图的亮绿
+    # 清理带是实勘知识，属数据上限：不凭线宽臆造带面（本
+    # 轮初版的固定 20 m 切面已撤），改在核勘清单立「走廊
+    # 清理带待核」疑问项（见核勘接线处），实勘确认宽度/
+    # 等级后由编辑器补绘。
+    # 近建筑判定用的全量建筑并集须在林地建成区抑制之前留存
+    # （抑制后 buildings 只剩大地物，近建筑先验会漏判——
+    # McCartney 首测 77 段只标出 7 段的教训）
+    _bld_all_u = None
+    try:
+        if buildings:
+            _bld_all_u = unary_union(buildings)
+    except Exception:
+        _bld_all_u = None
     derived_builtup = []
     if style == "forest":
         (areas, org_meta["area_meta"], buildings, feature_pts,
-         derived_builtup, _supp) = _gen.forest_builtup(
+         derived_builtup, _drawn_in) = _gen.forest_builtup(
             areas, org_meta["area_meta"], buildings, feature_pts)
-        if _supp:
-            print(f"  综合：林地建成区画法抑制逐栋建筑 {_supp} 栋"
-                  f"（建成区底色+主路网，大地物保留）")
+        if _drawn_in:
+            print(f"  综合：林地建成区内建筑 {_drawn_in} 栋逐栋"
+                  "绘制（Lijian 2026-11-16 定：林地框住宅逐栋画）")
         if derived_builtup:
             print(f"  综合：建筑密度推定建成区 "
                   f"{len(derived_builtup)} 片（OSM 无 landuse 处）")
 
-    # 道路六级分类（v6.20）：定级在综合阶段完成，渲染按级
-    # 取线型，⑥级同时进核勘清单（与 weak 同集，不重复计数）。
-    road_levels = _gen.classify_road_levels(org_meta["road_meta"])
-    _lv_counts = {}
-    for _lv in road_levels:
-        _lv_counts[_lv] = _lv_counts.get(_lv, 0) + 1
-    print("  综合：道路六级分类 "
-          + "、".join(f"{_gen.ROAD_LEVEL_CN[k]} {_lv_counts.get(k, 0)} 段"
-                      for k in sorted(_gen.ROAD_LEVEL_CN)))
+    # 近建筑语境标记（v6.36 追补，Lijian 17:58）：距建筑面
+    # ≤15 m 的小径段基本都是标准人行道——定级前给 road_meta
+    # 打 near_building 标记（定级规则 7 的语境先验；无反证
+    # 时保 ③ 实线、且不进⑥疑似/核勘）。
+    # 综合版（Lijian 2026-11-16 20:30 定）：语境压过距离——
+    # 林地语境（落在林地面内或距林缘 ≤15 m）的段不吃近建筑
+    # 先验：林中道路不是标准步道，保留核查项＋六字段预判。
+    try:
+        _wood_parts = [p for k, p in areas if k == "forest"]
+        _wood_buf = None
+        if _wood_parts:
+            _wood_u = unary_union(_wood_parts)
+            _wood_buf = _wood_u.buffer(15.0)
+        # 建成/开敞语境（校园先验综合版，Lijian 2026-11-16
+        # 20:13「一般在 UBC 都是标准步道，尤其是环绕建筑物
+        # 周边的」）：校园/铺装/公园/开敞面 ∪ 建筑 30 m 缓
+        # 冲——落在此语境且不在林地语境的小径段按标准步道
+        # 先验定案（无反证时）。林地语境压过本语境。
+        _open_parts = [p for k, p in areas
+                       if k in ("campus", "paved", "park", "open")]
+        _open_u = None
+        if _open_parts:
+            _open_u = unary_union(_open_parts)
+        _n_wc = 0
+        _n_cc = 0
+        if _bld_all_u is not None:
+            _bld_buf = _bld_all_u.buffer(15.0)
+            _bld_buf30 = _bld_all_u.buffer(30.0)
+            _n_nb = 0
+            for _m, (_h, _cs) in zip(org_meta["road_meta"], roads):
+                if _h in PATH_CLASSES and len(_cs) >= 2:
+                    _seg = LineString(_cs)
+                    if _wood_buf is not None \
+                            and _wood_buf.intersects(_seg):
+                        _m["woodland_ctx"] = True
+                        _n_wc += 1
+                    if _bld_buf.intersects(_seg):
+                        _m["near_building"] = True
+                        _n_nb += 1
+                    if not _m.get("woodland_ctx") and (
+                            (_open_u is not None
+                             and _open_u.intersects(_seg))
+                            or _bld_buf30.intersects(_seg)):
+                        _m["campus_ctx"] = True
+                        _n_cc += 1
+            if _n_nb:
+                print(f"  综合：近建筑小径段 {_n_nb} 段"
+                      f"（≤15 m，标准步道先验）")
+            if _n_cc:
+                print(f"  综合：建成/开敞语境小径段 {_n_cc} 段"
+                      "（校园标准步道先验，林地语境除外）")
+            if _n_wc:
+                print(f"  综合：林地语境小径段 {_n_wc} 段"
+                      "（语境压过近建筑先验，保留核查）")
+    except Exception as _e:
+        print(f"  综合：近建筑标记跳过（{_e}）")
+
+    # 道路双轴分类 + 连接语法（v6.37）：定级在综合阶段完
+    # 成——每段路一条记录（六字段：实际宽度/路面材质/车
+    # 辆通行条件/路迹明显程度/路口清晰程度/桥梁及过溪），
+    # 符号按 ISOM（林地）/ISSprOM（短距离）双轴体系定，
+    # 两套严格分开；绘制计划含虚线相位（路口接合/桥划居
+    # 中）与无桥过溪断点。road_levels/road_widths 保留为
+    # 派生兼容量（.omap 回退映射、质检计数、台阶宽度）。
+    road_records = _gen.build_road_records(org_meta["road_meta"],
+                                           style=style)
+    road_plans = _gen.analyse_road_network(
+        road_records, roads, waters_line, bridges, style, scale)
+    road_levels = [r["legacy_level"] for r in road_records]
+    road_widths = [r["width_m"] for r in road_records]
+    from collections import Counter as _CtrR
+    _sym_counts = _CtrR(r["symbol"] for r in road_records)
+    _cn = _gen.ROAD_SYMBOL_CN[style]
+    print("  综合：道路双轴定级 "
+          + "、".join(f"{_cn.get(k, k)} {_sym_counts[k]} 段"
+                      for k in sorted(_sym_counts)))
+    _dist = _CtrR(r["distinctness"] for r in road_records)
+    _vehs = _CtrR(r["vehicle"] for r in road_records)
+    _xing = _CtrR(r["crossing"] for r in road_records)
+    _wsrc = _CtrR(r["width_src"] for r in road_records)
+    print(f"  综合：道路六字段覆盖——宽度（标签 "
+          f"{_wsrc.get('tag', 0)}/类别默认 "
+          f"{_wsrc.get('class_default', 0)}/未知 "
+          f"{_wsrc.get('unknown', 0)}）、车辆条件 "
+          + "、".join(f"{k} {v}" for k, v in sorted(_vehs.items()))
+          + f"、明显程度（明显 {_dist.get('distinct', 0)}/不明显 "
+          f"{_dist.get('indistinct', 0)}/未知 "
+          f"{_dist.get('unknown', 0)}）、过溪 "
+          + "、".join(f"{k} {v}" for k, v in sorted(_xing.items())))
+    # access 受限禁行线（v6.39 §六）：现行口径（generalisation
+    # build_road_records，只读核查）——access 本身不是符号，
+    # restricted 标记（access ∈ {private, no} 或废弃）只令
+    # legacy_level 落到 5（受限最低类），路段仍按地面实况
+    # 符号绘制，图面无任何禁行表达（Lynn 水厂样本）。最小
+    # 可行转化：从已有记录中筛 access ∈ {private, no} 且
+    # restricted（legacy 级别 5）的段，交 draw_map 在道路
+    # 层之上补画细紫禁行线，并在此日志计数。
+    forbidden_roads = []
+    try:
+        for _rec, _meta, (_hw, _cs) in zip(
+                road_records, org_meta["road_meta"], roads):
+            if (_meta or {}).get("access") in ("private", "no") \
+                    and _rec.get("restricted") \
+                    and _rec.get("legacy_level") == 5 \
+                    and len(_cs) >= 2:
+                forbidden_roads.append(_cs)
+        if forbidden_roads:
+            _flen = sum(sum(math.dist(a, b)
+                            for a, b in zip(_cs, _cs[1:]))
+                        for _cs in forbidden_roads)
+            print(f"  综合：access 受限禁行线 {len(forbidden_roads)} 段"
+                  f"（access=private/no 且受限最低类，合计 "
+                  f"{_flen:.0f} m，图面补画细紫线，v6.39）")
+    except Exception as _e:
+        forbidden_roads = []
+        print(f"  综合：access 禁行线筛段跳过（{_e}）")
 
     # 岩石/峭壁候选（v6.20）：HRDEM DTM 坡度+曲率提取，只进
-    # 核勘清单、不绘制为符号；SRTM 回退区跳过并在清单注明。
+    # 核勘清单、不绘制为符号；非 HRDEM 区跳过并在清单注明。
     rock_cands, rock_note = [], None
+    bank_cands, bank_lines = [], []
     if elev_source == "hrdem":
         try:
             _fine = _sample_fine_dtm(proj, half_w, half_h)
@@ -3217,6 +4938,18 @@ def main():
                 rock_cands = _gen.extract_rock_candidates(*_fine)
                 print(f"  综合：岩石/峭壁候选 {len(rock_cands)} 处"
                       "（DTM 推断，只进核勘清单、不绘制）")
+                # 土坎候选（v6.36 S1 旧版曾「试绘」上图；
+                # v6.39 §九地貌同进同出）：DTM 推断的低可信
+                # 地貌与峭壁候选同口径——只进核勘清单、不试
+                # 绘（Burnaby 23 坎拉出 1.5 km 齿线、成图无
+                # 此物）。bank_lines 恒空，draw_map 的 banks
+                # 通道保留兼容；候选仍经 bank_candidates 传
+                # build_survey_items。
+                bank_cands = _gen.extract_bank_candidates(*_fine)
+                if bank_cands:
+                    print(f"  综合：土坎候选 {len(bank_cands)} 处"
+                          "（DTM 推断，只进核勘清单、不试绘，"
+                          "v6.39 同进同出口径）")
             else:
                 rock_note = ("HRDEM DTM 细网格采样失败，岩石/峭壁"
                              "候选提取跳过")
@@ -3224,7 +4957,7 @@ def main():
             rock_note = f"岩石/峭壁候选提取失败跳过（{e}）"
             print(f"  综合：{rock_note}")
     else:
-        rock_note = ("本图高程为 SRTM 回退（无 HRDEM DTM），岩石/"
+        rock_note = (f"本图高程为 {src_cn}（无 HRDEM DTM），岩石/"
                      "峭壁候选提取跳过——候选提取需要 LiDAR "
                      "地面模型")
 
@@ -3264,12 +4997,16 @@ def main():
     # 独立树选画（v6.28 追加，用户指认「绿圈别扭」）：ISOM
     # 417 是「突出大树」的选画符号——只给开阔地上显著的独
     # 立树。此前 OSM natural=tree 逐棵直译（Trout Lake
-    # 724 棵全画、成排行道树与林内树一棵不落）。选画规则：
-    # ① 落在冠层分级面 / OSM 林地植被 / 水面 / 硬地（含居
-    # 民区底色）内的不画——那些地面自有表达；② 只保留开
-    # 阔地类（公园/开阔地/果园/沙地）内的，以及林地图式下
-    # 无面归属的空地上的；③ 幸存者再按 14 m 最小间距贪心
-    # 保留（成簇者交给 402 点屏表达，不再逐棵画圈）。
+    # 724 棵全画、成排行道树与林内树一棵不落）。
+    # v6.36 选画规则（参照价值判据，Lijian 2026-11-16）：
+    # 旧规则把落在硬地/居民区底色上的树一律拦掉——UBC 红
+    # 圈实测 33 棵校园树全灭（树站在铺装面上，而铺装面在
+    # 拦截名单里）。新规则：① 只拦「地面自有表达」者——
+    # 冠层分级面、OSM 林地/植被面、水面、花坛、建筑内的
+    # 树不逐棵画；② 其余地面（开阔地、公园、校园、铺装、
+    # 住宅区、无面归属地）上的树都是候选——它们是导航参
+    # 照物；③ 候选中 20 m 内无同类的孤立树无条件保留，
+    # 成簇者按 14 m 间距贪心（被疏者降为真位置树点，v6.40）。
     if points and any(k == "tree" for _x, _y, k in points):
         try:
             from shapely.ops import unary_union as _uu_tree
@@ -3277,15 +5014,11 @@ def main():
             _block_ps = [p for _k, p in canopy_draw]
             _block_ps += [p for _k, p in areas
                           if _k in ("forest", "veg_slow", "veg_walk",
-                                    "veg_fight", "water", "paved",
-                                    "residential")]
-            _open_ps = [p for _k, p in areas
-                        if _k in ("park", "open", "orchard", "sand",
-                                  "bare_rock", "scree")]
-            _all_ps = [p for _k, p in areas]
+                                    "veg_fight", "under_slow",
+                                    "under_fight", "water",
+                                    "flowerbed")]
+            _block_ps += list(buildings)
             _block_u = _uu_tree(_block_ps) if _block_ps else None
-            _open_u = _uu_tree(_open_ps) if _open_ps else None
-            _all_u = _uu_tree(_all_ps) if _all_ps else None
             _cand = []
             for _x, _y, _k in points:
                 if _k != "tree":
@@ -3293,13 +5026,33 @@ def main():
                 _pt = _Pt(_x, _y)
                 if _block_u is not None and _block_u.contains(_pt):
                     continue
-                if _open_u is not None and _open_u.contains(_pt):
-                    _cand.append((_x, _y))
-                elif style == "forest" and not (
-                        _all_u is not None and _all_u.contains(_pt)):
-                    _cand.append((_x, _y))
+                _cand.append((_x, _y))
+            _iso_grid = {}
+            for _tx, _ty in _cand:
+                _iso_grid.setdefault(
+                    (int(_tx // 20), int(_ty // 20)),
+                    []).append((_tx, _ty))
+
+            def _iso_tree(_tx, _ty):
+                _c = (int(_tx // 20), int(_ty // 20))
+                for _di in (-1, 0, 1):
+                    for _dj in (-1, 0, 1):
+                        for _qx, _qy in _iso_grid.get(
+                                (_c[0] + _di, _c[1] + _dj), ()):
+                            if (_qx, _qy) != (_tx, _ty) and \
+                                    (_tx - _qx) ** 2 \
+                                    + (_ty - _qy) ** 2 < 400:
+                                return False
+                return True
+
             _kept_xy, _cells = [], {}
             for _x, _y in _cand:
+                if _iso_tree(_x, _y):
+                    _kept_xy.append((_x, _y))
+                    _cells.setdefault(
+                        (int(_x // 14), int(_y // 14)),
+                        []).append((_x, _y))
+                    continue
                 _cell = (int(_x // 14), int(_y // 14))
                 _hit = False
                 for _di in (-1, 0, 1):
@@ -3317,11 +5070,33 @@ def main():
                     _kept_xy.append((_x, _y))
                     _cells.setdefault(_cell, []).append((_x, _y))
             _kept_set = set(_kept_xy)
+            _cand_set = set(_cand)
             _n_tree0 = sum(1 for _x, _y, _k in points if _k == "tree")
-            points = [(_x, _y, _k) for _x, _y, _k in points
-                      if _k != "tree" or (_x, _y) in _kept_set]
+            # v6.40（撒点废止令）：被疏化掉的候选树不再消失，
+            # 降为 tree_dot 真位置点（原位小圈/点）；organize
+            # 阶段先行疏化产生的 tree_dot 一并在此过地面拦截
+            # （落在冠层/水面/建筑内的不画，地面自有表达）。
+            _new_pts, _n_dot = [], 0
+            for _x, _y, _k in points:
+                if _k == "tree":
+                    if (_x, _y) in _kept_set:
+                        _new_pts.append((_x, _y, _k))
+                    elif (_x, _y) in _cand_set:
+                        _new_pts.append((_x, _y, "tree_dot"))
+                        _n_dot += 1
+                elif _k == "tree_dot":
+                    if _block_u is not None and _block_u.contains(
+                            _Pt(_x, _y)):
+                        continue
+                    _new_pts.append((_x, _y, _k))
+                    _n_dot += 1
+                else:
+                    _new_pts.append((_x, _y, _k))
+            points = _new_pts
             print(f"  综合：独立树选画 {_n_tree0} → {len(_kept_xy)} 棵"
-                  f"（417 只画开阔地显著独立树）")
+                  f"（417 显著独立树：孤立必留、成簇疏格、"
+                  f"林冠/水面/建筑内不画）；真位置树点 "
+                  f"{_n_dot} 个（疏化成簇树原位表达，v6.40）")
         except Exception as _e:
             print(f"  综合：独立树选画跳过（{_e}）")
 
@@ -3332,13 +5107,14 @@ def main():
         # v6.28：掩膜并集先净化（假海面曾让海岸图幅等高线全灭）
         _wu = _water_union_sanitised(areas, 4 * half_w * half_h)
         _break_lines = []
-        for _hw, _cs in roads:
-            _st = ROAD_STYLE.get(_hw)
-            _fillw = _st[1] if _st else 0.5
-            _half = max(0.4, _fillw * 0.3528 * scale / 1000.0 / 2.0)
-            _break_lines.append((_cs, _half))
+        for (_hw, _cs), _plan in zip(roads, road_plans):
+            # 断线半宽由绘制计划给出口径（成带符号 = 路面
+            # 半宽 + 边线余量；纸面符号线 ≈ 0.6 mm 总宽折
+            # 算；v6.37 前按六级内联计算，口径不变）
+            _break_lines.append((_cs, _plan["break_half_m"]))
         contour_pack = _gen.generalise_contours(
-            elev, args.interval, scale, _break_lines, _wu)
+            elev, args.interval, scale, _break_lines, _wu,
+            min_loop_area=180.0 if style == "sprint" else None)
         _cst = contour_pack["stats"]
         print(f"  综合：等高线 {_cst['lines_before']} 条 → "
               f"{_cst['lines_after']} 条，总长 "
@@ -3481,9 +5257,209 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = "".join(ch if ch.isalnum() else "-" for ch in title).strip("-").lower() or "map"
     base = out_dir / f"orienteering-{slug}-s{args.seed}"
+    # OSM 要素快照（v6.36，用户队列）：每次生成把原始抓取
+    # 结果存档，为「新旧数据差异 → 存疑项」（数据分新旧准
+    # 则）打底——本版只落快照，差异比对逻辑下版。
+    try:
+        _snap = Path(f"{base}-osm.json")
+        _snap.write_text(json.dumps(elements, ensure_ascii=False),
+                         encoding="utf-8")
+        print(f"  OSM 要素快照：{_snap}（{len(elements)} 个要素）")
+    except Exception as _e:
+        print(f"  OSM 要素快照保存失败（{_e}）")
     subtitle = (f"Orienteering map (auto-generated)  |  Scale 1:{scale}  |  "
                 f"Contours {args.interval:g} m  |  {time.strftime('%Y-%m-%d')}"
                 + (f"  |  {mode_label}" if mode_label else ""))
+    # 市区建筑合并（v6.39 §八）：sprint 样式且框内建筑数
+    # >400 时，相接/重叠的建筑面并成单一剪影。口径：直接
+    # unary_union 后取连通分量——相接面自然并合，≥2 m 的
+    # 真实间隙本就不相接、不会被并（间隙复核即此）。在此
+    # 时点合并（路线已生成、近建筑语境与冠层掩膜已用完个
+    # 体建筑），下游绘制/质检/导出见到的即图面剪影。forest
+    # 样式不启用（林地逐栋口径是既定规则）。
+    if style == "sprint" and len(buildings) > 400:
+        try:
+            _b_n0 = len(buildings)
+            _bu = unary_union(buildings)
+            _bcomps = list(_bu.geoms) if hasattr(_bu, "geoms") \
+                else [_bu]
+            _bcomps = [c for c in _bcomps
+                       if c.geom_type in ("Polygon", "MultiPolygon")
+                       and not c.is_empty]
+            if 0 < len(_bcomps) < _b_n0:
+                buildings = _bcomps
+                print(f"  综合：市区建筑合并 {_b_n0} → "
+                      f"{len(_bcomps)} 个剪影（相接/重叠足迹"
+                      "并集，真实间隙保留，v6.39）")
+        except Exception as _e:
+            print(f"  综合：市区建筑合并跳过（{_e}）")
+    # ---- v6.40 制图综合 + 先辨面后画路（短距离）----
+    # ① 建筑综合扩展：间隙弥合合并（<0.3 mm 纸面间隙视为
+    # 相接）+ 亚最小碎片省略计数；② 平台辨识：连续铺装面
+    # （广场/平台/停车场 apron 连成片者）先成面，面内非干道
+    # 线不再渲染为道路（Lijian 定规：先辨面、后画路；多级
+    # 平台逐级成面、级间台阶 532 成带保留）；③ 点让位：次要
+    # 点符号（树/树点）落入建筑/水面并集者省略计数，重要符
+    # 号（地标/塔/泉/岩等）不动；④ 铺装碎面省略计数。全部
+    # 省略均计数入日志，不许无声消失。
+    if style == "sprint":
+        try:
+            _mm_g = scale / 1000.0
+
+            def _frag_g(_p):
+                _b = _p.bounds
+                return min(_b[2] - _b[0], _b[3] - _b[1]) \
+                    < 0.4 * _mm_g or _p.area < (0.4 * _mm_g) ** 2
+
+            if len(buildings) > 400:
+                _frag_in = sum(1 for _b in buildings if _frag_g(_b))
+                _hg = 0.15 * _mm_g
+                _closed = []
+                for _b in buildings:
+                    try:
+                        _closed.append(_b.buffer(_hg))
+                    except Exception:
+                        _closed.append(_b)
+                _cu = unary_union(_closed)
+                _cc = list(_cu.geoms) if hasattr(_cu, "geoms") \
+                    else [_cu]
+                _kept_b, _omit_b = [], 0
+                for _c in _cc:
+                    try:
+                        _c2 = _c.buffer(-_hg)
+                    except Exception:
+                        _c2 = _c
+                    _ps = list(_c2.geoms) if hasattr(_c2, "geoms") \
+                        else [_c2]
+                    for _pp in _ps:
+                        if _pp.is_empty or _pp.geom_type not in (
+                                "Polygon", "MultiPolygon"):
+                            continue
+                        if _frag_g(_pp):
+                            _omit_b += 1
+                            continue
+                        _kept_b.append(_pp)
+                if _kept_b:
+                    print(f"  综合：建筑间隙弥合（<0.3 mm 纸面间隙"
+                          f"并合）{len(buildings)} → "
+                          f"{len(_kept_b)} 个剪影；输入亚最小碎片 "
+                          f"{_frag_in} 个、弥合后仍独立的亚最小碎片"
+                          f"省略 {_omit_b} 个（计数入册，v6.40）")
+                    buildings = _kept_b
+            # ② 平台辨识与面内路抑制
+            # 辨识口径（v6.40 两轮教训）：平台 = 真实铺装面以
+            # ≤2 m 间隙闭合后的连通域，且：真实铺装占域面积
+            # ≥80%、域内建筑覆盖 ≤15%、单片 ≤3 ha。禁用道路
+            # 带做连接件——校园里 501 带会把全校铺装面连成巨
+            # 型连通域、误吞整个路网（UBC 首跑实测 50.8 ha/
+            # 抑制 2031 条）；占比门槛过低则城市街块（铺装面
+            # 只占街块一部分、其余是建筑与绿化）整块被吞
+            # （Downtown 二跑实测 57% 图幅/抑制 502 条）。
+            # 广场/台地/停车场 apron 的面本身连片且几乎全
+            # 铺装，闭合＋高占比即可成域；面内线是否抑制只
+            # 看它是否落在域内。
+            _paved0 = [p for k, p in areas if k == "paved"]
+            if _paved0:
+                _pu = unary_union(_paved0)
+                try:
+                    _bld_u2 = unary_union(buildings) if buildings \
+                        else None
+                except Exception:
+                    _bld_u2 = None
+                _all_u = _pu.buffer(2.0)
+                _comps = list(_all_u.geoms) if hasattr(
+                    _all_u, "geoms") else [_all_u]
+                _plats = []
+                for _c in _comps:
+                    try:
+                        _c2 = _c.buffer(-2.0)
+                    except Exception:
+                        continue
+                    _ps = list(_c2.geoms) if hasattr(_c2, "geoms") \
+                        else [_c2]
+                    for _pp in _ps:
+                        if _pp.is_empty or _pp.area < 400.0 \
+                                or _pp.area > 30000.0:
+                            continue
+                        try:
+                            _share = _pp.intersection(_pu).area \
+                                / _pp.area
+                            _bshare = 0.0
+                            if _bld_u2 is not None:
+                                _bshare = _pp.intersection(
+                                    _bld_u2).area / _pp.area
+                        except Exception:
+                            _share, _bshare = 0.0, 1.0
+                        if _share >= 0.8 and _bshare <= 0.15:
+                            _plats.append(_pp)
+                if _plats:
+                    areas = areas + [("paved", _pp) for _pp in _plats]
+                    org_meta["area_meta"] = org_meta["area_meta"] + [
+                        {"evidence": "连续铺装面综合（v6.40 先辨面"
+                                     "后画路：广场/平台/停车场连片）",
+                         "confidence": "medium",
+                         "key": "platform_face"} for _ in _plats]
+                    _plat_u = unary_union(_plats)
+                    _KEEP_HW = {"motorway", "trunk", "primary",
+                                "secondary", "tertiary",
+                                "residential", "unclassified",
+                                "living_street"}
+                    _sup_n, _sup_len = 0, 0.0
+                    for (_hw2, _cs2), _pl2 in zip(roads, road_plans):
+                        if _pl2["symbol"] == "532" \
+                                or _hw2 in _KEEP_HW or len(_cs2) < 2:
+                            continue
+                        try:
+                            _ln2 = LineString(_cs2)
+                            _in = _ln2.intersection(_plat_u).length
+                        except Exception:
+                            continue
+                        if _ln2.length > 0 and _in >= 0.85 * _ln2.length:
+                            _pl2["pieces"] = []
+                            _sup_n += 1
+                            _sup_len += _in
+                    print(f"  综合：连续铺装面辨识 {len(_plats)} 片"
+                          f"（合计 {sum(p.area for p in _plats):.0f} "
+                          f"m²）；面内非干道线抑制 {_sup_n} 条"
+                          f"（面内段长 {_sup_len:.0f} m 不再成带，"
+                          "台阶与干道保留，v6.40 先辨面后画路）")
+            # ③ 点让位
+            try:
+                _solid = list(buildings) + [p for k, p in areas
+                                            if k == "water"]
+                _solid_u = unary_union(_solid) if _solid else None
+            except Exception:
+                _solid_u = None
+            if _solid_u is not None and points:
+                _kp, _yn = [], 0
+                for _x, _y, _k in points:
+                    if _k in ("tree", "tree_dot", "bench",
+                              "picnic_table") and _solid_u.contains(
+                            Point(_x, _y)):
+                        _yn += 1
+                        continue
+                    _kp.append((_x, _y, _k))
+                if _yn:
+                    points = _kp
+                    print(f"  综合：点让位 {_yn} 个（次要树点落入"
+                          "建筑/水面并集，省略并计数；重要符号"
+                          "不动，v6.40）")
+            # ④ 铺装碎面省略
+            if len(org_meta["area_meta"]) == len(areas):
+                _ka, _km, _sl = [], [], 0
+                for (_k, _p), _m in zip(areas,
+                                        org_meta["area_meta"]):
+                    if _k == "paved" and _frag_g(_p):
+                        _sl += 1
+                        continue
+                    _ka.append((_k, _p))
+                    _km.append(_m)
+                if _sl:
+                    areas, org_meta["area_meta"] = _ka, _km
+                    print(f"  综合：铺装亚最小碎面省略 {_sl} 片"
+                          "（计数入册，v6.40）")
+        except Exception as _e:
+            print(f"  综合：v6.40 综合段跳过（{_e}）")
     draw_map(str(base), title + " — Orienteering", subtitle, proj, half_w, half_h,
              scale, areas, buildings, roads, waters_line, barriers,
              elev, args.interval, course, codes, total, climb, points, style,
@@ -3497,18 +5473,22 @@ def main():
              north_lw=args.north_width,
              north_spacing=args.north_spacing,
              contour_pack=contour_pack, road_levels=road_levels,
-             labels=org_meta.get("labels", ()))
+             road_widths=road_widths, banks=bank_lines,
+             road_plans=road_plans, landforms=landform_xy,
+             body_only=args.body_only,
+             labels=org_meta.get("labels", ()) if os.environ.get("ORIMAP_LABELS") else (),
+             unidentified_rings=org_meta.get("unidentified_rings", ()),
+             forbidden_roads=forbidden_roads)
 
     # 核勘清单 + 地图级质检（v6.19，与综合阶段配套）：只记录、
     # 只报告，不改变图面、不拦截出图。底图与带路线任务都产出。
     try:
         _date = time.strftime("%Y-%m-%d")
-        # 核勘清单的路径项 = 六级⑥（与 organise 的 weak 标记
-        # 同集同口径，v6.19 的 105 条即此集合，不重复计数）
-        _weak_roads = [(m, cs) for (_h, cs), m, _lv
-                       in zip(roads, org_meta["road_meta"],
-                              road_levels)
-                       if _lv == 6]
+        # 核勘清单的道路项（v6.37）：明显程度未知的小径链
+        # （按链合并，带机器预判）——「疑似路径」符号级退
+        # 役，未核实存在性只产生清单项、不产生符号。
+        _road_items = _gen.build_road_survey_items(
+            road_records, roads, proj)
         # 疑似禁区候选只在野外场景启用（林冠覆盖 ≥20%）：
         # 农田区满图农田时逐块提示没有意义（v6.25）
         _canopy_share = (sum(r["area"] for r in canopy_records)
@@ -3520,10 +5500,150 @@ def main():
             # access=private 候选（v6.28）数量少而具体，
             # 城区图幅同样保留。
             _suspects = [s for s in _suspects if s[1] == "private"]
+        # 推断紫区核对（v6.36）：短距离图上每一块住宅紫逐块
+        # 入清单——推断面（建筑密度）与 OSM 直标面分开标注
+        # 来源（紫区核对准则：紫是推断不是事实，实勘确认
+        # 可进入即取消紫）。林地式样住宅面非紫，走既有项。
+        _purple = []
+        if style == "sprint":
+            _inf_ids = {id(_sp) for _sp in _res_faces}
+            for _sp in _res_faces:
+                _purple.append((_sp, "建筑密度推断住宅地"))
+            # 直标紫同规入册（v6.39 §六，BCCH 漏洞）：OSM 直
+            # 标住宅面必须逐块进核对清单、来源可区分。旧版
+            # 虽已传参，但整块多边形只按其质心立一项——BCCH
+            # 东南大块的母多边形质心在别处，该块实得 0 项。
+            # 现按子多边形拆分并裁到图框：框内每一块直标紫
+            # 都在自身位置立项，框外部分不立虚项。
+            try:
+                from shapely.geometry import box as _pbox
+                _pframe = _pbox(-half_w, -half_h, half_w, half_h)
+            except Exception:
+                _pframe = None
+            for (_k, _p) in areas:
+                if _k == "residential" and id(_p) not in _inf_ids:
+                    _subs = list(_p.geoms) \
+                        if isinstance(_p, MultiPolygon) else [_p]
+                    for _sub in _subs:
+                        _entry = _sub
+                        if _pframe is not None:
+                            try:
+                                _entry = _sub.intersection(_pframe)
+                            except Exception:
+                                _entry = _sub
+                        if _entry is not None \
+                                and not _entry.is_empty \
+                                and _entry.area > 0:
+                            _purple.append(
+                                (_entry, "OSM 直标住宅面"))
+            # 碎片取消转入册（v6.39 §六）：build_survey_items
+            # 已支持「碎片取消」来源分支（grade 明示未落图、
+            # 不谎称已涂紫），故正式传入 purple_faces 立项。
+            if _purple_cancelled:
+                for (_cp, _ca) in _purple_cancelled:
+                    _purple.append(
+                        (_cp, "推断紫碎片取消（高密区最小片幅）"))
+                print(f"  核勘接线：紫碎片取消 "
+                      f"{len(_purple_cancelled)} 片已传入 "
+                      "purple_faces 立「碎片取消」核对项")
+        # 大面积存疑面立项接线（v6.39 §五/§十）：施工面
+        # （construction 类，≥200 m²）与湿地/marsh 面
+        # （≥2000 m²）整面存疑、桌面不可判，必须有项——
+        # 参数格式按 generalisation.build_survey_items 现行
+        # 签名（已落地：wetland_faces=(poly, area_m2, 来源)、
+        # construction_faces=(poly, area_m2)）；签名若在集
+        # 成时变动，以 inspect 守卫、缺参时只日志计数不崩。
+        _wet_faces = []
+        _con_faces = []
+        for _k, _p in areas:
+            if _k == "marsh" and _p.area >= 2000:
+                _subs = list(_p.geoms) \
+                    if isinstance(_p, MultiPolygon) else [_p]
+                for _sub in _subs:
+                    if _sub.area >= 2000:
+                        _wet_faces.append(
+                            (_sub, round(_sub.area),
+                             "OSM natural=wetland/marsh 面"))
+            elif _k == "construction" and _p.area >= 200:
+                _subs = list(_p.geoms) \
+                    if isinstance(_p, MultiPolygon) else [_p]
+                for _sub in _subs:
+                    if _sub.area >= 200:
+                        _con_faces.append(
+                            (_sub, round(_sub.area)))
+        if _wet_faces or _con_faces:
+            print(f"  核勘接线：大面存疑立项——湿地 "
+                  f"{len(_wet_faces)} 面（≥2000 m²）、施工 "
+                  f"{len(_con_faces)} 面（≥200 m²）")
+        import inspect as _inspect
+        _bs_params = _inspect.signature(
+            _gen.build_survey_items).parameters
+        _extra_kw = {}
+        if "wetland_faces" in _bs_params:
+            _extra_kw["wetland_faces"] = _wet_faces
+        elif _wet_faces:
+            print("  核勘接线：wetland_faces 参数未落地，"
+                  "湿地大面仅日志计数，待对齐")
+        if "construction_faces" in _bs_params:
+            _extra_kw["construction_faces"] = _con_faces
+        elif _con_faces:
+            print("  核勘接线：construction_faces 参数未落地，"
+                  "施工大面仅日志计数，待对齐")
         _s_items, _s_agg = _gen.build_survey_items(
-            canopy_records, _weak_roads, landform_xy,
+            canopy_records, landform_xy,
             derived_builtup, proj, rock_candidates=rock_cands,
-            suspect_areas=_suspects)
+            suspect_areas=_suspects, purple_faces=_purple,
+            bank_candidates=bank_cands, road_items=_road_items,
+            veg_extra_items=_veg_extra_items, **_extra_kw)
+        # 电力线走廊疑问项（v6.40，Camosun 复拆 §5）：成图
+        # 亮绿清理带是实勘知识、OSM 无走廊面——只立项待
+        # 核，不落图（数据上限销账口径）。
+        if powerlines:
+            _cor_n = 0
+            for _pcs in powerlines:
+                if _cor_n >= 6:
+                    break
+                if len(_pcs) < 2:
+                    continue
+                try:
+                    _cl = LineString(_pcs)
+                except Exception:
+                    continue
+                if _cl.length < 100.0:
+                    continue
+                _cc = _cl.centroid
+                _clat, _clon = proj.inverse(_cc.x, _cc.y)
+                _s_items.append({
+                    "type": "电力线走廊（清理带待核）",
+                    "lat": round(_clat, 5), "lon": round(_clon, 5),
+                    "grade": "图上仅画 510 线、未画清理带",
+                    "area_m2": 0,
+                    "confidence": "low", "priority": "中",
+                    "evidence": "OSM 仅有 power=line 线要素，"
+                                "无 cutline/走廊清理带面要素"
+                                "（Camosun 复拆 §5）",
+                    "reason": "GVOC 成图把电力线走廊画成亮绿"
+                              "清理带（线状参照）——那是实勘"
+                              "知识：请实勘确认走廊下清理宽度"
+                              "与植被等级，确认后在编辑器按"
+                              "406 级带补绘；未确认前图面只"
+                              "保留刻度线",
+                })
+                _cor_n += 1
+            if _cor_n:
+                print(f"  核勘接线：电力线走廊疑问项 {_cor_n} 条"
+                      "（清理带待核，只立项不落图，v6.40）")
+        # 410 候选立项（v6.42，点云低带检出层）：候选只进清
+        # 单、不落图定级（410 须正面证据，见体系 v1.6 §五）。
+        if _lb_cands:
+            try:
+                import lidar_lowband as _lbm2
+                _cand_items = _lbm2.candidate_items(_lb_cands, proj)
+                _s_items.extend(_cand_items)
+                print(f"  核勘接线：410 候选 {len(_cand_items)} 片"
+                      "（点云低带检出，只立项不落图，v6.42）")
+            except Exception as _e:
+                print(f"  核勘接线：410 候选立项跳过（{_e}）")
         _sp, _sj = _gen.write_survey(
             f"{base}-survey", _s_items, _s_agg,
             {"title": title, "lat": lat, "lon": lon,
@@ -3569,12 +5689,32 @@ def main():
             cand_total=_cands_total)
         print(f"  实勘明细表：{_stp}（疑问 {len(_s_items)} 项"
               f"、设点候选 {_cands_total} 个）")
+        # 双诊断图（v6.42，体系 v1.6 第六节标准交付形态）：
+        # 实际冠层覆盖图 ＋ 预测通行性及置信度图，与主图同
+        # 批交付；无点云覆盖时不产出（不拿冠层推断冒充实测）。
+        if _lb_grid is not None:
+            try:
+                import lidar_lowband as _lbm3
+                _diag = _lbm3.write_diag_maps(
+                    base, _lb_grid, canopy_records, _lb_cands, decl)
+                print(f"  双诊断图：{'、'.join(_diag)}"
+                      "（冠层覆盖实测＋通行性预测/置信度）")
+            except Exception as _e:
+                print(f"  双诊断图跳过（{_e}）")
         import map_qc as _mqc
         _qctx = {
             "title": title, "lat": lat, "lon": lon, "scale": scale,
+            "proj": proj,
+            "png_path": f"{base}.png",
             "interval": args.interval, "style": style,
             "decl_deg": decl, "decl_src": decl_src,
             "elev_source": elev_source,
+            "paper": (lambda _s: {
+                "sheet_mm": [round(_s[0]), round(_s[1])],
+                "fit": _paper_fit(_s[0], _s[1])[0],
+                "orientation": _paper_fit(_s[0], _s[1])[1]})(
+                    _sheet_size_mm(half_w, half_h, scale,
+                                   body_only=args.body_only)),
             "north_color": args.north_color,
             "half_w": half_w, "half_h": half_h, "date": _date,
             "has_course": bool(course),
@@ -3583,12 +5723,15 @@ def main():
             "barriers": barriers, "railways": railways,
             "powerlines": powerlines, "aerialways": aerialways,
             "cliffs": cliffs, "buildings_n": len(buildings),
+            "buildings": buildings,
             "building_fills": classify_building_fills(buildings),
-            "points": points, "peaks_n": len(peaks),
+            "points": [p for p in points
+                       if p[2] not in ("bench", "picnic_table")],
+            "peaks_n": len(peaks),
             "oob_n": len(oob), "oob_corridors": oob_corridors,
             "veg_merge": veg_merge_stats,
             "elev": elev,
-            "weak_paths_n": len(_weak_roads),
+            "weak_paths_n": len(_road_items),
             "road_levels": road_levels,
             "contour_stats": contour_pack["stats"]
             if contour_pack else None,
@@ -3621,9 +5764,15 @@ def main():
             "interval": args.interval, "decl_deg": decl,
             "half_w": half_w, "half_h": half_h,
             "areas": areas, "canopy": canopy_draw, "oob": oob,
-            "sea_fill": _sea_fill_map(areas, 4 * half_w * half_h),
+            "sea_fill": _sea_fill_map(
+                areas, 4 * half_w * half_h,
+                frame_poly=Polygon([(-half_w, -half_h),
+                                    (half_w, -half_h),
+                                    (half_w, half_h),
+                                    (-half_w, half_h)])),
             "buildings": buildings, "roads": roads,
             "road_levels": road_levels,
+            "road_symbols": [r["symbol"] for r in road_records],
             "waters_line": waters_line, "barriers": barriers,
             "railways": railways, "powerlines": powerlines,
             "aerialways": aerialways, "cliffs": cliffs,
@@ -3749,21 +5898,27 @@ def main():
         except Exception as e:
             print(f"  IOF XML 导出失败（不影响地图）：{e}")
         # 路线一致性检查（仅提示，不影响出图；规则源自 Purple Pen
-        # Event Audit 精简版）。自选模式下未被用户指定的起/终点不算
-        # 「指定」——自动补位的不放进检查序列，NO_START/NO_FINISH
-        # 据此判定；预设/自动路线起终点由程序成套生成，视为已指定。
+        # Event Audit 精简版）。D2 修复（2026-11-16 故障排查）：生成
+        # 端在自选模式下同样会安放起/终点并画进图面、controls 与
+        # IOF XML，审计若再报 NO_START/NO_FINISH 错误便与成品自相
+        # 矛盾。改为：起/终点一律进检查序列；未显式指定的标 auto，
+        # 审计降为「提示」（AUTO_START/AUTO_FINISH）；只有真正缺失
+        # 或终点退化为与起点同位时才报错。
         try:
             import course_audit
             custom = bool(args.points)
-            start_ok = (not custom) or args.start_pt is not None
-            finish_ok = (not custom) or args.finish_pt is not None
+            start_ok = True
+            finish_ok = True
+            auto_start = custom and args.start_pt is None
+            auto_finish = custom and args.finish_pt is None
             if finish[:2] == start[:2]:
                 finish_ok = False   # 终点退化为与起点同位 = 无终点
+                auto_finish = False
             apts = []
             if start_ok:
                 apts.append({"role": "start", "num": None, "code": None,
                              "x": start[0], "y": start[1],
-                             "desc": start[2]})
+                             "desc": start[2], "auto": auto_start})
             for i, c in enumerate(controls):
                 apts.append({"role": "control", "num": i + 1,
                              "code": codes[i], "x": c[0], "y": c[1],
@@ -3771,7 +5926,7 @@ def main():
             if finish_ok:
                 apts.append({"role": "finish", "num": None, "code": None,
                              "x": finish[0], "y": finish[1],
-                             "desc": finish[2]})
+                             "desc": finish[2], "auto": auto_finish})
             awarn = course_audit.audit_course(apts, total, climb,
                                               half_w, half_h,
                                               mode=args.mode)
@@ -3793,6 +5948,55 @@ def main():
                 print("  一致性检查：未发现问题")
         except Exception as e:
             print(f"  一致性检查失败（不影响地图）：{e}")
+    # 要素出路台账（v6.36，素材不无声消失）：抓到的要素只
+    # 有三条出路——落图、进核勘清单、名目省略（标准/口径
+    # 明说不逐个画者，逐条列于日志末）。按类对账打印，
+    # 抓取数与落图数差距大的类即下轮排查对象。
+    try:
+        from collections import Counter as _Ctr
+        _fetched = _Ctr()
+        for _e in elements:
+            _t = _e.get("tags", {})
+            if _e.get("type") == "node" \
+                    and _t.get("natural") == "tree":
+                _fetched["单株树 natural=tree"] += 1
+            elif _t.get("highway") == "steps":
+                _fetched["台阶 highway=steps"] += 1
+            elif _t.get("landuse") == "flowerbed" \
+                    or _t.get("leisure") == "flowerbed":
+                _fetched["花坛 flowerbed"] += 1
+            elif _e.get("type") == "way" and _t.get("barrier"):
+                _fetched["线状障碍 barrier=*（way）"] += 1
+            elif _t.get("natural") in ("wood", "scrub") \
+                    or _t.get("landuse") == "forest":
+                _fetched["林地/灌木 wood/scrub/forest"] += 1
+        _drawn = {
+            "单株树 natural=tree":
+                sum(1 for _x, _y, _k in points if _k == "tree"),
+            "台阶 highway=steps":
+                sum(1 for _h, _c in roads if _h == "steps"),
+            "花坛 flowerbed":
+                sum(1 for _k, _p in areas if _k == "flowerbed"),
+            "线状障碍 barrier=*（way）": len(barriers),
+            "林地/灌木 wood/scrub/forest":
+                sum(1 for _k, _p in areas
+                    if _k in ("forest", "veg_slow", "veg_walk",
+                              "veg_fight")),
+        }
+        print("  要素出路台账（抓取 → 落图）：")
+        for _cls, _n in _fetched.items():
+            print(f"    {_cls}：抓取 {_n} → 落图 "
+                  f"{_drawn.get(_cls, 0)}")
+        print("    名目省略（口径明说不逐个画）：住宅后院泳池群"
+              "（密度制判建成区面）；access=private/废弃道路"
+              "（按地面实况符号绘制，通行性由紫区/核勘项承载，"
+              "v6.37 前「灰线表达」口径退役）；林冠面/林地/水面/"
+              "建筑内单株树"
+              "（地面自有表达）；成簇单株树超出间距者（开阔地"
+              "由 402 点屏表达）；小面积林冠碎面（核勘清单汇"
+              "总计数，不逐项）")
+    except Exception as _e:
+        print(f"  要素出路台账跳过（{_e}）")
     print(f"完成：{base}.png / .pdf / -controls.txt")
 
 

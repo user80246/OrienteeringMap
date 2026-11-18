@@ -109,6 +109,12 @@ AREA_CODES = {
     "veg_fight": ["410", "411"], "bare_rock": ["213"],
     "scree": ["211", "210", "212"], "paved": ["501"],
     "residential": ["501"],
+    "campus": ["501"], "flowerbed": ["520"],
+    # v6.39 新类：施工=临时禁区口径（709），屋顶棚盖=526，
+    # 跑道环带=碎石面，储罐=塔类候选（无面积符号时回退链兜底）
+    "construction": ["709", "520"], "roof": ["526", "501"],
+    "track": ["211", "210", "212"],
+    "storage_tank": ["525", "524"],
 }
 OOB_CODES = {"sprint": ["520", "709"], "forest": ["709", "520"]}
 CONTOUR_CODES = ["101"]
@@ -129,6 +135,25 @@ ROAD_CODES_SPRINT = {
 }
 ROAD_L1_MAJOR_SPRINT = ["501.19", "501.9", "501.8"]
 ROAD_L1_TRACK_SPRINT = ["505.2", "505.1"]
+
+# v6.37 双轴符号 → OOM 符号候选链（按图式分开；501/505 短
+# 距离成带符号在 OOM 里是线符号近似，与 PNG 主图口径不同，
+# 以符号集实际可用者为准）
+SYMBOL_CODES = {
+    "forest": {
+        "502": ["502", "503"], "503": ["503"],
+        "504": ["504", "503"], "505": ["505"],
+        "506": ["506"], "507": ["507", "506"],
+        "508": ["508", "507"],
+        "532": ["532"],
+    },
+    "sprint": {
+        "501": ["501.19", "501.9", "501.8"],
+        "505": ["505.2", "505.1"],
+        "506": ["506", "507"], "507": ["507"],
+        "532": ["532"],
+    },
+}
 RAILWAY_CODES = ["509", "509.1"]
 POWERLINE_CODES = ["510"]
 BARRIER_CODES = {
@@ -138,7 +163,8 @@ BARRIER_CODES = {
 }
 CLIFF_CODES = ["201", "202"]
 POINT_CODES = {
-    "tree": ["417", "418"], "rock": ["204", "205"],
+    "tree": ["417", "418"], "tree_dot": ["417", "418"],
+    "rock": ["204", "205"],
     "spring": ["312", "311"], "drinking_water": ["311", "312"],
     "fountain": ["311"], "cave": ["214"],
     "tower": ["524", "525"], "water_tower": ["524", "525"],
@@ -400,7 +426,8 @@ def _fallback_contours(elev, interval):
 def export_omap(out_path, ctx):
     """ctx 键：title, proj, lat, lon, scale, style, interval,
     decl_deg, half_w, half_h, areas, canopy, oob, buildings,
-    roads, road_levels, waters_line, barriers, railways,
+    roads, road_levels（v6.37 起优先 road_symbols 双轴符号
+    名，levels 仅作旧口径回退）, waters_line, barriers, railways,
     powerlines, aerialways, cliffs, points, peaks,
     contour_pack, elev。
     返回 (路径字符串, 统计字典)。统计含每类「管线计数 →
@@ -478,10 +505,33 @@ def export_omap(out_path, ctx):
         add_area(cat, f"canopy:{kind}", poly,
                  AREA_CODES.get(kind, ["401"]))
     # 2) OSM 面：405 先行（渲染在冠层之下的背景面），其余随后
+    # 导出从渲染口径（v6.40，Camosun 复拆 §3）：渲染时林地
+    # 405 白只是底子、有效等级由冠层定级面给出；.omap 若整
+    # 面导 405，编辑器里 bog 会读成全白可奔跑——林地面先
+    # 按冠层并集裁掉已被定级覆盖的部分，405 只留残余。
+    _canopy_u = None
+    try:
+        if ctx.get("canopy"):
+            from shapely.ops import unary_union as _uu_o
+            _canopy_u = _uu_o([p for _k, p in ctx["canopy"]])
+    except Exception:
+        _canopy_u = None
+    _forest_clipped = 0
     for want_forest in (True, False):
         for kind, poly in ctx["areas"]:
             if (kind == "forest") != want_forest:
                 continue
+            if kind == "forest" and _canopy_u is not None:
+                try:
+                    _resid = poly.difference(_canopy_u)
+                    if _resid is None or _resid.is_empty:
+                        _forest_clipped += 1
+                        continue
+                    if abs(_resid.area - poly.area) > 1.0:
+                        _forest_clipped += 1
+                    poly = _resid
+                except Exception:
+                    pass
             if kind == "water" and ctx.get("sea_fill"):
                 # v6.31: export the land-clipped sea, same as rendered
                 subs = list(poly.geoms) if isinstance(poly, MultiPolygon) else [poly]
@@ -520,12 +570,12 @@ def export_omap(out_path, ctx):
             add_line("contour:form", "contour:form", coords,
                      CONTOUR_FORM_CODES)
     # 5) 水系线
-    for coords, interm in ctx["waters_line"]:
+    for coords, interm, _wcls in ctx["waters_line"]:
         add_line("waterline:intermittent" if interm else "waterline",
                  "waterline:intermittent" if interm else "waterline",
                  coords,
                  WATERLINE_INTERM_CODES if interm else WATERLINE_CODES)
-    # 6) 道路（六级）
+    # 6) 道路（v6.37 双轴符号优先；六级仅作旧口径回退）
     road_codes = ROAD_CODES_SPRINT if style == "sprint" \
         else ROAD_CODES_FOREST
     lv_major = ROAD_L1_MAJOR_SPRINT if style == "sprint" \
@@ -533,8 +583,17 @@ def export_omap(out_path, ctx):
     lv_track = ROAD_L1_TRACK_SPRINT if style == "sprint" \
         else ROAD_L1_TRACK_FOREST
     levels = ctx["road_levels"] or [None] * len(ctx["roads"])
+    _road_syms = ctx.get("road_symbols")
     _bridges_absorbed = 0
-    for (hw, coords), lv in zip(ctx["roads"], levels):
+    for _ri, ((hw, coords), lv) in enumerate(
+            zip(ctx["roads"], levels)):
+        if _road_syms and _ri < len(_road_syms):
+            _sym = _road_syms[_ri]
+            codes = SYMBOL_CODES[style].get(
+                _sym, road_codes.get(lv or 3))
+            add_line(f"road:{_sym}", f"road:{_sym}",
+                     coords, codes)
+            continue
         if lv == 1 and hw in ("motorway", "trunk", "primary"):
             codes = lv_major
         elif lv == 1 and hw == "track":
@@ -582,7 +641,14 @@ def export_omap(out_path, ctx):
                     bump("building", "objects")
     # 11) 点地物（图框外不导：渲染同样不画）
     _pts_out = 0
+    _pts_skip = 0
     for x, y, kind in ctx["points"]:
+        # v6.40：长椅/野餐桌图面不画（无 ISOM/ISSprOM 长椅符
+        # 号，v6.38 口径），导出同步跳过——旧版写成 531 ×
+        # 与图面不一致（QE 框实测 84 个）。
+        if kind in ("bench", "picnic_table"):
+            _pts_skip += 1
+            continue
         bump(f"point:{kind}", "pipeline")
         if not (-ctx["half_w"] <= x <= ctx["half_w"]
                 and -ctx["half_h"] <= y <= ctx["half_h"]):
@@ -598,6 +664,9 @@ def export_omap(out_path, ctx):
     if _pts_out:
         notes_fb.append(f"点地物 {_pts_out} 个在图框外，未导出"
                         "（渲染同样不画）")
+    if _pts_skip:
+        notes_fb.append(f"长椅/野餐桌 {_pts_skip} 个未导出"
+                        "（图面不画长椅符号，v6.40 与图面统一）")
     # 12) 山顶（高程点 + 注记）
     for x, y, ele, _nm in ctx["peaks"]:
         bump("peak", "pipeline")
@@ -667,4 +736,6 @@ def export_omap(out_path, ctx):
                         "ref_e": gr.E0, "ref_n": gr.N0}
     stats["_fallbacks"] = notes_fb
     stats["_resolved"] = resolved
+    if _forest_clipped:
+        stats["_forest_canopy_clipped"] = _forest_clipped
     return str(out_path), stats

@@ -3,3 +3,6 @@ shapely
 requests
 numpy
 pyproj
+rasterio
+scipy
+laspy
