@@ -830,6 +830,62 @@ def _canopy9_window(grid, i0, i1, j0, j1, k, e0, n1):
     return out
 
 
+def _chaikin_ring(coords, rounds=2):
+    """闭合环 Chaikin 切角（簇界平滑用）。"""
+    pts = [np.asarray(p, float) for p in coords[:-1]]
+    for _ in range(rounds):
+        if len(pts) < 3:
+            break
+        out = []
+        for i in range(len(pts)):
+            p, q = pts[i], pts[(i + 1) % len(pts)]
+            out.append(0.75 * p + 0.25 * q)
+            out.append(0.25 * p + 0.75 * q)
+        pts = out
+    if not pts:
+        return list(coords)
+    return [(float(x), float(y)) for x, y in pts] + \
+        [(float(pts[0][0]), float(pts[0][1]))]
+
+
+def _smooth_poly(poly):
+    """簇多边形限漂移平滑：Chaikin 两轮去栅格锯齿（连片
+    判据——簇界顺地形曲线口径）；面积漂移出 [0.7, 1.15]
+    或几何无效时回退原形。"""
+    from shapely.geometry import Polygon as _Poly
+    from shapely.ops import unary_union as _uu
+
+    def _one(p):
+        try:
+            q = _Poly(_chaikin_ring(list(p.exterior.coords)),
+                      [_chaikin_ring(list(r.coords))
+                       for r in p.interiors])
+        except Exception:
+            return p
+        if not q.is_valid:
+            q = q.buffer(0)
+        if q.is_empty or q.geom_type != "Polygon":
+            return p
+        if not (0.7 * p.area <= q.area <= 1.15 * p.area):
+            return p
+        if q.area < p.area:
+            # 切角系统性缩面积——绕质心等比还原（上限
+            # 1.15 倍边长），保住覆盖不补缝。
+            from shapely.affinity import scale as _scale
+            s = min(1.15, math.sqrt(p.area / q.area))
+            if s > 1.01:
+                c = q.centroid
+                q2 = _scale(q, xfact=s, yfact=s, origin=(c.x, c.y))
+                if q2.is_valid and not q2.is_empty:
+                    q = q2
+        return q
+
+    parts = LowBandGrid._polygonal_parts(poly)
+    if not parts:
+        return poly
+    return _uu([_one(p) for p in parts])
+
+
 def carve_clumps(records, grid, path_lines_xy, wildland=False):
     """就地把有低带覆盖的林分切成实测信号簇，返回
     (stats, footprints_xy)。
@@ -905,8 +961,11 @@ def carve_clumps(records, grid, path_lines_xy, wildland=False):
         else:
             sig = mask & (canopy | (sub_share >= LADDER_406))
         sig_raw = sig
-        sig = ndi.binary_closing(sig,
-                                 structure=np.ones((3, 3))) & mask
+        # 不做闭运算（2026-11-18 连片判据）：闭运算会把
+        # ≤1 格宽的可通过空隙桥接成片——判据说「但凡中
+        # 间可以通过就要分开」。对角相接的灌木格仍按八连
+        # 通同簇（点接触不是通道）；≥1 格宽的通道保持断
+        # 开。碎斑由最小簇面积在下游把关。
         if verge is not None:
             keep = np.zeros_like(sig)
             for a, b in zip(*np.nonzero(sig)):
@@ -930,15 +989,16 @@ def carve_clumps(records, grid, path_lines_xy, wildland=False):
             cp = _blocks_poly(cells, (i0, j0), k, (e0, n1), poly_en)
             if cp is None or cp.area < CLUMP_MIN_AREA:
                 continue
+            cp = _smooth_poly(cp)
             nr = dict(r)
             nr["poly"] = grid.poly_to_xy(cp)
             nr["lb"] = dict(r.get("lb") or {})
             nr["lb_clump"] = True
             if not r.get("prior_ignited"):
-                # 定级只用信号格（闭运算桥接格是草坪/空地，
-                # 计入会把簇的均值份额稀释回 405 区——实测
-                # 教训）；信号格无份额（纯遮蔽冠层簇）时回
-                # 退到全部格。
+                # 定级只用信号格（连通域里的非信号格——如
+                # 对角桥格——多是草坪/空地，计入会把簇的均
+                # 值份额稀释回 405 区——实测教训）；信号格
+                # 无份额（纯遮蔽冠层簇）时回退到全部格。
                 grade_cells = [(a, b) for a, b in cells
                                if sig_raw[a, b]] or list(cells)
                 vals = [float(sub_share[a, b]) for a, b in grade_cells
