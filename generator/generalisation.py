@@ -357,7 +357,8 @@ def build_survey_items(canopy_records, landform_pts,
                        suspect_areas=(), purple_faces=(),
                        bank_candidates=(), road_items=(),
                        veg_extra_items=(), wetland_faces=(),
-                       construction_faces=()):
+                       construction_faces=(),
+                       bench_candidates=()):
     """汇总核勘清单条目（只记录、不改图面）。
 
     v6.37 自动化优先口径（Lijian 2026-11-16 定盘）：机器
@@ -671,6 +672,25 @@ def build_survey_items(canopy_records, landform_pts,
                       "边/梯田坎/路堑边候选），未在图上绘制为"
                       "土坎符号；请实勘确认是否为土坎及其走"
                       "向、坎高，确认后再在编辑器按 104 补绘",
+        })
+    # 台面/台地候选（v6.47，QE 复刻对照）：DTM 推断的贴坎
+    # 平坦带——人工台地系统的骨架，图面不落图（同进同出
+    # 口径）、只立项；实勘确认台面范围与坎线走向后在编辑
+    # 器补绘。
+    for cand in bench_candidates:
+        c = cand["poly"].centroid
+        lat, lon = proj.inverse(c.x, c.y)
+        items.append({
+            "type": "台面候选（DTM 推断）",
+            "lat": round(lat, 5), "lon": round(lon, 5),
+            "grade": "候选台面（未绘制，仅列入核勘清单待实勘确认）",
+            "area_m2": round(cand["area"]),
+            "confidence": "low", "priority": "普通",
+            "evidence": cand["evidence"],
+            "reason": "由 HRDEM DTM 推断的贴坎平坦带（人工"
+                      "台地/梯田面候选），未在图上绘制；请"
+                      "实勘确认台面范围、坎线走向与台阶位"
+                      "置，确认后在编辑器补绘台面与台阶",
         })
     # 大面存疑自动立项（v6.39 §十＋§五/§六衔接）：阈值过
     # 滤在调用方（orienteering_map 接线），本函数只管立
@@ -2761,6 +2781,221 @@ def extract_bank_candidates(xs, ys, dtm):
                 f"{long_e:.0f} m（台地边/梯田坎/路堑边候选）"),
         })
     out.sort(key=lambda c: -c["area"])
+    return out
+
+
+# ---------- 台面候选 + 陡径判台阶（v6.47，QE 复刻对照） ----------
+# Lijian 2026-11-18 定：平面与台阶是当前致命短板。原型在
+# QE 采石场实测（1 m 采样）：台面 = 坡度 ≤0.15 的平坦格
+# 且 12 m 内有 ≥0.40 陡坎格——提取带与 GVOC 成图的台地
+# 带逐条贴合（环带、东坎下台面、南弧台面均命中）；2 m
+# 采样下窄台面（2–5 m 宽）被平滑吞掉，故细网格步长须
+# ≤2 m。台面只进核勘清单、不落图（v6.39 地貌同进同出
+# 口径：DTM 推断地貌不试绘）；台阶则不同——径路本身是
+# OSM 实线、只改符号，且须过「攀坎」硬门（陡段 4 m 内
+# 有陡坎格）才落图，未过门者只立项。
+BENCH_FLAT_MAX = 0.15        # 台面坡度上限（rise/run）
+BENCH_BANK_MIN = 0.40        # 陡坎坡度下限（rise/run）
+BENCH_NEAR_M = 12.0          # 台面须贴坎的距离
+BENCH_MIN_AREA = 60.0        # m²
+STEP_GRADE_MIN = 0.30        # 陡径坡度下限（rise/run）
+STEP_RUN_MIN_M = 5.0         # 陡段最短长度
+STEP_BANK_NEAR_M = 4.0       # 落图硬门：陡段贴坎距离
+
+
+def extract_bench_candidates(xs, ys, dtm):
+    """细采样 DTM 提取台面/台地候选。返回 [{poly, area,
+    evidence}]，按面积降序；只供核勘立项。"""
+    xs = np.asarray(xs, dtype=float)
+    ys = np.asarray(ys, dtype=float)
+    g = np.asarray(dtm, dtype=float)
+    if g.size == 0 or np.isnan(g).all():
+        return []
+    g = np.nan_to_num(g, nan=float(np.nanmean(g)))
+    sx = float(xs[1] - xs[0])
+    sy = float(ys[1] - ys[0])
+    gy, gx = np.gradient(g, sy, sx)
+    slope = np.hypot(gx, gy)
+    from scipy import ndimage as _ndi
+    bank = slope >= BENCH_BANK_MIN
+    if not bank.any():
+        return []
+    dist = _ndi.distance_transform_edt(~bank,
+                                       sampling=(sy, sx))
+    bench = (slope <= BENCH_FLAT_MAX) & (dist <= BENCH_NEAR_M)
+    try:
+        from rasterio.features import shapes as _rio_shapes
+        from rasterio.transform import Affine as _Affine
+    except Exception:
+        return []
+    tr = _Affine(sx, 0.0, xs[0] - sx / 2, 0.0, -sy,
+                 ys[-1] + sy / 2)
+    mask = bench[::-1, :].astype(np.int32)
+    out = []
+    for geom, val in _rio_shapes(mask, mask=mask > 0,
+                                 transform=tr):
+        p = shapely.geometry.shape(geom)
+        if p.is_empty or p.area < BENCH_MIN_AREA:
+            continue
+        out.append({
+            "poly": p, "area": float(p.area),
+            "evidence": (
+                "HRDEM DTM 推断：贴陡坎的平坦带（坡度 "
+                f"≤{BENCH_FLAT_MAX:.2f}、{BENCH_NEAR_M:.0f} m "
+                f"内有 ≥{BENCH_BANK_MIN:.2f} 陡坎），面积 "
+                f"{p.area:.0f} m²——人工台地/梯田面候选"),
+        })
+    out.sort(key=lambda c: -c["area"])
+    return out
+
+
+def _dtm_bilinear(xs, ys, g, x, y):
+    sx = float(xs[1] - xs[0])
+    sy = float(ys[1] - ys[0])
+    fx = (x - xs[0]) / sx
+    fy = (y - ys[0]) / sy
+    ix, iy = int(fx), int(fy)
+    if ix < 0 or iy < 0 or ix >= len(xs) - 1 or iy >= len(ys) - 1:
+        return None
+    tx, ty = fx - ix, fy - iy
+    return float(g[iy, ix] * (1 - tx) * (1 - ty)
+                 + g[iy, ix + 1] * tx * (1 - ty)
+                 + g[iy + 1, ix] * (1 - tx) * ty
+                 + g[iy + 1, ix + 1] * tx * ty)
+
+
+def infer_step_runs(roads, xs, ys, dtm):
+    """沿 footway/path 径路按细 DTM 坡度找陡段。
+
+    返回 (runs, weak)：runs = [(road_idx, 子段坐标, 长 m,
+    最大坡度)] 过攀坎硬门、可落图；weak 同构、未过门、
+    只立项。子段坐标为原径路加密（2 m）点列的子列。
+    """
+    xs = np.asarray(xs, dtype=float)
+    ys = np.asarray(ys, dtype=float)
+    g = np.asarray(dtm, dtype=float)
+    if g.size == 0 or np.isnan(g).all():
+        return [], []
+    g = np.nan_to_num(g, nan=float(np.nanmean(g)))
+    sx = float(xs[1] - xs[0])
+    sy = float(ys[1] - ys[0])
+    gy, gx = np.gradient(g, sy, sx)
+    slope = np.hypot(gx, gy)
+    from scipy import ndimage as _ndi
+    bank = slope >= BENCH_BANK_MIN
+    dist_bank = _ndi.distance_transform_edt(
+        ~bank, sampling=(sy, sx)) if bank.any() else None
+
+    def bank_near(x, y):
+        if dist_bank is None:
+            return False
+        v = _dtm_bilinear(xs, ys, dist_bank, x, y)
+        return v is not None and v <= STEP_BANK_NEAR_M
+
+    runs, weak = [], []
+    for ri, (hw, coords) in enumerate(roads):
+        if hw not in ("footway", "path") or len(coords) < 2:
+            continue
+        dense = []
+        for i in range(len(coords) - 1):
+            (x0, y0), (x1, y1) = coords[i], coords[i + 1]
+            L = math.hypot(x1 - x0, y1 - y0)
+            for s in np.arange(0, L, 2.0):
+                dense.append((x0 + (x1 - x0) * s / L,
+                              y0 + (y1 - y0) * s / L))
+        dense.append(coords[-1])
+        zs = [_dtm_bilinear(xs, ys, g, x, y) for x, y in dense]
+        cur = []
+
+        def _flush():
+            if len(cur) >= 3:
+                pts = [dense[j] for j in cur]
+                length = sum(
+                    math.dist(pts[k], pts[k + 1])
+                    for k in range(len(pts) - 1))
+                if length >= STEP_RUN_MIN_M:
+                    mx = max(_gr[j] for j in cur)
+                    ent = (ri, pts, length, mx)
+                    if any(bank_near(x, y) for x, y in pts):
+                        runs.append(ent)
+                    else:
+                        weak.append(ent)
+            cur.clear()
+
+        _gr = {}
+        for i, (x, y) in enumerate(dense):
+            j0, j1 = max(0, i - 1), min(len(dense) - 1, i + 1)
+            if zs[j0] is None or zs[j1] is None:
+                _flush()
+                continue
+            d = math.dist(dense[j0], dense[j1])
+            gr = abs(zs[j1] - zs[j0]) / d if d >= 2 else 0.0
+            _gr[i] = gr
+            if gr >= STEP_GRADE_MIN:
+                cur.append(i)
+            else:
+                _flush()
+        _flush()
+    return runs, weak
+
+
+def apply_step_runs(roads, runs, road_meta=None):
+    """把过门陡段从原径路中切出、改记为 steps 条目。
+
+    按 road_idx 分组，用该路的加密点列重建：陡段点列 →
+    ("steps", pts)，其余 → 原类别。road_meta 给出时平行
+    切分（steps 子段的 meta 复制母段并改 highway=steps）。
+    返回新 roads，或 (roads, road_meta)。
+    """
+    by_road = {}
+    for ri, pts, _len, _mx in runs:
+        by_road.setdefault(ri, []).append(pts)
+    if not by_road:
+        return (roads, road_meta) if road_meta is not None \
+            else roads
+    out, out_m = [], []
+    for ri, (hw, coords) in enumerate(roads):
+        if ri not in by_road or len(coords) < 2:
+            out.append((hw, coords))
+            if road_meta is not None:
+                out_m.append(road_meta[ri])
+            continue
+        dense = []
+        for i in range(len(coords) - 1):
+            (x0, y0), (x1, y1) = coords[i], coords[i + 1]
+            L = math.hypot(x1 - x0, y1 - y0)
+            for s in np.arange(0, L, 2.0):
+                dense.append((x0 + (x1 - x0) * s / L,
+                              y0 + (y1 - y0) * s / L))
+        dense.append(coords[-1])
+        step_pts = set()
+        for pts in by_road[ri]:
+            for p in pts:
+                step_pts.add((round(p[0], 1), round(p[1], 1)))
+        cur, cur_is_step = [], None
+
+        def _emit(is_step, pts):
+            out.append(("steps" if is_step else hw, list(pts)))
+            if road_meta is not None:
+                m = dict(road_meta[ri])
+                if is_step:
+                    m["highway"] = "steps"
+                    m["inferred_steps"] = True
+                out_m.append(m)
+
+        for p in dense:
+            is_step = (round(p[0], 1), round(p[1], 1)) in step_pts
+            if cur_is_step is None or is_step == cur_is_step:
+                cur.append(p)
+            else:
+                if len(cur) >= 2:
+                    _emit(cur_is_step, cur)
+                cur = [cur[-1], p] if cur else [p]
+            cur_is_step = is_step
+        if len(cur) >= 2:
+            _emit(cur_is_step, cur)
+    if road_meta is not None:
+        return out, out_m
     return out
 
 

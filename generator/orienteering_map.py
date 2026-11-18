@@ -5003,6 +5003,38 @@ def main():
     except Exception as _e:
         print(f"  综合：近建筑标记跳过（{_e}）")
 
+    # 台面候选 + 陡径判台阶（v6.47，QE 复刻对照——平面与
+    # 台阶专项）：HRDEM 细网格（≤2 m）上提取贴坎台面（只
+    # 立项不落图，v6.39 同进同出口径）；footway/path 沿线
+    # 坡度 ≥30% 持续 ≥5 m 且攀坎（4 m 内有 ≥40% 坡度格）
+    # 的陡段，过门者在此切出改记 steps 落图（须在
+    # prepare_roads 之前，成段合并与定级按真台阶走），
+    # 未过门者只立项。非 HRDEM 区整体跳过。
+    bench_cands = []
+    _step_drawn, _step_weak = [], []
+    if elev_source == "hrdem":
+        try:
+            _fine2 = _sample_fine_dtm(proj, half_w, half_h,
+                                       step=2.0)
+            if _fine2 is not None:
+                bench_cands = _gen.extract_bench_candidates(
+                    *_fine2)
+                _runs, _weak = _gen.infer_step_runs(
+                    roads, *_fine2)
+                if _runs:
+                    roads, org_meta["road_meta"] = \
+                        _gen.apply_step_runs(
+                            roads, _runs,
+                            org_meta["road_meta"])
+                    _step_drawn = _runs
+                _step_weak = _weak
+                print(f"  综合：台面候选 {len(bench_cands)} 处"
+                      f"（只立项）；陡径判台阶落图 "
+                      f"{len(_step_drawn)} 段、仅立项 "
+                      f"{len(_step_weak)} 段")
+        except Exception as _e:
+            print(f"  综合：台面/台阶推断跳过（{_e}）")
+
     # 道路双轴分类 + 连接语法（v6.37）：定级在综合阶段完
     # 成——每段路一条记录（六字段：实际宽度/路面材质/车
     # 辆通行条件/路迹明显程度/路口清晰程度/桥梁及过溪），
@@ -5741,7 +5773,8 @@ def main():
             derived_builtup, proj, rock_candidates=rock_cands,
             suspect_areas=_suspects, purple_faces=_purple,
             bank_candidates=bank_cands, road_items=_road_items,
-            veg_extra_items=_veg_extra_items, **_extra_kw)
+            veg_extra_items=_veg_extra_items,
+            bench_candidates=bench_cands, **_extra_kw)
         # 电力线走廊疑问项（v6.40，Camosun 复拆 §5）：成图
         # 亮绿清理带是实勘知识、OSM 无走廊面——只立项待
         # 核，不落图（数据上限销账口径）。
@@ -5780,6 +5813,42 @@ def main():
             if _cor_n:
                 print(f"  核勘接线：电力线走廊疑问项 {_cor_n} 条"
                       "（清理带待核，只立项不落图，v6.40）")
+        # 推断台阶立项（v6.47）：过门落图者与未过门仅立项
+        # 者都进清单——落图是 DTM 坡度推断、非实测，实勘
+        # 确认台阶存在与级数后定稿。
+        for _sruns, _drawn in ((_step_drawn, True),
+                               (_step_weak, False)):
+            for _ri, _pts, _len, _mx in _sruns:
+                if len(_pts) < 2:
+                    continue
+                _cc = _pts[len(_pts) // 2]
+                _slat, _slon = proj.inverse(*_cc)
+                _s_items.append({
+                    "type": "推断台阶（DTM 坡度）",
+                    "lat": round(_slat, 5),
+                    "lon": round(_slon, 5),
+                    "grade": ("已按台阶符号绘制、待实勘确认"
+                              if _drawn else
+                              "未绘制（陡径候选），仅列入核勘清单"),
+                    "area_m2": 0,
+                    "confidence": "low" if not _drawn else "medium",
+                    "priority": "普通",
+                    "evidence": (f"HRDEM DTM 沿径坡度推断：陡段 "
+                                 f"{_len:.0f} m、最大坡度 "
+                                 f"{_mx * 100:.0f}%"
+                                 + ("，且攀附陡坎（过门落图）"
+                                    if _drawn else
+                                    "，未贴陡坎（未过落图门）")),
+                    "reason": "OSM 该段仅标 footway/path、无 "
+                              "steps 标注；坡度形态符合人工台"
+                              "阶，请实勘确认是否为台阶及大致"
+                              "级数，确认后定稿",
+                    "predicted": "台阶",
+                    "predict_basis": "DTM 沿径坡度 ≥30% 持续 "
+                                     "≥5 m"
+                                     + ("＋攀坎" if _drawn
+                                        else "（无攀坎证据）"),
+                })
         # 410 候选立项（v6.42，点云低带检出层）：候选只进清
         # 单、不落图定级（410 须正面证据，见体系 v1.6 §五）。
         if _lb_cands:
