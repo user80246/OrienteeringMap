@@ -166,6 +166,18 @@
   }
 }
 
+/* ---- Mobile space (local v1.24) -------------------------------------------
+   On phones and touch devices the map needs every pixel: explanatory
+   prose blocks (help cards, how-to paragraphs, hint bars) carry the
+   .prose-hint class and are hidden there. Controls, field labels,
+   values, status readouts and error messages are NOT prose and stay.
+   Desktop (fine pointer, ≥768 px) keeps every explanation. */
+@media (pointer: coarse), (max-width: 767px) {
+  .prose-hint {
+    display: none !important;
+  }
+}
+
 /* ---- Print (gap #3) -------------------------------------------------------
    The editor UI carries `print:hidden` and the dedicated print area carries
    `hidden print:block`, so only the print area reaches paper. The @page size
@@ -203,5 +215,23 @@
     page-break-before: always;
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+}
+/* Touch targets (local v1.20 — iPad field use): on coarse pointers
+   (fingers, not mice) the editor's working controls grow to finger
+   size. Measured before this rule at tablet widths: palette tools
+   27px tall, panel buttons 28px — mouse-sized, and station-2 field
+   correction is done standing outdoors with gloves-off fingers.
+   Fine-pointer (desktop) rendering is completely untouched. */
+@media (pointer: coarse) {
+  [data-slot="button"] {
+    min-height: 40px;
+  }
+  [data-testid="symbol-palette"] button,
+  [data-testid="station-stepper"] button {
+    min-height: 40px;
+  }
+  input[type="range"] {
+    min-height: 32px;
   }
 }

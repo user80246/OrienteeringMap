@@ -54,6 +54,9 @@ export interface MapFilePayload {
   /** Survey checklist (local v1.16): travels with the file so a
    *  re-imported map can still 发送实勘文件 from station 2. */
   survey_items: SurveyItem[];
+  /** Base-map standard (local v1.26): travels with the file so the
+   *  sheet footer keeps naming the right standard after import. */
+  base_standard: string | null;
 }
 
 /** Body for POST /maps (backend MapCreate — carries paper size and the
@@ -98,6 +101,7 @@ export function mapFilePayload(doc: MapDoc): MapFilePayload {
     features: doc.features,
     controls: doc.controls,
     survey_items: surveyItemsOf(doc),
+    base_standard: doc.base_standard ?? null,
   };
 }
 
@@ -228,5 +232,6 @@ export function parseMapFile(text: string): ParsedMapFile {
     controls: raw.controls as Control[],
   };
   if (surveyItems !== undefined) update.survey_items = surveyItems;
+  if (typeof raw.base_standard === "string") update.base_standard = raw.base_standard;
   return { create, update, baseImage };
 }

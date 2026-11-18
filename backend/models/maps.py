@@ -29,6 +29,12 @@ class Feature(BaseModel):
     # The photo record carries the reverse link (verdict.
     # applied_feature_id). Defaulted like `surveyed`.
     photo_id: Optional[str] = None
+    # Provenance (local v1.20): the id of the entry in an imported
+    # survey-result package （判读包， kind "orimap-survey-result")
+    # that created this feature, else None. The importer skips
+    # entries whose id is already present, so re-importing the same
+    # package never duplicates a feature. Defaulted like `photo_id`.
+    survey_id: Optional[str] = None
 
 
 class SurveyItem(BaseModel):
@@ -47,6 +53,17 @@ class SurveyItem(BaseModel):
     grade: str = ""
     priority: str = "普通"
     reason: str = ""
+    # Field verdict (local v1.20): written when a survey-result
+    # package （判读包） for this map is imported at station 2 — the
+    # return leg of the survey loop. `verdict` is the survey app's
+    # verdict string verbatim （与图一致 / 应为 405 / 与图不符 /
+    # 不存在 / 位置有偏 …); the rest are its note, the shrub height
+    # class (vegetation items) and the judging time (ISO). All
+    # defaulted: items never judged simply lack a verdict.
+    verdict: Optional[str] = None
+    verdict_note: str = ""
+    height_class: Optional[str] = None
+    judged_at: Optional[str] = None
 
 
 class GeoAnchor(BaseModel):
@@ -302,6 +319,10 @@ class MapSnapshot(BaseModel):
     height: float
     contour_interval: float
     declination: Optional[float] = None
+    # Base-map standard (local v1.26): "ISSprOM 2019-2" / "ISOM
+    # 2017-2", written by the generation job; the sheet footer
+    # follows it. None on snapshots of older documents.
+    base_standard: Optional[str] = None
     base_opacity: float = 0.6
     base_visible: bool = True
     base_transform: BaseTransform
@@ -373,10 +394,25 @@ class MapUpdate(BaseModel):
     # editor's update body always carries the live list, so autosave
     # never wipes what the generation job stored.
     survey_items: list[SurveyItem] = Field(default_factory=list, max_length=2000)
+    # Base-map standard (local v1.26): defaulted like survey_items —
+    # written by the generation job's registration, carried by the
+    # editor's full-state PUT thereafter.
+    base_standard: Optional[str] = None
+    # Full-resolution base original (local v1.27): the bytes live
+    # in lib/basestore under the data dir; the document carries
+    # only this content-addressed filename. None = preview-only
+    # (older documents, other machines' project files).
+    base_image_ref: Optional[str] = None
 
 
 class BaseImageIn(BaseModel):
     base_image: Optional[str] = Field(default=None, max_length=12_000_000)
+
+
+class BaseImageFullIn(BaseModel):
+    # An untouched original as a data URL (local v1.27 upload
+    # path): 96 MB of image ≈ 128M base64 chars.
+    data_url: str = Field(max_length=140_000_000)
 
 
 class MapOut(BaseModel):
@@ -390,6 +426,7 @@ class MapOut(BaseModel):
     declination: Optional[float] = None
     versions: list[MapVersion] = Field(default_factory=list)
     base_image: Optional[str] = None
+    base_image_ref: Optional[str] = None
     base_opacity: float
     base_visible: bool
     base_transform: BaseTransform = Field(default_factory=BaseTransform)
@@ -401,6 +438,7 @@ class MapOut(BaseModel):
     geo_anchor: Optional[GeoAnchor] = None
     base_natural: Optional[BaseNatural] = None
     survey_items: list[SurveyItem] = Field(default_factory=list)
+    base_standard: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

@@ -30,7 +30,8 @@ import { rotateMapBody } from "@/lib/sheetOps";
 import { cleanDraftPoints, draftMinPoints, nextControlCode, U_PER_MM } from "@/lib/course";
 import { insertVertexAt, snapPoint } from "@/lib/geometry";
 import { diffLine, diffSummary } from "@/lib/versions";
-import { exportPdf, exportPng, exportSvg, fileToDataUrl } from "@/lib/exportImage";
+import { exportPdf, exportPng, exportSvg } from "@/lib/exportImage";
+import { fullResForDoc, readFileAsDataUrl } from "@/lib/baseFull";
 import { SYMBOL_BY_CODE, symbolName } from "@/lib/symbols";
 import { tNow, useLang } from "@/lib/i18n";
 import { LangToggle } from "@/components/LangToggle";
@@ -45,6 +46,7 @@ import {
   snapshotOf,
   surveyItemsOf,
   versionsOf,
+  whiteoutStrokesOf,
   type Control,
   type ControlKind,
   type Feature,
@@ -121,6 +123,9 @@ const toUpdate = (d: MapDoc): MapUpdate => ({
   // Survey checklist (local v1.16) rides the same PUT — omitting it
   // would wipe the generation-stored items on the next autosave.
   survey_items: surveyItemsOf(d),
+  // Base-map standard (local v1.26) rides the same PUT — the sheet
+  // footer's standard line is read from it.
+  base_standard: d.base_standard ?? null,
 });
 const round = (n: number) => Math.round(n * 10) / 10;
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
@@ -145,7 +150,7 @@ function toolHint(tool: Tool): string {
   if (!def) return "";
   if (def.kind === "point") return tNow("点击放置「{name}」", { name: symbolName(def.code) });
   if (def.kind === "text") return tNow("点击放置文字注记，在左下修改文字");
-  return tNow("「{name}」：单击逐点绘制，或按住拖动自由绘制 · 双击 / Enter 完成 · 右键完成并退出 · Esc 取消", { name: symbolName(def.code) });
+  return tNow("「{name}」：单击逐点绘制，或按住拖动自由绘制 · 点画布右下「✓ 完成」提交（触屏）· 双击 / Enter 完成 · 右键完成并退出 · Esc 取消", { name: symbolName(def.code) });
 }
 
 export default function Editor() {
@@ -173,6 +178,10 @@ export default function Editor() {
   viewRef.current = view;
   const [draft, setDraftState] = useState<Pt[] | null>(null);
   const draftRef = useRef<Pt[] | null>(null);
+  // Local v1.23: set once a freehand stroke has actually sampled
+  // points. The end-of-gesture commit keys off this flag + the raw
+  // draft, not off the act record alone (see commitGestureDraft).
+  const strokeRef = useRef(false);
   const [cursor, setCursor] = useState<Pt | null>(null);
   // Object snapping (Phase K1): node drags and freshly placed points
   // snap to nearby features' vertices/edges (~8 screen px). On by
@@ -195,6 +204,25 @@ export default function Editor() {
   const [selSponsor, setSelSponsor] = useState<string | null>(null);
   const [brushMode, setBrushMode] = useState(false);
   const [brushRadius, setBrushRadius] = useState(26);
+  // Station-4 map-body drag-resize snap (local v1.25): while the
+  // mapper drags a body corner on the layout preview, the live
+  // scale snaps to the standard stops; the toggle lives in
+  // LayoutPanel, the drag in LayoutPreview.
+  const [snapScale, setSnapScale] = useState(true);
+  // Station-2 whiteout brush (local v1.20): the station-4 brush
+  // (LayoutPreview) works on the finished-sheet preview; survey
+  // correction happens HERE, on the main canvas, so the brush is
+  // wired into this canvas's pointer handlers too. Same document
+  // strokes (whiteout_strokes), same radius state; only the mode
+  // and the in-flight draft are separate.
+  const [brush2Mode, setBrush2Mode] = useState(false);
+  const [brush2Stroke, setBrush2StrokeState] = useState<Pt[] | null>(null);
+  const brush2Ref = useRef<Pt[] | null>(null);
+  const brush2Drawing = useRef(false);
+  const setBrush2Stroke = (s: Pt[] | null) => {
+    brush2Ref.current = s;
+    setBrush2StrokeState(s);
+  };
   // Base-map calibration mode (gap #2): while on, canvas drags move the
   // underlay instead of drawing/panning. Toggled from the Inspector 底图 tab.
   const [baseAdjust, setBaseAdjust] = useState(false);
@@ -330,6 +358,7 @@ export default function Editor() {
         replaceDoc({
           ...settled,
           base_image: r.base_image,
+          base_image_ref: r.base_image_ref ?? null,
           base_visible: true,
           base_transform: IDENTITY_BASE_TRANSFORM,
           scale: r.scale,
@@ -344,6 +373,10 @@ export default function Editor() {
           // (station 2 sends it to the phone). Older backends omit
           // the field — then keep whatever the document already had.
           survey_items: r.survey_items ?? surveyItemsOf(d),
+          // v1.26: the new base redefines the sheet's standard (the
+          // footer follows it). A backend too old to report one
+          // leaves the sheet claiming none — never the old base's.
+          base_standard: r.standard ?? null,
         });
       }
       setBaseMode("upload");
@@ -432,14 +465,18 @@ export default function Editor() {
 
   const uploadBase = useMutation({
     mutationFn: async (file: File) => {
-      const dataUrl = await fileToDataUrl(file);
-      return apiPut<MapDoc>(`/maps/${id}/base-image`, { base_image: dataUrl });
+      // Full-res upload (local v1.27): the untouched original
+      // goes to the backend file store; the response carries
+      // the derived preview + ref. (Before v1.27 this path sent
+      // the 2400 px JPEG and the original was lost.)
+      const dataUrl = await readFileAsDataUrl(file);
+      return apiPost<MapDoc>(`/maps/${id}/base-image-full`, { data_url: dataUrl });
     },
     onSuccess: (m) => {
       const d = docRef.current;
       // A new underlay starts from the legacy full-sheet fit: the previous
       // image's calibration must not leak onto a different image.
-      if (d) replaceDoc({ ...d, base_image: m.base_image, base_visible: true, base_transform: IDENTITY_BASE_TRANSFORM });
+      if (d) replaceDoc({ ...d, base_image: m.base_image, base_image_ref: m.base_image_ref ?? null, base_visible: true, base_transform: IDENTITY_BASE_TRANSFORM });
       qc.invalidateQueries({ queryKey: ["maps"] });
       toast.success(t("底图已上传，可调整透明度、位置与大小后开始描绘"));
     },
@@ -457,7 +494,11 @@ export default function Editor() {
     mutationFn: async (file: File) => {
       const d = docRef.current;
       if (!d) throw new Error("no document");
-      const dataUrl = await fileToDataUrl(file);
+      // Full-res (local v1.27): the OOM-refined image is stored
+      // untouched like any upload; the plan math runs on the
+      // original's true size, the sheet shows the derived
+      // preview the backend returns.
+      const dataUrl = await readFileAsDataUrl(file);
       const newNat = await loadImageSize(dataUrl);
       let oldRect: SheetRect | null = null;
       if (d.base_image) {
@@ -468,16 +509,16 @@ export default function Editor() {
       // The backend caps base_transform.scale at 20; refuse up front
       // rather than swapping the image and failing the autosave.
       if (!(plan.transform.scale > 0) || plan.transform.scale > 20) throw new Error("placement scale out of range");
-      await apiPut<MapDoc>(`/maps/${id}/base-image`, { base_image: dataUrl });
-      return { dataUrl, plan };
+      const m = await apiPost<MapDoc>(`/maps/${id}/base-image-full`, { data_url: dataUrl });
+      return { m, plan };
     },
-    onSuccess: ({ dataUrl, plan }) => {
+    onSuccess: ({ m, plan }) => {
       const d = docRef.current;
       // The plan is computed in the UNROTATED frame (basePlacement
       // ignores rotation by design); a rotated document must keep
       // its map-body rotation or the new underlay would snap back
       // while every vector layer stays turned (local v1.10 fix).
-      if (d) replaceDoc({ ...d, base_image: dataUrl, base_visible: true, base_transform: { ...plan.transform, rotation: rotationOf(baseTransformOf(d)) } });
+      if (d) replaceDoc({ ...d, base_image: m.base_image, base_image_ref: m.base_image_ref ?? null, base_visible: true, base_transform: { ...plan.transform, rotation: rotationOf(baseTransformOf(d)) } });
       qc.invalidateQueries({ queryKey: ["maps"] });
       if (plan.mode === "width-anchor") {
         toast.warning(t("新图宽高比与原底图不同（可能在 OOM 里被裁过）：已按宽度对齐、左上角锚定，请检查边缘是否对齐"));
@@ -494,7 +535,7 @@ export default function Editor() {
     onSuccess: () => {
       const d = docRef.current;
       if (d) {
-        const next = { ...d, base_image: null };
+        const next = { ...d, base_image: null, base_image_ref: null };
         docRef.current = next;
         setDoc(next);
       }
@@ -547,6 +588,7 @@ export default function Editor() {
 
   const changeTool = (t: Tool) => {
     setDraft(null);
+    strokeRef.current = false;
     setMultiSel(new Set());
     setTool(t);
   };
@@ -596,6 +638,11 @@ export default function Editor() {
     setMultiSel(new Set());
     if (s !== 1) setBaseAdjust(false);
     if (s !== 4) setBrushMode(false);
+    if (s !== 2) {
+      setBrush2Mode(false);
+      setBrush2Stroke(null);
+      brush2Drawing.current = false;
+    }
     saveStation(s);
     setStationState(s);
   };
@@ -668,11 +715,33 @@ export default function Editor() {
   const finishDraft = () => {
     const pts = draftRef.current;
     setDraft(null);
+    strokeRef.current = false;
     if (!pts || !tool.startsWith("sym:")) return;
     const code = tool.slice(4);
     const def = SYMBOL_BY_CODE[code];
-    const clean = cleanDraftPoints(pts, 2 / viewRef.current.k);
+    const tol = 2 / viewRef.current.k;
+    let clean = cleanDraftPoints(pts, tol);
     const min = def ? draftMinPoints(def.kind) : 2;
+    if (clean.length < min) {
+      // Local v1.23 (iPad field report): a short freehand stroke on a
+      // touch screen samples few, tightly-spaced points; the standard
+      // cleaning tolerance could collapse the whole stroke below the
+      // minimum and silently discard it on pointer-up ("drew it, let
+      // go, line gone"). Fall back to a quarter tolerance, then to
+      // the raw points themselves: any stroke with at least `min`
+      // distinct raw points commits.
+      const loose = cleanDraftPoints(pts, tol / 4);
+      if (loose.length >= min) {
+        clean = loose;
+      } else {
+        const raw: Pt[] = [];
+        for (const p of pts) {
+          const last = raw[raw.length - 1];
+          if (!last || last[0] !== p[0] || last[1] !== p[1]) raw.push(p);
+        }
+        if (raw.length >= min) clean = raw;
+      }
+    }
     if (clean.length < min) {
       toast(t("「{name}」至少需要 {min} 个节点", { name: symbolName(def?.code), min }));
       return;
@@ -691,6 +760,37 @@ export default function Editor() {
   const finishDraftAndExit = () => {
     finishDraft();
     changeTool("select");
+  };
+
+  /** Local v1.23: end-of-gesture commit for freehand strokes.
+   *  Field video (iPad Safari, Fence tool): the draft followed the
+   *  finger for ~20 nodes, then vanished on lift without landing on
+   *  the map. The old path decided from the act record at the very
+   *  END of the pointer-up handler, after act had been reset and
+   *  several mode branches had a chance to return first. This
+   *  commit instead runs FIRST in the gesture-end handler, is
+   *  shared by pointerup and pointercancel, and decides from the
+   *  RAW draft points: at least the symbol's minimum count of
+   *  distinct raw points commits (finishDraft's cleaning may thin
+   *  but never veto a qualifying raw stroke); anything shorter
+   *  leaves the draft untouched — a gesture ending must never
+   *  silently discard an unfinished draft. Only ✓ / ✕ / Esc /
+   *  Enter / double-click / right-click end a draft explicitly. */
+  const commitGestureDraft = (freehand: boolean) => {
+    const wasStroke = freehand || strokeRef.current;
+    strokeRef.current = false;
+    if (!wasStroke) return;
+    const pts = draftRef.current;
+    if (!pts || !tool.startsWith("sym:")) return;
+    const def = SYMBOL_BY_CODE[tool.slice(4)];
+    if (!def) return;
+    const min = draftMinPoints(def.kind);
+    const distinct: Pt[] = [];
+    for (const p of pts) {
+      const last = distinct[distinct.length - 1];
+      if (!last || last[0] !== p[0] || last[1] !== p[1]) distinct.push(p);
+    }
+    if (distinct.length >= min) finishDraft();
   };
 
   // ---- pointer handling ------------------------------------------------
@@ -723,6 +823,16 @@ export default function Editor() {
     const fid = target.closest("[data-fid]")?.getAttribute("data-fid") ?? null;
     const cid = target.closest("[data-cid]")?.getAttribute("data-cid") ?? null;
     const vidx = target.closest("[data-vidx]")?.getAttribute("data-vidx") ?? null;
+
+    // Station-2 whiteout brush (local v1.20): while the brush is
+    // on it owns the left button, ahead of every other tool (the
+    // station-4 brush does the same on its preview). Space-pan and
+    // the middle button still pan.
+    if (station === 2 && brush2Mode && e.button === 0 && !spaceRef.current) {
+      brush2Drawing.current = true;
+      setBrush2Stroke([clampPt(p, d.width, d.height)]);
+      return;
+    }
 
     if (e.button === 1 || tool === "pan" || spaceRef.current) return startPan(e);
     if (e.button !== 0) return;
@@ -826,12 +936,32 @@ export default function Editor() {
       return;
     }
     setDraft([...(draftRef.current ?? []), clampPt(pp, d.width, d.height)]);
-    act.current = { mode: "draw", sx: e.clientX, sy: e.clientY, freehand: false };
+    // Local v1.23: a second touch landing mid-stroke (palm, resting
+    // finger) must not reset the in-flight stroke's bookkeeping.
+    if (act.current?.mode !== "draw") {
+      act.current = { mode: "draw", sx: e.clientX, sy: e.clientY, freehand: false };
+    }
   };
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const p = toWorld(e);
     if (draftRef.current) setCursor(p);
+    // Station-2 whiteout brush (local v1.20): track the footprint
+    // cursor; while drawing, sample the stroke at the same ~2-unit
+    // spacing the station-4 brush uses.
+    if (station === 2 && brush2Mode) {
+      setCursor(p);
+      if (brush2Drawing.current) {
+        const cur = brush2Ref.current;
+        const d0 = docRef.current;
+        if (cur && d0) {
+          const cp = clampPt(p, d0.width, d0.height);
+          const last = cur[cur.length - 1];
+          if (Math.hypot(cp[0] - last[0], cp[1] - last[1]) >= 2) setBrush2Stroke([...cur, cp]);
+        }
+        return;
+      }
+    }
     const a = act.current;
     if (!a) return;
     if (a.mode === "pan") {
@@ -940,16 +1070,35 @@ export default function Editor() {
       if (a.freehand && cur && d0) {
         const cp = clampPt(p, d0.width, d0.height);
         const last = cur[cur.length - 1];
-        if (!last || Math.hypot(cp[0] - last[0], cp[1] - last[1]) * viewRef.current.k > 6) setDraft([...cur, cp]);
+        if (!last || Math.hypot(cp[0] - last[0], cp[1] - last[1]) * viewRef.current.k > 6) {
+          setDraft([...cur, cp]);
+          strokeRef.current = true;
+        }
       }
     }
   };
 
   const onPointerUp = () => {
+    // Station-2 whiteout brush (local v1.20): releasing the pointer
+    // commits the stroke onto the document (same WhiteoutStroke
+    // shape + apply path as the station-4 brush).
+    if (brush2Drawing.current) {
+      brush2Drawing.current = false;
+      const pts = brush2Ref.current;
+      setBrush2Stroke(null);
+      if (pts && pts.length > 0) {
+        const radius = brushRadius;
+        apply((d) => ({ ...d, whiteout_strokes: [...whiteoutStrokesOf(d), { points: pts, radius }] }));
+      }
+    }
     const a = act.current;
     act.current = null;
     setPanning(false);
     setSnapHint(null);
+    // Local v1.23: the freehand commit runs FIRST, before any mode
+    // branch below can return early — it must be unreachable by
+    // reset-order accidents (see commitGestureDraft).
+    if (a?.mode === "draw") commitGestureDraft(a.freehand);
     // Photo marker drag end (local v1.7): recompute the photo's
     // lat/lon from its dragged sheet position so the panel's GPS
     // readout describes where the marker actually sits now.
@@ -1014,7 +1163,14 @@ export default function Editor() {
       }
       return;
     }
-    if (a?.mode === "draw" && a.freehand) finishDraft();
+  };
+
+  // Local v1.23: pointercancel ends a gesture exactly like
+  // pointerup — same commit path, by construction not by alias
+  // accident. (A browser-interrupted touch must still land its
+  // freehand stroke.)
+  const onPointerCancel = () => {
+    onPointerUp();
   };
 
   // Wheel zoom around the cursor (non-passive so the page never scrolls).
@@ -1038,7 +1194,7 @@ export default function Editor() {
 
   const zoomAt = (factor: number, sx: number, sy: number) =>
     setView((v) => {
-      const k = clamp(v.k * factor, 0.05, 12);
+      const k = clamp(v.k * factor, 0.05, 6);
       const wx = (sx - v.x) / v.k;
       const wy = (sy - v.y) / v.k;
       return { k, x: sx - wx * k, y: sy - wy * k };
@@ -1082,7 +1238,13 @@ export default function Editor() {
       if (e.key === "Escape") {
         if (draftRef.current) setDraft(null);
         else if (baseAdjust) setBaseAdjust(false);
-        else setSelected(null);
+        else if (brush2Mode) {
+          // Leaving the station-2 brush drops a half-drawn stroke,
+          // exactly like the station-4 brush's Esc.
+          setBrush2Stroke(null);
+          brush2Drawing.current = false;
+          setBrush2Mode(false);
+        } else setSelected(null);
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") return deleteSelected();
@@ -1106,13 +1268,41 @@ export default function Editor() {
     const svg = printSvgRef.current;
     if (!svg || !doc) return;
     try {
-      if (fmt === "png") await exportPng(svg, `${doc.name}.png`);
-      else if (fmt === "pdf") await exportPdf(svg, doc, `${doc.name}.pdf`);
-      else exportSvg(svg, `${doc.name}.svg`);
+      // Full-res base (local v1.27): exports read the stored
+      // original when there is one; the preview otherwise.
+      const fullRes = await fullResForDoc(doc);
+      if (fmt === "png") await exportPng(svg, `${doc.name}.png`, 2, fullRes);
+      else if (fmt === "pdf") await exportPdf(svg, doc, `${doc.name}.pdf`, fullRes);
+      else exportSvg(svg, `${doc.name}.svg`, fullRes);
       toast.success(t("已导出 {fmt}", { fmt: fmt.toUpperCase() }));
     } catch {
       toast.error(t("导出失败"));
     }
+  };
+
+  // Browser print (local v1.27): swap the live sheet's base to
+  // the full-res original for the duration of the print, then
+  // restore the preview. Falls back to printing as-is.
+  const doPrint = async () => {
+    if (!doc) return;
+    const fullRes = await fullResForDoc(doc);
+    const img = (printSvgRef.current?.querySelector(
+      'image[data-testid="base-image-layer"]',
+    ) ?? null) as SVGImageElement | null;
+    if (!fullRes || !img) {
+      window.print();
+      return;
+    }
+    const prev = img.getAttribute("href");
+    img.setAttribute("href", fullRes);
+    const restore = () => {
+      if (prev) img.setAttribute("href", prev);
+      window.removeEventListener("afterprint", restore);
+    };
+    window.addEventListener("afterprint", restore);
+    // Safety net if afterprint never fires (some headless flows).
+    setTimeout(restore, 60_000);
+    window.print();
   };
 
   const goBack = async () => {
@@ -1233,11 +1423,13 @@ export default function Editor() {
     ? "grabbing"
     : baseAdjust
       ? "move"
-      : tool === "pan"
-        ? "grab"
-        : tool === "select" || tool === "nodes"
-          ? "default"
-          : "crosshair";
+      : station === 2 && brush2Mode
+        ? "crosshair"
+        : tool === "pan"
+          ? "grab"
+          : tool === "select" || tool === "nodes"
+            ? "default"
+            : "crosshair";
 
   // Calibration frame (gap #2): the underlay's rendered placement —
   // the meet fit inside the sheet with the calibration transform
@@ -1261,39 +1453,39 @@ export default function Editor() {
             header clipped its right edge off-screen and Lijian could
             not find 保存工程文件. Wrapping keeps every action visible
             and reachable at 900 px and at phone widths alike. */}
-        <header className="z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
-          <Button variant="ghost" size="sm" onClick={goBack} aria-label={t("全部地图")} data-testid="editor-back-button">
+        <header className="z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5 max-md:gap-1 max-md:px-2 max-md:py-1">
+          <Button variant="ghost" size="sm" onClick={goBack} aria-label={t("全部地图")} data-testid="editor-back-button" className="max-md:gap-0 max-md:text-[0px]">
             <ArrowLeft className="size-4" /> {t("全部地图")}
           </Button>
           {/* Local edition: view the product's shop window (the
               landing page in preview form at /welcome); online
               visitors reach it at "/" anyway. */}
           {me.data?.local_mode && (
-            <Link to="/welcome" className={buttonVariants({ variant: "ghost", size: "sm" })} data-testid="editor-welcome-link">
+            <Link to="/welcome" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "max-md:gap-0 max-md:text-[0px]")} data-testid="editor-welcome-link">
               <Home className="size-4" /> {t("网站首页")}
             </Link>
           )}
-          <div className="h-6 w-px bg-slate-200" />
+          <div className="h-6 w-px bg-slate-200 max-md:hidden" />
           <input
             value={doc?.name ?? ""}
             onChange={(e) => apply((d) => ({ ...d, name: e.target.value.slice(0, 80) }), false)}
             placeholder={t("地图名称")}
-            className="w-40 min-w-24 rounded-md bg-transparent px-2 py-1 font-heading text-[15px] font-semibold text-slate-900 transition-[background-color,box-shadow] duration-150 outline-none hover:bg-slate-100 focus:bg-white focus:ring-2 focus:ring-pink-200 xl:w-56"
+            className="w-40 min-w-24 rounded-md bg-transparent px-2 py-1 font-heading text-[15px] font-semibold text-slate-900 transition-[background-color,box-shadow] duration-150 outline-none hover:bg-slate-100 focus:bg-white focus:ring-2 focus:ring-pink-200 max-md:min-w-16 max-md:flex-1 xl:w-56"
             data-testid="editor-map-name-input"
           />
           {doc && (
-            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600" data-testid="editor-scale-badge">
+            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600 max-md:hidden" data-testid="editor-scale-badge">
               1:{doc.scale.toLocaleString()}
             </span>
           )}
           {me.data?.local_mode && (
-            <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700 ring-1 ring-emerald-200" data-testid="editor-version-badge">
-              {t("本地版 v1.19")}
+            <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700 ring-1 ring-emerald-200 max-md:hidden" data-testid="editor-version-badge">
+              {t("本地版 v1.27")}
             </span>
           )}
           <span
             className={cn(
-              "ml-1 inline-flex items-center gap-1 text-xs",
+              "ml-1 inline-flex min-w-[72px] items-center gap-1 text-xs",
               saveState === "error" ? "text-red-600" : saveState === "saved" ? "text-emerald-600" : "text-slate-500",
             )}
             data-testid="save-status"
@@ -1309,11 +1501,17 @@ export default function Editor() {
               full-width row at the bottom of the (wrapping) header —
               in v1.15 the single-row header overflowed and the four
               station tabs were pushed off-screen entirely. */}
-          <div className="mx-auto min-w-0 shrink overflow-x-auto max-md:order-last max-md:mx-0 max-md:w-full max-md:py-0.5">
+          {/* v1.24: overflow-y-hidden is load-bearing — with only
+              overflow-x set, overflow-y computes to `auto`, and the
+              current station's pulse node (scale 1.55) overflows this
+              box by ~3 px for ~60% of its 2.2 s cycle, so a vertical
+              scrollbar (the ▲▼ buttons Lijian filmed) kept blinking
+              in and out at the stepper's right edge. */}
+          <div className="mx-auto min-w-0 shrink overflow-x-auto overflow-y-hidden max-md:order-last max-md:mx-0 max-md:w-full max-md:py-0">
             <StationStepper station={station} onStation={setStation} />
           </div>
 
-          <div className="ml-auto flex flex-wrap items-center gap-1 max-md:ml-0">
+          <div className="ml-auto flex flex-wrap items-center gap-1 max-md:ml-0 max-md:w-full max-md:flex-nowrap max-md:overflow-x-auto max-md:py-0.5">
             <Button variant="ghost" size="icon-sm" onClick={undo} disabled={past.current.length === 0} aria-label={t("撤销")} data-testid="undo-button">
               <Undo2 className="size-4" />
             </Button>
@@ -1426,7 +1624,7 @@ export default function Editor() {
                         })}
                       </ul>
                     )}
-                    <p className="text-[11px] leading-snug text-slate-400">{t("恢复前会自动把当前状态存为一个版本，不会丢。差异为计数与名称摘要，不提供图形叠加对比。")}</p>
+                    <p className="prose-hint text-[11px] leading-snug text-slate-400">{t("恢复前会自动把当前状态存为一个版本，不会丢。差异为计数与名称摘要，不提供图形叠加对比。")}</p>
                   </div>
                 </PopoverContent>
               </Popover>
@@ -1434,13 +1632,13 @@ export default function Editor() {
             {/* Print preflight badge + checklist popover removed in
                 local v1.16 (Lijian: the panel need not exist).
                 lib/preflight.ts stays in the tree, unused. */}
-            <Button size="sm" onClick={() => window.print()} disabled={!doc} data-testid="print-button">
+            <Button size="sm" onClick={doPrint} disabled={!doc} data-testid="print-button">
               <Printer className="size-4" /> {t("打印出图")}
             </Button>
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1 max-md:flex-col">
+        <div className="relative flex min-h-0 flex-1 max-md:flex-col">
           {(station === 2 || station === 3) && (
             <div className="flex shrink-0 flex-col max-md:max-h-[32svh] max-md:w-full" data-testid="left-column">
               <SymbolPalette
@@ -1465,9 +1663,9 @@ export default function Editor() {
           )}
 
           {station === 4 && doc ? (
-            <LayoutPreview doc={doc} apply={apply} onBeginDrag={() => pushHistory()} selSponsor={selSponsor} onSelSponsor={setSelSponsor} brushMode={brushMode} onBrushModeChange={setBrushMode} brushRadius={brushRadius} zoom={sheetZoom} onZoomChange={setSheetZoom} />
+            <LayoutPreview doc={doc} apply={apply} onBeginDrag={() => pushHistory()} onSheetOp={applySheetOp} baseNatural={baseNatural} snapScale={snapScale} selSponsor={selSponsor} onSelSponsor={setSelSponsor} brushMode={brushMode} onBrushModeChange={setBrushMode} brushRadius={brushRadius} zoom={sheetZoom} onZoomChange={setSheetZoom} />
           ) : station === 1 && baseMode === "generate" && genAvailable ? (
-            <div className="relative min-w-0 flex-1 max-md:h-[42svh] max-md:flex-none" data-testid="base-gen-area">
+            <div className="relative min-w-0 flex-1 max-md:min-h-0" data-testid="base-gen-area">
               <BaseGenMap
                 center={genCenter}
                 extent={genExtent}
@@ -1492,7 +1690,7 @@ export default function Editor() {
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
-              onPointerCancel={onPointerUp}
+              onPointerCancel={onPointerCancel}
               onPointerLeave={() => setCursor(null)}
               onDoubleClick={() => draftRef.current && finishDraft()}
               onContextMenu={(e) => {
@@ -1510,7 +1708,15 @@ export default function Editor() {
               <MapDefs uid="ed" />
               {doc && (
                 <g transform={`translate(${view.x} ${view.y}) scale(${k})`}>
-                  <rect width={doc.width} height={doc.height} fill="#fff" style={{ filter: "drop-shadow(0 12px 28px rgba(15,23,42,0.28))" }} />
+                  {/* Local v1.23: no CSS drop-shadow on the sheet rect.
+                      The filter forced the whole view group (sheet +
+                      base image) into one giant rasterised surface;
+                      at high zoom × display scaling that surface can
+                      exceed GPU texture limits and Chrome clips half
+                      of it away on pan ("drag and half the map is
+                      gone"). The sheet edge is drawn as a plain
+                      outline instead. */}
+                  <rect width={doc.width} height={doc.height} fill="#fff" stroke="#94a3b8" strokeWidth={1 / k} />
                   <MapLayers map={doc} uid="ed" interactive hit={10 / k} />
 
                   {selFeature && (() => {
@@ -1552,6 +1758,31 @@ export default function Editor() {
                     <PhotoMarkers photos={photosOf(doc)} k={k} selPhotoId={selPhotoId} />
                   )}
 
+                  {/* Station-2 whiteout brush draft (local v1.20):
+                      the in-flight stroke + the brush footprint,
+                      drawn exactly as a committed stroke will look
+                      (white smooth path, round caps). Editing aids
+                      only — committed strokes render via MapLayers. */}
+                  {station === 2 && brush2Stroke && brush2Stroke.length > 0 && (
+                    brush2Stroke.length === 1 ? (
+                      <circle cx={brush2Stroke[0][0]} cy={brush2Stroke[0][1]} r={brushRadius} fill="#fff" pointerEvents="none" data-testid="whiteout-draft2" />
+                    ) : (
+                      <path
+                        d={pathD(brush2Stroke, false, true)}
+                        fill="none"
+                        stroke="#fff"
+                        strokeWidth={brushRadius * 2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        pointerEvents="none"
+                        data-testid="whiteout-draft2"
+                      />
+                    )
+                  )}
+                  {station === 2 && brush2Mode && cursor && !brush2Stroke && (
+                    <circle cx={cursor[0]} cy={cursor[1]} r={brushRadius} fill="none" stroke="#BE185D" strokeWidth={1.5 / k} pointerEvents="none" data-testid="whiteout-brush-cursor" />
+                  )}
+
                   {/* Multi-selection outlines (Phase K2): every member
                       except the primary (which has the full outline
                       with vertex handles above). */}
@@ -1591,7 +1822,7 @@ export default function Editor() {
                   {draft && draftCode && draftDef && (
                     <g pointerEvents="none" data-testid="draft-preview">
                       <g opacity={0.75}>
-                        <FeatureShape f={{ id: "draft", symbol: draftCode, points: cursor ? [...draft, cursor] : draft, text: null }} uid="ed" />
+                        <FeatureShape f={{ id: "draft", symbol: draftCode, points: cursor ? [...draft, cursor] : draft, text: null }} uid="ed" editOverlay />
                       </g>
                       <path d={pathD(cursor ? [...draft, cursor] : draft, false, false)} fill="none" stroke={SKY} strokeWidth={1 / k} strokeDasharray={`${3 / k} ${3 / k}`} />
                       {draft.map((p, i) => (
@@ -1643,11 +1874,47 @@ export default function Editor() {
             )}
 
             <div className="pointer-events-none absolute bottom-4 left-4 right-4 flex justify-start">
-              <div className="rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md" data-testid="tool-hint">
-                {baseAdjust ? t("底图调整中：在画布上拖动可移动底图 · 大小在右侧面板调整 · Esc 退出") : toolHint(tool)}
+              <div className="prose-hint rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md" data-testid="tool-hint">
+                {baseAdjust
+                  ? t("底图调整中：在画布上拖动可移动底图 · 大小在右侧面板调整 · Esc 退出")
+                  : station === 2 && brush2Mode
+                    ? t("刷白中：在图上按住拖动刷白，松手即成一笔 · Esc 退出刷白")
+                    : toolHint(tool)}
                 {draft && <span className="ml-2 font-mono text-sky-700">{t("· {n} 节点", { n: draft.length })}</span>}
               </div>
             </div>
+
+            {/* Local v1.23 (iPad field report): a non-freehand draft
+                could previously be committed ONLY by Enter / double-
+                click / right-click — none of which exist on a touch
+                screen, so on iPad tapped points accumulated forever
+                and the line could never be saved. While a draft is
+                active, show large touch-friendly commit/cancel
+                buttons (≥44 px) on the canvas itself; they are plain
+                clickable buttons on desktop too. */}
+            {draft && draft.length > 0 && (
+              <div className="absolute bottom-16 right-4 flex gap-2" data-testid="draft-actions">
+                <button
+                  type="button"
+                  data-testid="draft-finish"
+                  onClick={() => finishDraftAndExit()}
+                  className="flex h-11 min-w-11 items-center justify-center gap-1 rounded-full bg-emerald-600 px-4 text-sm font-semibold text-white shadow-lg active:bg-emerald-700"
+                >
+                  ✓ {t("完成")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="draft-cancel"
+                  onClick={() => {
+                    setDraft(null);
+                    strokeRef.current = false;
+                  }}
+                  className="flex h-11 min-w-11 items-center justify-center gap-1 rounded-full border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 shadow-lg active:bg-slate-100"
+                >
+                  ✕ {t("取消")}
+                </button>
+              </div>
+            )}
           </div>
 
           )}
@@ -1679,6 +1946,10 @@ export default function Editor() {
                     selPhotoId={selPhotoId}
                     onSelectPhoto={setSelPhotoId}
                     onSelectSel={select}
+                    brushMode={brush2Mode}
+                    onBrushModeChange={setBrush2Mode}
+                    brushRadius={brushRadius}
+                    onBrushRadiusChange={setBrushRadius}
                   />
                 ) : undefined
               }
@@ -1700,7 +1971,7 @@ export default function Editor() {
             />
           )}
           {doc && station === 4 && (
-            <LayoutPanel doc={doc} apply={apply} onSheetOp={applySheetOp} baseNatural={baseNatural} selSponsor={selSponsor} onSelSponsor={setSelSponsor} brushMode={brushMode} onBrushModeChange={setBrushMode} brushRadius={brushRadius} onBrushRadiusChange={setBrushRadius} />
+            <LayoutPanel doc={doc} apply={apply} onSheetOp={applySheetOp} baseNatural={baseNatural} snapScale={snapScale} onSnapScaleChange={setSnapScale} selSponsor={selSponsor} onSelSponsor={setSelSponsor} brushMode={brushMode} onBrushModeChange={setBrushMode} brushRadius={brushRadius} onBrushRadiusChange={setBrushRadius} />
           )}
         </div>
       </div>

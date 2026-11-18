@@ -388,7 +388,7 @@ export default function BaseGenMap({ center, extent, onChange, disabled }: Props
         </div>
       )}
       {ready && (
-        <div className="pointer-events-none absolute bottom-4 left-4 rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md max-md:right-4 max-md:bottom-14">
+        <div className="prose-hint pointer-events-none absolute bottom-4 left-4 rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md max-md:right-4 max-md:bottom-14">
           {t("紫色框 = 出图范围 · 拖动紫色圆点移动范围 · 拖动四角缩放范围 · 双击地图把范围定位到点击处")}
         </div>
       )}

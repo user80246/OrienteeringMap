@@ -1,11 +1,17 @@
-"""Idempotent seed: demo account with sample maps. Run: cd /app/backend && python seed.py"""
+"""Idempotent seed: demo account only. Run: cd /app/backend && python seed.py
+
+Local v1.24: the sample map （示例 · 镜湖公园短距离） is no longer
+seeded — Lijian asked for it gone, so a fresh install starts with an
+empty map list. create_sample_map() stays in routers/maps.py as the
+documented geometry source for the landing-page preview mirror
+(frontend/src/lib/sample.ts); it is simply never called at seed time.
+"""
 
 import asyncio
 
 from lib.auth import hash_password
 from lib.db import db, ensure_indexes
 from models.maps import new_id, utcnow
-from routers.maps import create_sample_map
 
 DEMO_EMAIL = "demo@omap.cn"
 DEMO_PASSWORD = "demo1234"
@@ -23,8 +29,6 @@ async def main() -> None:
             "created_at": utcnow(),
         }
         await db.users.insert_one(user)
-    if await db.maps.count_documents({"owner_id": user["id"]}) == 0:
-        await create_sample_map(user["id"])
     print(f"seeded {DEMO_EMAIL} / {DEMO_PASSWORD}")
 
 

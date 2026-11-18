@@ -6,6 +6,12 @@ export const fragEditor = {
     "网站首页": "Home page",
     "地图名称": "Map name",
     "本地版 v1.19": "Local edition v1.19",
+    "本地版 v1.23": "Local edition v1.23",
+    "本地版 v1.25": "Local edition v1.25",
+    "本地版 v1.26": "Local edition v1.26",
+    "本地版 v1.27": "Local edition v1.27",
+    "刷白中：在图上按住拖动刷白，松手即成一笔 · Esc 退出刷白":
+      "Whitening: press and drag on the map to whiten, release to commit · Esc exits the brush",
     "已保存": "Saved",
     "未保存": "Unsaved",
     "保存中…": "Saving…",
@@ -44,8 +50,8 @@ export const fragEditor = {
     "点击放置{name} · 拖动已有点调整位置": "Click to place the {name} · Drag placed points to adjust",
     "点击放置「{name}」": "Click to place “{name}”",
     "点击放置文字注记，在左下修改文字": "Click to place a text note; edit the text at bottom left",
-    "「{name}」：单击逐点绘制，或按住拖动自由绘制 · 双击 / Enter 完成 · 右键完成并退出 · Esc 取消":
-      "“{name}”: click point by point, or hold and drag to draw freehand · Double-click / Enter to finish · Right-click to finish and exit · Esc cancels",
+    "「{name}」：单击逐点绘制，或按住拖动自由绘制 · 点画布右下「✓ 完成」提交（触屏）· 双击 / Enter 完成 · 右键完成并退出 · Esc 取消":
+      "“{name}”: click point by point, or hold and drag to draw freehand · Tap “✓ Done” at the canvas corner to commit (touch) · Double-click / Enter to finish · Right-click to finish and exit · Esc cancels",
     "「{name}」至少需要 {min} 个节点": "“{name}” needs at least {min} nodes",
     "地名": "Place name",
     "面地物至少保留 3 个节点": "An area feature must keep at least 3 nodes",

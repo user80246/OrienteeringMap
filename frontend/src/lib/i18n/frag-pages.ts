@@ -4,6 +4,7 @@ export const fragPages = {
   en: {
     // Logo / shared
     "定向制图室": "O-Map Studio",
+    "{std} · 定向制图室": "{std} · O-Map Studio",
     "我的地图": "My maps",
     "登录": "Log in",
     "取消": "Cancel",

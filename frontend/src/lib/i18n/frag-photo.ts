@@ -125,5 +125,29 @@ export const fragPhoto = {
     "应用到地图": "Apply to map",
     // lightbox
     "关闭大图": "Close enlarged view",
+    // survey-result package import + whiteout brush + items status (v1.20)
+    "{file}：{reason}": "{file}: {reason}",
+    "另有 {n} 张同样失败": "{n} more failed the same way",
+    "导入判读包": "Import result package",
+    "导入手机「实勘助手」导出的判读包：判读结论、新增地物、区域和照片一次落图":
+      "Import the result package exported by the phone survey app: verdicts, added features, areas and photos land on the map in one go",
+    "判读包导入结果": "Result package import",
+    "判读结论：落图 {a} 项，跳过 {b} 项": "Verdicts: {a} applied, {b} skipped",
+    "新增地物：{a} 个（其中线状端点 {e} 个，已按点落图，待在图上连成线），重复 {d} 个，跳过 {s} 个":
+      "Added features: {a} created ({e} of them line endpoints, placed as points — join them into lines on the map), {d} duplicates, {s} skipped",
+    "新增区域：{a} 个，重复 {d} 个，跳过 {s} 个": "Added areas: {a} created, {d} duplicates, {s} skipped",
+    "照片：导入 {a} 张，已有同位置照片跳过 {b} 张，失败 {c} 张":
+      "Photos: {a} imported, {b} skipped (same position already imported), {c} failed",
+    "判读包已导入：判读 {v} 项、地物 {f} 个、区域 {a} 个、照片 {p} 张":
+      "Result package imported: {v} verdicts, {f} features, {a} areas, {p} photos",
+    "判读包导入失败": "Result package import failed",
+    "图白刷（擦除底图错线）": "Whiteout brush (erase wrong base lines)",
+    "开始刷白": "Start whiteout",
+    "刷白中…点此退出": "Whitening… click to exit",
+    "在中间图上按住拖动刷白，松手即成一笔；Esc 退出刷白。刷白只盖底图，之后在原处描对的线即可。":
+      "Press and drag on the map to whiten; releasing commits the stroke. Esc exits. Whiteout only covers the base image — draw the correct line over it afterwards.",
+    "实勘清单判读状态": "Survey checklist verdicts",
+    "已判读 {done} / 共 {total} 项": "{done} of {total} items judged",
+    "未判读": "Not judged",
   },
 };

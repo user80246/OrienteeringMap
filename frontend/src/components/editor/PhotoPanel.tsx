@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { Camera, CheckCircle2, FileJson, ImagePlus, Loader2, MapPin, Send, Trash2, X } from "lucide-react";
+import { Brush, Camera, CheckCircle2, FileJson, ImagePlus, Loader2, MapPin, PackageOpen, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,13 +14,15 @@ import {
 import { useLang } from "@/lib/i18n";
 import { nextControlCode } from "@/lib/course";
 import { isOnSheet, matchVerdictImports, mergeVerdictImport, nearestRoadLine, parseVerdictJson, planFeatureApply, planVegetationApply, projectLatLon, CONTROL_ROLES, ROAD_BANDS, SHRUB_BANDS, SIZE_BANDS, VEG_GRADES } from "@/lib/geo";
-import { deletePhotoFile, photoImageUrl, uploadPhotoFile } from "@/lib/photos";
+import { deletePhotoFile, photoImageUrl, surveyPhotoFilename, uploadPhotoFile, uploadSurveyPhoto } from "@/lib/photos";
 import { SYMBOL_BY_CODE, SYMBOLS, symbolName } from "@/lib/symbols";
 import { buildSurveyPackage, startSurveySend, surveySendFetched } from "@/lib/surveySend";
+import { parseSurveyResult, planSurveyImport, type SurveyImportCounts } from "@/lib/surveyImport";
 import {
   geoAnchorOf,
   photosOf,
   surveyItemsOf,
+  whiteoutStrokesOf,
   type Control,
   type Feature,
   type MapDoc,
@@ -92,9 +94,16 @@ interface Props {
   selPhotoId: string | null;
   onSelectPhoto: (id: string | null) => void;
   onSelectSel: (s: Sel | null) => void;
+  /** Whiteout brush (local v1.20): the brush itself lives on the
+   *  Editor canvas; the panel carries its controls. The strokes
+   *  are the same doc.whiteout_strokes the station-4 brush edits. */
+  brushMode: boolean;
+  onBrushModeChange: (v: boolean) => void;
+  brushRadius: number;
+  onBrushRadiusChange: (v: number) => void;
 }
 
-export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSelectPhoto, onSelectSel }: Props) {
+export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSelectPhoto, onSelectSel, brushMode, onBrushModeChange, brushRadius, onBrushRadiusChange }: Props) {
   const { t } = useLang();
   const photos = photosOf(doc);
   const anchor = geoAnchorOf(doc);
@@ -114,6 +123,8 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
   // (generated before v1.16) greys the button with the reason.
   const surveyItems = surveyItemsOf(doc);
   const canSendSurvey = !!anchor && surveyItems.length > 0;
+  const judgedCount = surveyItems.filter((it) => it.verdict).length;
+  const strokes = whiteoutStrokesOf(doc);
   const [sendBusy, setSendBusy] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
   const [sendAddress, setSendAddress] = useState("");
@@ -203,7 +214,10 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
     let unlocated = 0;
     let outside = 0;
     let heic = false;
-    let failed = 0;
+    // v1.20: failures carry their reason （文件名 + 具体原因） —
+    // before, the surveyor only learned HOW MANY photos failed,
+    // never why (a ZIP picked by mistake failed in silence).
+    const failures: string[] = [];
     let firstId: string | null = null;
     for (const file of files) {
       try {
@@ -227,8 +241,8 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
         }
         const recFinal = rec;
         apply((d) => ({ ...d, photos: [...photosOf(d).filter((p) => p.id !== recFinal.id), recFinal] }), false);
-      } catch {
-        failed++;
+      } catch (e) {
+        failures.push(t("{file}：{reason}", { file: file.name, reason: e instanceof Error ? e.message : String(e) }));
       }
     }
     setImporting(false);
@@ -242,7 +256,125 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
     else if (unlocated > 0) toast.success(t("已导入 {n} 张照片（未定位，在下方列表逐张落位）", { n: unlocated }));
     if (outside > 0) toast.warning(t("{n} 张照片的 GPS 在本地图范围之外，已放进未定位列表", { n: outside }));
     if (heic) toast.warning(t("有照片是 iPhone 的 HEIC 格式：读不出 GPS，也可能显示不出来——请在相机设置里改「兼容性」拍摄，或先导出为 JPEG 再导入"));
-    if (failed > 0) toast.error(t("{n} 张照片导入失败", { n: failed }));
+    if (failures.length > 0) {
+      toast.error(t("{n} 张照片导入失败", { n: failures.length }), {
+        description: failures.slice(0, 3).join("\n") + (failures.length > 3 ? "\n" + t("另有 {n} 张同样失败", { n: failures.length - 3 }) : ""),
+        duration: 10000,
+      });
+    }
+  };
+
+  // ---- survey-result package import (local v1.20) -------------------
+  // The return leg of the survey loop: the phone app's 判读包
+  // (kind "orimap-survey-result") lands here — verdicts onto the
+  // survey items, added features/areas as editor objects through
+  // the geo anchor, photos through the photo API. The plan is pure
+  // (lib/surveyImport.ts); this handler executes it and reports.
+  const resultFileRef = useRef<HTMLInputElement>(null);
+  const [importingResult, setImportingResult] = useState(false);
+  const [resultReport, setResultReport] = useState<
+    (SurveyImportCounts & { photosImported: number; photosSkipped: number; photosFailed: number }) | null
+  >(null);
+
+  const importSurveyResult = async (file: File) => {
+    if (importingResult) return;
+    setImportingResult(true);
+    try {
+      const parsed = parseSurveyResult(await file.text());
+      if ("error" in parsed) {
+        toast.error(parsed.error);
+        return;
+      }
+      const plan = planSurveyImport(doc, parsed.pkg, baseNatural);
+      if (plan.fatal) {
+        toast.error(plan.fatal, { duration: 10000 });
+        return;
+      }
+      if (plan.itemPatches.size > 0 || plan.newFeatures.length > 0) {
+        apply((d) => {
+          let next = d;
+          if (plan.itemPatches.size > 0) {
+            next = {
+              ...next,
+              survey_items: surveyItemsOf(next).map((it) =>
+                plan.itemPatches.has(it.id) ? { ...it, ...plan.itemPatches.get(it.id) } : it,
+              ),
+            };
+          }
+          if (plan.newFeatures.length > 0) {
+            next = { ...next, features: [...next.features, ...plan.newFeatures] };
+          }
+          return next;
+        });
+      }
+      // Photos: upload through the photo API, then GPS-place them
+      // like a normal import. A package photo whose fix matches an
+      // already-imported photo (≤ ~3 m) is the same photograph —
+      // skip it rather than duplicating the panel.
+      let photosImported = 0;
+      let photosSkipped = 0;
+      let photosFailed = 0;
+      const existingPhotos = photosOf(doc);
+      for (const ph of plan.photos) {
+        const phLat = ph.lat;
+        const phLon = ph.lon;
+        // Dedupe: GPS photos match an existing photo by fix
+        // proximity; a photo WITHOUT a fix matches by the filename
+        // it was stored under on a previous import of the package.
+        const gpsDup =
+          phLat !== null &&
+          phLon !== null &&
+          existingPhotos.some(
+            (p) =>
+              p.lat !== null &&
+              p.lon !== null &&
+              Math.abs(p.lat - phLat) < 0.00003 &&
+              Math.abs(p.lon - phLon) < 0.00003,
+          );
+        const nameDup =
+          phLat === null &&
+          phLon === null &&
+          existingPhotos.some((p) => p.filename === surveyPhotoFilename(ph));
+        if (gpsDup || nameDup) {
+          photosSkipped++;
+          continue;
+        }
+        try {
+          const photo = await uploadSurveyPhoto(doc.id, ph);
+          let rec: MapPhoto = photo;
+          if (ph.lat !== null && ph.lon !== null && anchor && baseNatural && doc.base_image) {
+            const pt = projectLatLon(anchor, doc, doc.base_transform, baseNatural, ph.lat, ph.lon);
+            if (pt && isOnSheet(pt, doc, 120)) {
+              rec = { ...photo, x: round1(pt[0]), y: round1(pt[1]), placed: "gps" };
+            }
+          }
+          const recFinal = rec;
+          apply((d) => ({ ...d, photos: [...photosOf(d).filter((p) => p.id !== recFinal.id), recFinal] }), false);
+          photosImported++;
+        } catch {
+          photosFailed++;
+        }
+      }
+      const report = { ...plan.counts, photosImported, photosSkipped, photosFailed };
+      setResultReport(report);
+      toast.success(
+        t("判读包已导入：判读 {v} 项、地物 {f} 个、区域 {a} 个、照片 {p} 张", {
+          v: report.verdictsApplied,
+          f: report.featuresCreated,
+          a: report.areasCreated,
+          p: report.photosImported,
+        }),
+        { duration: 8000 },
+      );
+      if (plan.newFeatures.length > 0) {
+        const first = plan.newFeatures[0];
+        onSelectSel({ type: "feature", id: first.id });
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t("判读包导入失败"));
+    } finally {
+      setImportingResult(false);
+    }
   };
 
   const importVerdicts = async (file: File) => {
@@ -431,7 +563,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Field photos</p>
         <h3 className="font-heading text-base font-semibold">{t("现场照片修图")}</h3>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+        <p className="prose-hint mt-1 text-xs leading-relaxed text-slate-500">
           {t("导入带 GPS 的现场照片：有地理锚点的图会自动落位（林下 GPS 有 5–15 米误差，图上拖动标记修正）；逐张判读后一键应用成植被面、地物、道路等级或起点/终点/检查点。")}
         </p>
       </div>
@@ -456,14 +588,53 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
         {sendBusy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} {t("发送实勘文件")}
       </Button>
       {!anchor && (
-        <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="survey-send-no-anchor-note">
+        <p className="prose-hint rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="survey-send-no-anchor-note">
           {t("发送实勘文件不可用：本图没有地理锚点（底图不是在第一站生成的，如导入的成品图）——只有第一站生成的图才能发送实勘包到手机。")}
         </p>
       )}
       {anchor && surveyItems.length === 0 && (
-        <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="survey-send-no-items-note">
+        <p className="prose-hint rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="survey-send-no-items-note">
           {t("发送实勘文件不可用：本图的实勘清单未保存（清单自本地版 v1.16 起随底图生成一起保存）——在第一站重新生成一次底图后即可发送。")}
         </p>
+      )}
+      <Button
+        size="sm"
+        variant="outline"
+        className="w-full"
+        disabled={importingResult}
+        onClick={() => resultFileRef.current?.click()}
+        data-testid="survey-result-import-button"
+        title={t("导入手机「实勘助手」导出的判读包：判读结论、新增地物、区域和照片一次落图")}
+      >
+        {importingResult ? <Loader2 className="size-4 animate-spin" /> : <PackageOpen className="size-4" />} {t("导入判读包")}
+      </Button>
+      {resultReport && (
+        <div className="space-y-0.5 rounded-md bg-slate-50 px-2.5 py-2 text-[11px] leading-relaxed text-slate-600" data-testid="survey-result-report">
+          <p className="font-medium text-slate-700">{t("判读包导入结果")}</p>
+          <p>{t("判读结论：落图 {a} 项，跳过 {b} 项", { a: resultReport.verdictsApplied, b: resultReport.verdictsSkipped })}</p>
+          <p>
+            {t("新增地物：{a} 个（其中线状端点 {e} 个，已按点落图，待在图上连成线），重复 {d} 个，跳过 {s} 个", {
+              a: resultReport.featuresCreated,
+              e: resultReport.featureEndpoints,
+              d: resultReport.featuresDuplicate,
+              s: resultReport.featuresSkipped,
+            })}
+          </p>
+          <p>
+            {t("新增区域：{a} 个，重复 {d} 个，跳过 {s} 个", {
+              a: resultReport.areasCreated,
+              d: resultReport.areasDuplicate,
+              s: resultReport.areasSkipped,
+            })}
+          </p>
+          <p>
+            {t("照片：导入 {a} 张，已有同位置照片跳过 {b} 张，失败 {c} 张", {
+              a: resultReport.photosImported,
+              b: resultReport.photosSkipped,
+              c: resultReport.photosFailed,
+            })}
+          </p>
+        </div>
       )}
       <input
         ref={fileRef}
@@ -490,14 +661,26 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
           if (f) void importVerdicts(f);
         }}
       />
+      <input
+        ref={resultFileRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        data-testid="survey-result-import-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void importSurveyResult(f);
+        }}
+      />
 
       {!anchor && (
-        <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="photo-no-anchor-note">
+        <p className="prose-hint rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="photo-no-anchor-note">
           {t("本图没有地理锚点（底图不是在第一站生成的）：照片不会自动落位，导入后在列表里点「放到图中央」，再在图上把标记拖到正确位置。")}
         </p>
       )}
       {anchor && anchor.declination === null && (
-        <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="photo-no-decl-note">
+        <p className="prose-hint rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800" data-testid="photo-no-decl-note">
           {t("本图锚点缺磁偏角数据，照片不会自动落位（落位需手动，见上）。")}
         </p>
       )}
@@ -533,7 +716,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
         </ul>
       )}
       {photos.length === 0 && (
-        <p className="px-1 text-xs text-slate-400" data-testid="photo-empty">{t("还没有导入照片。实勘时用手机拍照（开定位），回来在这里导入。")}</p>
+        <p className="prose-hint px-1 text-xs text-slate-400" data-testid="photo-empty">{t("还没有导入照片。实勘时用手机拍照（开定位），回来在这里导入。")}</p>
       )}
 
       {sel && (
@@ -671,7 +854,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
                   ))}
                 </select>
               </label>
-              <p className="text-[11px] leading-snug text-slate-400">{t("点符号按 ISOM 标准尺寸绘制，大小档记入判读；建筑物按大小档生成方形草稿，可继续改形。")}</p>
+              <p className="prose-hint text-[11px] leading-snug text-slate-400">{t("点符号按 ISOM 标准尺寸绘制，大小档记入判读；建筑物按大小档生成方形草稿，可继续改形。")}</p>
             </div>
           )}
 
@@ -740,7 +923,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
                   />
                 </label>
               )}
-              <p className="text-[11px] leading-snug text-slate-400">
+              <p className="prose-hint text-[11px] leading-snug text-slate-400">
                 {t("应用后写入本图的检查点数据（与第三站「线路设计」同一套）：第三站能直接改编号、补说明表、连线。起点/终点已有时，应用会把它移到照片位置。")}
               </p>
             </div>
@@ -770,6 +953,114 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
         </div>
       )}
 
+      {/* Whiteout brush (local v1.20): the same doc.whiteout_strokes
+          the station-4 brush edits, exposed here because survey
+          correction is where wrong base lines get erased — before
+          v1.20 the only brush sat in the layout station, breaking
+          the correction flow. The Editor canvas runs the brush
+          while brushMode is on. */}
+      <div className="space-y-2 border-t border-slate-100 pt-3" data-testid="survey-brush-section">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-slate-500">{t("图白刷（擦除底图错线）")}</p>
+          <Button
+            size="sm"
+            variant={brushMode ? "default" : "outline"}
+            onClick={() => onBrushModeChange(!brushMode)}
+            data-testid="survey-brush-toggle"
+          >
+            <Brush className="size-4" /> {brushMode ? t("刷白中…点此退出") : t("开始刷白")}
+          </Button>
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-slate-500">
+            <span>{t("笔尖大小")}</span>
+            <span className="font-mono">{t("直径 ≈ {d} mm", { d: ((brushRadius * 2) / 5).toFixed(1) })}</span>
+          </div>
+          <input
+            type="range"
+            min={4}
+            max={90}
+            step={2}
+            value={brushRadius}
+            onChange={(e) => onBrushRadiusChange(Number(e.target.value))}
+            className="w-full accent-[#BE185D]"
+            data-testid="survey-brush-size"
+          />
+          <div className="flex justify-between text-[10px] text-slate-400">
+            <span>{t("小 · 修细节")}</span>
+            <span>{t("中 · 刷边角")}</span>
+            <span>{t("大 · 整片清场")}</span>
+          </div>
+        </div>
+        {brushMode && (
+          <p className="prose-hint text-[11px] leading-relaxed text-slate-400" data-testid="survey-brush-hint">
+            {t("在中间图上按住拖动刷白，松手即成一笔；Esc 退出刷白。刷白只盖底图，之后在原处描对的线即可。")}
+          </p>
+        )}
+        {strokes.length > 0 && (
+          <div className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5">
+            <span className="text-[11px] text-slate-600" data-testid="survey-brush-status">
+              {t("已刷 {n} 笔", { n: strokes.length })}
+            </span>
+            <span className="flex gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 text-[11px] text-slate-500"
+                data-testid="survey-brush-undo"
+                onClick={() => apply((d) => ({ ...d, whiteout_strokes: whiteoutStrokesOf(d).slice(0, -1) }))}
+              >
+                {t("撤销上一笔")}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 text-[11px] text-red-500"
+                data-testid="survey-brush-clear"
+                onClick={() => {
+                  apply((d) => ({ ...d, whiteout_strokes: [] }));
+                  toast.success(t("已清除全部刷白，地图内容恢复"));
+                }}
+              >
+                {t("全部清除")}
+              </Button>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Survey checklist verdict status (local v1.20): the items
+          station 1 stored and 发送实勘文件 sends out — after a
+          判读包 import their verdicts land here. */}
+      {surveyItems.length > 0 && (
+        <div className="space-y-1.5 border-t border-slate-100 pt-3" data-testid="survey-items-section">
+          <p className="text-xs font-medium text-slate-500">{t("实勘清单判读状态")}</p>
+          <p className="text-[11px] text-slate-500" data-testid="survey-items-summary">
+            {t("已判读 {done} / 共 {total} 项", { done: judgedCount, total: surveyItems.length })}
+          </p>
+          <ul className="max-h-64 space-y-0.5 overflow-y-auto pr-0.5" data-testid="survey-items-list">
+            {surveyItems.map((it) => (
+              <li
+                key={it.id}
+                data-testid={`survey-item-${it.id}`}
+                className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] text-slate-600"
+              >
+                <span className="shrink-0 font-mono text-slate-400">{it.id}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {it.type}
+                  {it.grade ? ` ${it.grade}` : ""}
+                </span>
+                {it.verdict ? (
+                  <span className="shrink-0 rounded bg-emerald-50 px-1 py-px font-medium text-emerald-700">{it.verdict}</span>
+                ) : (
+                  <span className="shrink-0 text-slate-300">{t("未判读")}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <Dialog
         open={sendOpen}
         onOpenChange={(o) => {
@@ -793,7 +1084,7 @@ export default function PhotoPanel({ doc, apply, baseNatural, selPhotoId, onSele
             <>
               <div className="flex flex-col items-center gap-1.5">
                 <canvas ref={drawSendQr} data-testid="survey-send-qr" className="rounded-md bg-white" />
-                <p className="text-xs text-slate-500">{t("手机扫码打开 — 地址固定不变，每次发送都是这个地址")}</p>
+                <p className="prose-hint text-xs text-slate-500">{t("手机扫码打开 — 地址固定不变，每次发送都是这个地址")}</p>
               </div>
               <p className="rounded-md bg-slate-100 px-3 py-2.5 font-mono text-base break-all select-all" data-testid="survey-send-address">
                 {sendAddress}

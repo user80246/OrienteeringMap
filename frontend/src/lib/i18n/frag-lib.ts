@@ -79,5 +79,21 @@ export const fragLib = {
     "面地物至少需要 3 个节点": "An area feature needs at least 3 nodes",
     "第一个面：{e}": "First area: {e}",
     "第二个面：{e}": "Second area: {e}",
+    // survey-result import + photo error reasons (v1.20)
+    "判读包格式不对：顶层必须是对象": "Not a result package: the top level must be an object",
+    "不是判读包文件：应为 orimap-survey-result（收到的是 {kind}）":
+      "Not a result package file: kind should be orimap-survey-result (got {kind})",
+    "判读包属于地图「{a}」，当前打开的是「{b}」，已取消导入":
+      "The result package belongs to map “{a}”, but the open map is “{b}” — import cancelled",
+    "本图没有地理锚点（底图不是在第一站生成的），判读包里的地物无法落图，已取消导入":
+      "This map has no geo anchor (its base was not generated at station 1), so the package's features cannot be placed — import cancelled",
+    "判读包的锚点与本图相差约 {d} 米，不像是同一张图，已取消导入":
+      "The package's anchor is about {d} m from this map's — probably not the same map; import cancelled",
+    "本图锚点缺磁偏角数据，无法把判读包里的地物投影落图，已取消导入":
+      "This map's anchor lacks declination data, so the package's features cannot be projected — import cancelled",
+    "底图尺寸尚未就绪，稍等片刻再导入判读包": "The base image size is not ready yet — wait a moment and import again",
+    "不是图片文件：{name}（请选择 JPG / PNG 照片）": "Not an image file: {name} (choose JPG / PNG photos)",
+    "服务器返回错误（{status}）": "The server returned an error ({status})",
+    "未知错误": "Unknown error",
   },
 };

@@ -4,6 +4,7 @@ import { controlNumbers, courseLengthMeters, courseSequence, formatDistance, uni
 import { cellTextValue as descText } from "@/lib/iofDesc";
 import { ISOM } from "@/lib/symbols";
 import { hasLayoutContent, layoutOf, type MapDoc } from "@/lib/types";
+import { swapBaseHref } from "@/lib/baseFull";
 
 function download(url: string, filename: string) {
   const a = document.createElement("a");
@@ -14,8 +15,12 @@ function download(url: string, filename: string) {
   a.remove();
 }
 
-function serialize(svg: SVGSVGElement, width: number, height: number): string {
+function serialize(svg: SVGSVGElement, width: number, height: number, fullRes?: string | null): string {
   const clone = svg.cloneNode(true) as SVGSVGElement;
+  // Full-res base swap (local v1.27): exports serialise a clone,
+  // so the stored original replaces the preview here without
+  // touching the live sheet.
+  if (fullRes) swapBaseHref(clone, fullRes);
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   clone.setAttribute("width", String(width));
   clone.setAttribute("height", String(height));
@@ -23,20 +28,20 @@ function serialize(svg: SVGSVGElement, width: number, height: number): string {
   return new XMLSerializer().serializeToString(clone);
 }
 
-export function exportSvg(svg: SVGSVGElement, filename: string) {
+export function exportSvg(svg: SVGSVGElement, filename: string, fullRes?: string | null) {
   const vb = svg.viewBox.baseVal;
-  const blob = new Blob([serialize(svg, vb.width, vb.height)], { type: "image/svg+xml;charset=utf-8" });
+  const blob = new Blob([serialize(svg, vb.width, vb.height, fullRes)], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   download(url, filename);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** Rasterise a sheet SVG (5 units/mm) to PNG. pxPerUnit=2 ≈ 254 dpi. */
-export async function exportPng(svg: SVGSVGElement, filename: string, pxPerUnit = 2): Promise<void> {
+export async function exportPng(svg: SVGSVGElement, filename: string, pxPerUnit = 2, fullRes?: string | null): Promise<void> {
   const vb = svg.viewBox.baseVal;
   const w = Math.round(vb.width * pxPerUnit);
   const h = Math.round(vb.height * pxPerUnit);
-  const blob = new Blob([serialize(svg, w, h)], { type: "image/svg+xml;charset=utf-8" });
+  const blob = new Blob([serialize(svg, w, h, fullRes)], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   try {
     const img = new Image();
@@ -67,11 +72,12 @@ export async function exportPng(svg: SVGSVGElement, filename: string, pxPerUnit 
 async function rasterizeJpeg(
   svg: SVGSVGElement,
   pxPerUnit: number,
+  fullRes?: string | null,
 ): Promise<{ bytes: Uint8Array; w: number; h: number }> {
   const vb = svg.viewBox.baseVal;
   const w = Math.round(vb.width * pxPerUnit);
   const h = Math.round(vb.height * pxPerUnit);
-  const blob = new Blob([serialize(svg, w, h)], { type: "image/svg+xml;charset=utf-8" });
+  const blob = new Blob([serialize(svg, w, h, fullRes)], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   try {
     const img = new Image();
@@ -286,11 +292,11 @@ async function descriptionJpeg(
  * pictorial on-sheet table, so a text-mode page 2 would only duplicate
  * it (and in the wrong mode). Unconfigured layouts keep the two pages.
  */
-export async function exportPdf(svg: SVGSVGElement, doc: MapDoc, filename: string): Promise<void> {
+export async function exportPdf(svg: SVGSVGElement, doc: MapDoc, filename: string, fullRes?: string | null): Promise<void> {
   const DPI = 300;
   const pageWmm = doc.width / U_PER_MM;
   const pageHmm = doc.height / U_PER_MM;
-  const sheet = await rasterizeJpeg(svg, DPI / (U_PER_MM * 25.4));
+  const sheet = await rasterizeJpeg(svg, DPI / (U_PER_MM * 25.4), fullRes);
   const layout = layoutOf(doc);
   const sheetPage = {
     pageWidthMm: pageWmm,

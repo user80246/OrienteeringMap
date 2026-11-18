@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ImagePlus, Paintbrush, Plus, RectangleHorizontal, RectangleVertical, RotateCw, Trash2 } from "lucide-react";
+import { Expand, ImagePlus, Paintbrush, Plus, RectangleHorizontal, RectangleVertical, RotateCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { rotationOf } from "@/lib/basePlacement";
 import { fileToDataUrl } from "@/lib/exportImage";
-import { overflowOf, resizePaper, rotateMapBody, swapPaperOrientation } from "@/lib/sheetOps";
+import { fitMapBodyToPaper, fitScaleForPaper, overflowOf, resizePaper, rotateMapBody, STANDARD_SCALES, swapPaperOrientation } from "@/lib/sheetOps";
 import { PAPERS } from "@/lib/symbols";
 import { baseNaturalOf, hasLayoutContent, IDENTITY_BASE_TRANSFORM, layoutOf, whiteoutStrokesOf, type BaseNatural, type MapDoc, type MapLayout, type SponsorMark } from "@/lib/types";
 import { useLang } from "@/lib/i18n";
@@ -25,6 +25,10 @@ interface Props {
   onSheetOp: (fn: (d: MapDoc) => MapDoc) => void;
   /** The underlay's live natural size, for placement maths. */
   baseNatural: BaseNatural | null;
+  /** Drag-resize snap toggle (local v1.25): owned by the Editor,
+   *  consumed by the LayoutPreview corner drag. */
+  snapScale: boolean;
+  onSnapScaleChange: (v: boolean) => void;
   selSponsor: string | null;
   onSelSponsor: (id: string | null) => void;
   /** Whiteout brush (Phase I): mode toggle + size slider live here,
@@ -58,7 +62,7 @@ const newSponsor = (patch: Partial<SponsorMark>): SponsorMark => ({
  * autosaved with it. While the layout is empty the print path stays
  * the legacy one; the note at the bottom says which mode will print.
  */
-export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius, onBrushRadiusChange }: Props) {
+export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, snapScale, onSnapScaleChange, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius, onBrushRadiusChange }: Props) {
   const { t } = useLang();
   const layout = layoutOf(doc);
   const strokes = whiteoutStrokesOf(doc);
@@ -130,7 +134,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
         <div>
           <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Finished sheet</p>
           <h3 className="font-heading text-base font-semibold">{t("版面设计")}</h3>
-          <p className="mt-1 text-xs leading-relaxed text-slate-500">
+          <p className="prose-hint mt-1 text-xs leading-relaxed text-slate-500">
             {t("顺序：先选纸、转图，再图白修边，最后放名称、主办与徽标。中间是真实纸面比例预览，徽标、标题块、说明表都可直接拖动。")}
           </p>
         </div>
@@ -164,7 +168,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
             <Label className="text-slate-600">{t("① 纸张与图面")}</Label>
             <span className="text-[11px] text-slate-400">{t("先选纸 · 放不下再转图")}</span>
           </div>
-          <p className="text-[11px] leading-relaxed text-slate-500">
+          <p className="prose-hint text-[11px] leading-relaxed text-slate-500">
             {t("纸 {w} × {h} mm（{orient}）。先让图北朝上、北线贴纸边平齐放下；狭长、斜向的异形测区放不下时，再整体转图面——转图是刚性旋转，比例尺不变，北线随图转、依然如实指磁北。", { w: mm(doc.width), h: mm(doc.height), orient: t(isLandscape ? "横版" : doc.width === doc.height ? "方形" : "竖版") })}
           </p>
           <div className="flex gap-2">
@@ -226,8 +230,8 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
               );
             })}
           </div>
-          <p className="text-[11px] leading-snug text-slate-400">
-            {t("纸张只有 A4 / A3 / Letter 三种，与比例尺互相独立：换纸只换纸框，改比例尺（地图设置里）只缩放图面。")}
+          <p className="prose-hint text-[11px] leading-snug text-slate-400">
+            {t("纸张只有 A4 / A3 / Letter 三种，与比例尺互相独立：换纸只换纸框，改比例尺只缩放图面（下方拖角、适配纸面，或地图设置里改）。")}
           </p>
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
@@ -273,9 +277,45 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
               </Button>
             </div>
           </div>
+          <div className="space-y-2 border-t border-slate-100 pt-2.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <span>{t("图体缩放（拖角改比例尺）")}</span>
+              <span className="font-mono text-xs text-slate-700" data-testid="layout-scale-value">
+                {`1:${doc.scale.toLocaleString()}`}
+                {STANDARD_SCALES.includes(doc.scale) && (
+                  <span className="ml-1 rounded bg-pink-50 px-1 py-0.5 text-[10px] text-[#BE185D]">{t("标准档")}</span>
+                )}
+              </span>
+            </div>
+            <p className="prose-hint text-[11px] leading-relaxed text-slate-500">
+              {t("底图在纸上太小时，在中间预览上拖图体的四个角即可等比放大/缩小——拖动就是改比例尺：松手后比例尺数值、比例条与页脚标注同步更新，不会静默失真。")}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 w-full text-xs"
+              data-testid="layout-fit-paper"
+              disabled={fitScaleForPaper(doc, 50, nat) === null}
+              onClick={() => {
+                const target = fitScaleForPaper(doc, 50, nat);
+                if (target === null) return;
+                onSheetOp((d) => fitMapBodyToPaper(d, 50, nat));
+                toast.success(t("图体已适配纸面，比例尺更新为 1:{scale}", { scale: target.toLocaleString() }));
+              }}
+            >
+              <Expand className="size-3.5" /> {t("适配纸面（一键放大到满纸）")}
+            </Button>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={snapScale} onCheckedChange={(v) => onSnapScaleChange(!!v)} data-testid="layout-snap-scale" />
+              {t("拖动吸附标准比例尺")}
+            </label>
+            <p className="prose-hint text-[11px] leading-snug text-slate-400">
+              {t("吸附档位：1:3000 / 1:4000 / 1:5000 / 1:7500 / 1:10000 / 1:12500 / 1:15000；关掉吸附可停在任意比例，数值照常实时显示。")}
+            </p>
+          </div>
           {overflow && (
             <p className="rounded-lg bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-700 ring-1 ring-amber-200" data-testid="layout-overflow-warning">
-              {t("图面内容超出纸面（{parts}）。换个方向或更大的纸，或调整转角——不要缩放图，比例尺会失真。", {
+              {t("图面内容超出纸面（{parts}）。换个方向或更大的纸、调整转角，或点「适配纸面」／拖图体四角缩放（比例尺会同步改，不会静默失真）。", {
                 parts: [
                   overflow.left > 1 ? t("左 {n}mm", { n: mm(overflow.left) }) : "",
                   overflow.top > 1 ? t("上 {n}mm", { n: mm(overflow.top) }) : "",
@@ -302,10 +342,10 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
             />
             {t("图幅外自动修白（图白）")}
           </label>
-          <p className="text-[11px] leading-relaxed text-slate-500">
+          <p className="prose-hint text-[11px] leading-relaxed text-slate-500">
             {t("把底图图幅之外（转图后露出的边角）一键盖白成干净白场，家具都落在白场上。")}{doc.base_image && !nat ? t("底图尺寸读取中，稍候生效。") : ""}{t("局部再用下面的刷子细修。")}
           </p>
-          <p className="text-[11px] leading-relaxed text-slate-500">
+          <p className="prose-hint text-[11px] leading-relaxed text-slate-500">
             {t("在中间预览上按住拖动，把地图边缘刷白（笔迹平滑、无锯齿）。刷白只盖住地图内容，徽标和文字永远在刷白之上，不会被刷掉。")}
           </p>
           <Button
@@ -340,7 +380,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
             </div>
           </div>
           {brushMode && (
-            <p className="text-[11px] leading-relaxed text-slate-400" data-testid="layout-brush-hint">
+            <p className="prose-hint text-[11px] leading-relaxed text-slate-400" data-testid="layout-brush-hint">
               {t("在中间预览上按住拖动刷白，松手即成一笔；Esc 退出刷白。")}
             </p>
           )}
@@ -571,7 +611,7 @@ export default function LayoutPanel({ doc, apply, onSheetOp, baseNatural, selSpo
             />
             {t("图上检查点说明表（右侧栏 · 纯符号 · 可拖动）")}
           </label>
-          <p className="rounded-lg bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-500" data-testid="layout-print-note">
+          <p className="prose-hint rounded-lg bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-500" data-testid="layout-print-note">
             {hasLayoutContent(layout)
               ? layout.show_desc
                 ? t("打印出图：将按此版面印成品图（说明表已在图上，不再单独成页）；PDF 导出同理为单页成品图。")

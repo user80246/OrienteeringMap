@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ArrowLeft, Crosshair, ImagePlus, Loader2, Merge, Move, RotateCcw, Scissors, Trash2, Waves } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, Crosshair, ImagePlus, Loader2, Merge, Move, RotateCcw, Scissors, Trash2, Waves } from "lucide-react";
 import { toast } from "sonner";
 import DescriptionSheet from "@/components/DescriptionSheet";
 import { Button } from "@/components/ui/button";
@@ -100,7 +100,7 @@ function SelectionEditor({ doc, selected, apply, onDeleteSelected }: SelectionEd
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">ISOM {SYMBOL_BY_CODE[feature.symbol]?.isom}</p>
         <h3 className="font-heading text-base font-semibold">{symbolName(feature.symbol)}</h3>
-        <p className="text-xs text-slate-500">{t("{n} 个节点 · 拖动白色节点可调整形状", { n: feature.points.length })}</p>
+        <p className="prose-hint text-xs text-slate-500">{t("{n} 个节点 · 拖动白色节点可调整形状", { n: feature.points.length })}</p>
       </div>
       <div className="space-y-1">
         <Label className="text-xs text-slate-500">{t("更换符号")}</Label>
@@ -346,7 +346,7 @@ function BatchPanel({
         <h3 className="font-heading text-base font-semibold" data-testid="batch-count">
           {t("已选 {n} 个地物", { n: members.length })}
         </h3>
-        <p className="text-xs text-slate-500">{t("Shift+点选增减 · Shift+拖动框选")}</p>
+        <p className="prose-hint text-xs text-slate-500">{t("Shift+点选增减 · Shift+拖动框选")}</p>
       </div>
       <div className="space-y-1">
         <Label className="text-xs text-slate-500">{t("批量更换符号（仅同类地物）")}</Label>
@@ -441,7 +441,7 @@ function BatchPanel({
               {t("相减 A−B")}
             </Button>
           </div>
-          <p className="text-[11px] leading-snug text-slate-400">{t("仅支持无自交、无孔的简单面；边界相切/共线会被拒绝并提示。")}</p>
+          <p className="prose-hint text-[11px] leading-snug text-slate-400">{t("仅支持无自交、无孔的简单面；边界相切/共线会被拒绝并提示。")}</p>
         </div>
       )}
       <div className="flex gap-1.5">
@@ -501,7 +501,7 @@ export function SelectionDock({ doc, selected, apply, onSelect, onDeleteSelected
           </div>
         </div>
       ) : (
-        <p className="px-3 py-2 text-[11px] leading-snug text-slate-400" data-testid="selection-dock-hint">
+        <p className="prose-hint px-3 py-2 text-[11px] leading-snug text-slate-400" data-testid="selection-dock-hint">
           {t("在图上点选地物或检查点，在这里修改它的符号与说明")}
         </p>
       )}
@@ -538,6 +538,15 @@ export default function Inspector({
   // Defensive: docs served by an older backend may lack base_transform.
   const bt = doc.base_transform ?? IDENTITY_BASE_TRANSFORM;
   const paperKey = PAPERS.find((p) => p.width === doc.width && p.height === doc.height)?.key ?? "custom";
+  // Local v1.24 (mobile): at station 1 in generate mode the inspector
+  // becomes a bottom sheet over the map — on a phone the in-flow panel
+  // was squeezed to a sliver under the 42svh map cap and the generate
+  // options looked missing entirely. The sheet floats above the map
+  // (which keeps the full remaining height), caps at 62svh with its
+  // own scroll, and collapses to a 44 px bar via the toggle. Desktop
+  // rendering is untouched (every sheet class is max-md: scoped).
+  const mobileSheet = station === 1 && baseMode === "generate" && genAvailable;
+  const [sheetOpen, setSheetOpen] = useState(true);
 
   const backBtn = (
     <Button variant="ghost" size="sm" className="-ml-2 text-slate-500" onClick={() => onSelect(null)} data-testid="inspector-back-button">
@@ -591,7 +600,7 @@ export default function Inspector({
             )}
           </SelectContent>
         </Select>
-        <p className="text-[11px] leading-snug text-slate-400">{t("改纸张只改纸面大小，已画地物位置不变，超出部分会被裁剪。")}</p>
+        <p className="prose-hint text-[11px] leading-snug text-slate-400">{t("改纸张只改纸面大小，已画地物位置不变，超出部分会被裁剪。")}</p>
       </div>
       <div className="space-y-1">
         <Label className="text-xs text-slate-500">{t("等高距（米）")}</Label>
@@ -628,7 +637,7 @@ export default function Inspector({
             if (Number.isFinite(v) && v >= -180 && v <= 180) apply((d) => ({ ...d, declination: v }), false);
           }}
         />
-        <p className="text-[11px] leading-snug text-slate-400">{t("仅作记录并注记在成品图上；本编辑器无地理参考，不会按它旋转图形。")}</p>
+        <p className="prose-hint text-[11px] leading-snug text-slate-400">{t("仅作记录并注记在成品图上；本编辑器无地理参考，不会按它旋转图形。")}</p>
       </div>
       <div className="space-y-1">
         <Label className="text-xs text-slate-500">{t("备注")}</Label>
@@ -690,7 +699,7 @@ export default function Inspector({
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Base layer</p>
         <h3 className="font-heading text-base font-semibold">{t("底图描绘")}</h3>
-        <p className="mt-1 text-xs text-slate-500">{t("上传扫描图、卫星影像或旧地图（JPG/PNG），默认铺满图纸；可调整透明度、位置与大小，对齐后在上方描绘。")}</p>
+        <p className="prose-hint mt-1 text-xs text-slate-500">{t("上传扫描图、卫星影像或旧地图（JPG/PNG），默认铺满图纸；可调整透明度、位置与大小，对齐后在上方描绘。")}</p>
       </div>
       <input
         ref={fileRef}
@@ -744,7 +753,7 @@ export default function Inspector({
               <Move className="size-4" /> {baseAdjust ? t("完成调整") : t("调整位置（拖动底图）")}
             </Button>
             {baseAdjust && (
-              <p className="text-xs leading-relaxed text-slate-500">{t("调整模式已开启：在画布上按住拖动即可移动底图，描绘与选择暂时暂停；点「完成调整」或按 Esc 退出。")}</p>
+              <p className="prose-hint text-xs leading-relaxed text-slate-500">{t("调整模式已开启：在画布上按住拖动即可移动底图，描绘与选择暂时暂停；点「完成调整」或按 Esc 退出。")}</p>
             )}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
@@ -800,7 +809,7 @@ export default function Inspector({
                 </span>
               </span>
             </Button>
-            <p className="text-[11px] leading-snug text-slate-400">
+            <p className="prose-hint text-[11px] leading-snug text-slate-400">
               {t("把在 OOM 里精修后导出的整图从这里导入：自动对齐到当前底图的位置与大小并替换它，不用再手拖配准；之后仍可拖动、缩放微调。")}
             </p>
           </div>
@@ -827,7 +836,7 @@ export default function Inspector({
                 </span>
               </span>
             </Button>
-            <p className="text-[11px] leading-snug text-slate-400">{t("尚无底图时，精修图将按纸面宽度居中放入，之后可再拖动微调。")}</p>
+            <p className="prose-hint text-[11px] leading-snug text-slate-400">{t("尚无底图时，精修图将按纸面宽度居中放入，之后可再拖动微调。")}</p>
           </div>
         </div>
       )}
@@ -840,7 +849,7 @@ export default function Inspector({
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">IOF control descriptions</p>
         <h3 className="font-heading text-base font-semibold">{t("检查点说明表")}</h3>
-        <p className="mt-1 text-xs text-slate-500">{t("点击行可选中检查点并编辑描述；箭头调整顺序。")}</p>
+        <p className="prose-hint mt-1 text-xs text-slate-500">{t("点击行可选中检查点并编辑描述；箭头调整顺序。")}</p>
       </div>
       <DescriptionSheet
         name={doc.name}
@@ -928,8 +937,28 @@ export default function Inspector({
   }
 
   return (
-    <aside className="flex w-[228px] shrink-0 flex-col border-l border-slate-200 bg-white max-md:min-h-0 max-md:w-full max-md:flex-1 max-md:border-t max-md:border-l-0" data-testid="inspector-panel">
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">{body}</div>
+    <aside
+      className={
+        "flex w-[228px] shrink-0 flex-col border-l border-slate-200 bg-white " +
+        (mobileSheet
+          ? "max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:max-h-[62svh] max-md:min-h-0 max-md:w-full max-md:flex-none max-md:rounded-t-2xl max-md:border-t max-md:border-l-0 max-md:shadow-[0_-6px_28px_rgba(15,23,42,0.25)]"
+          : "max-md:min-h-0 max-md:w-full max-md:flex-1 max-md:border-t max-md:border-l-0")
+      }
+      data-testid="inspector-panel"
+    >
+      {mobileSheet && (
+        <button
+          type="button"
+          className="flex h-11 w-full shrink-0 items-center justify-between px-4 text-sm font-semibold text-slate-700 md:hidden"
+          onClick={() => setSheetOpen((v) => !v)}
+          aria-expanded={sheetOpen}
+          data-testid="inspector-sheet-toggle"
+        >
+          <span>{selected ? t("编辑选项") : t("生成选项")}</span>
+          {sheetOpen ? <ChevronDown className="size-5" /> : <ChevronUp className="size-5" />}
+        </button>
+      )}
+      <div className={`min-h-0 flex-1 overflow-y-auto p-3 ${mobileSheet && !sheetOpen ? "max-md:hidden" : ""}`}>{body}</div>
     </aside>
   );
 }

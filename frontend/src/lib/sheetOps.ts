@@ -191,6 +191,59 @@ export function swapPaperOrientation(doc: MapDoc, nat?: BaseNatural | null): Map
  * not scaled. Rotation is preserved (a uniform scale about the
  * centre commutes with the baked rotation).
  */
+/** Standard finished-sheet scales — the snap stops for the
+ *  station-4 drag-resize (local v1.25). Mirrors the scale list the
+ *  map-settings selector offers. */
+export const STANDARD_SCALES = [3000, 4000, 5000, 7500, 10000, 12500, 15000];
+
+/** The standard scale nearest to `scale` when it is within `tol`
+ *  (relative) of it, else null — the drag-resize snap test. */
+export function snapToStandardScale(scale: number, tol = 0.03): number | null {
+  let best: number | null = null;
+  let bestRel = Infinity;
+  for (const s of STANDARD_SCALES) {
+    const rel = Math.abs(scale - s) / s;
+    if (rel < bestRel) {
+      bestRel = rel;
+      best = s;
+    }
+  }
+  return best !== null && bestRel <= tol ? best : null;
+}
+
+/**
+ * The scale 「适配纸面」 (fit-to-paper, local v1.25) would produce:
+ * the map body scaled rigidly so its bounding box just fills the
+ * paper inside `marginUnits` on every side. Null when there is no
+ * map body or the paper has no room inside the margins.
+ */
+export function fitScaleForPaper(doc: MapDoc, marginUnits: number, nat?: BaseNatural | null): number | null {
+  const b = contentBBox(doc, nat);
+  if (!b) return null;
+  const bw = b.maxX - b.minX;
+  const bh = b.maxY - b.minY;
+  if (bw <= 0 || bh <= 0) return null;
+  const availW = doc.width - 2 * marginUnits;
+  const availH = doc.height - 2 * marginUnits;
+  if (availW <= 0 || availH <= 0) return null;
+  const f = Math.min(availW / bw, availH / bh);
+  if (!Number.isFinite(f) || f <= 0) return null;
+  return Math.max(100, Math.round(doc.scale / f));
+}
+
+/**
+ * Fit the map body to the paper (local v1.25): an explicit,
+ * one-click rescaleMapBody to fitScaleForPaper, then re-centred by
+ * translation. Like every scale change this rewrites doc.scale, so
+ * the scale value, scale bar and footer stay truthful — the fit is
+ * a scale change the mapper asked for, never a silent shrink.
+ */
+export function fitMapBodyToPaper(doc: MapDoc, marginUnits = 50, nat?: BaseNatural | null): MapDoc {
+  const target = fitScaleForPaper(doc, marginUnits, nat);
+  if (target === null) return doc;
+  return recentre(rescaleMapBody(doc, target, nat), nat);
+}
+
 export function rescaleMapBody(doc: MapDoc, newScale: number, nat?: BaseNatural | null): MapDoc {
   if (!newScale || newScale <= 0 || newScale === doc.scale) return doc;
   const r = doc.scale / newScale;

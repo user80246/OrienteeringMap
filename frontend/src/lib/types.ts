@@ -26,6 +26,11 @@ export interface Feature {
    *  interpretation created this feature, else null/absent. The
    *  photo carries the reverse link (verdict.applied_feature_id). */
   photo_id?: string | null;
+  /** Provenance (local v1.20): id of the entry in an imported
+   *  survey-result package （判读包） that created this feature,
+   *  else null/absent. The importer dedupes on it — re-importing
+   *  the same package never duplicates a feature. */
+  survey_id?: string | null;
 }
 
 export type ControlKind = "start" | "control" | "finish";
@@ -141,6 +146,26 @@ export function photosOf(doc: { photos?: MapPhoto[] | null }): MapPhoto[] {
 }
 
 /** The underlay's stored intrinsic size, null when absent/invalid. */
+/** The base map's governing standard (local v1.26): written by the
+ *  generation job from the engine's resolved style — "ISSprOM 2019-2"
+ *  for sprint bases, "ISOM 2017-2" for forest bases. Null on documents
+ *  whose base was uploaded or generated before the field existed; the
+ *  sheet footer then claims no standard (it used to hardcode ISOM,
+ *  which mislabelled every sprint sheet). */
+export function baseStandardOf(doc: { base_standard?: string | null }): string | null {
+  return doc.base_standard ?? null;
+}
+
+/** The full-resolution base original's ref (local v1.27): the
+ *  original bytes live in the backend's file store; the document
+ *  carries only this content-addressed filename. Null when the
+ *  base has no stored original (uploaded before v1.27, or a
+ *  project file imported on another machine) — print/export
+ *  then fall back to the preview in base_image. */
+export function baseImageRefOf(doc: { base_image_ref?: string | null }): string | null {
+  return doc.base_image_ref ?? null;
+}
+
 export function baseNaturalOf(doc: { base_natural?: BaseNatural | null }): BaseNatural | null {
   const n = doc.base_natural;
   if (!n || !(n.w > 0) || !(n.h > 0)) return null;
@@ -168,6 +193,14 @@ export interface SurveyItem {
   grade: string;
   priority: string;
   reason: string;
+  /** Field verdict (local v1.20): set when a survey-result package
+   *  （判读包） carrying this item's id is imported at station 2.
+   *  `verdict` is the survey app's verdict string verbatim; absent
+   *  on items never judged. Mirrors backend SurveyItem. */
+  verdict?: string | null;
+  verdict_note?: string;
+  height_class?: string | null;
+  judged_at?: string | null;
 }
 
 /** The document's stored survey checklist ([] on documents saved
@@ -323,6 +356,7 @@ export function snapshotOf(doc: MapDoc): MapSnapshot {
     height: doc.height,
     contour_interval: doc.contour_interval,
     declination: doc.declination ?? null,
+    base_standard: doc.base_standard ?? null,
     base_opacity: doc.base_opacity,
     base_visible: doc.base_visible,
     base_transform: doc.base_transform,
@@ -376,6 +410,8 @@ export interface MapSnapshot {
   height: number;
   contour_interval: number;
   declination?: number | null;
+  /** Base-map standard (local v1.26) — see baseStandardOf. */
+  base_standard?: string | null;
   base_opacity: number;
   base_visible: boolean;
   base_transform: BaseTransform;
@@ -425,6 +461,9 @@ export interface MapUpdate {
   /** Survey checklist (local v1.16) — see SurveyItem. Optional on
    *  the update body like photos; the editor always sends it. */
   survey_items?: SurveyItem[];
+  /** Base-map standard (local v1.26) — see baseStandardOf. Optional
+   *  like survey_items; the editor's toUpdate always sends it. */
+  base_standard?: string | null;
 }
 
 export interface MapDoc {
@@ -441,6 +480,10 @@ export interface MapDoc {
   /** Manual version snapshots (Phase K3): optional on old docs. */
   versions?: MapVersion[];
   base_image: string | null;
+  /** Full-resolution base original ref (local v1.27) — read via
+   *  baseImageRefOf(). Optional on documents saved before the
+   *  field existed. */
+  base_image_ref?: string | null;
   base_opacity: number;
   base_visible: boolean;
   base_transform: BaseTransform;
@@ -453,6 +496,9 @@ export interface MapDoc {
   photos?: MapPhoto[];
   /** Geographic anchor (local v1.7) — read via geoAnchorOf(). */
   geo_anchor?: GeoAnchor | null;
+  /** Base-map standard (local v1.26): optional on documents saved
+   *  before the field existed — read via baseStandardOf(). */
+  base_standard?: string | null;
   /** Underlay intrinsic size (local v1.9): optional on documents
    *  saved before the field existed — read via baseNaturalOf(). */
   base_natural?: BaseNatural | null;
@@ -491,6 +537,8 @@ export interface SheetData {
   base_opacity?: number;
   base_visible?: boolean;
   base_transform?: BaseTransform;
+  /** Base-map standard (local v1.26) — see baseStandardOf. */
+  base_standard?: string | null;
   base_natural?: BaseNatural | null;
   layout?: MapLayout;
   whiteout_strokes?: WhiteoutStroke[];

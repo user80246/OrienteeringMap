@@ -123,7 +123,7 @@ export default function DescSymbolField({ label, col, control, onChange, testId 
               </div>
             ))}
           </div>
-          <p className="px-0.5 pt-1 text-[10px] leading-snug text-slate-400">
+          <p className="prose-hint px-0.5 pt-1 text-[10px] leading-snug text-slate-400">
             {t("符号为 IOF 检查点说明标准（2018/2024）图形符号；选中即同时写入图形与文字。")}
           </p>
         </PopoverContent>

@@ -105,7 +105,7 @@ export default function SymbolPalette({
             />
           </label>
           {tool === "nodes" && (
-            <p className="px-1 pt-0.5 text-[11px] leading-snug text-slate-400">
+            <p className="prose-hint px-1 pt-0.5 text-[11px] leading-snug text-slate-400">
               {t("先点选一条线或一个面：点边线插入节点 · 点节点删除 · 拖动节点移位。")}
             </p>
           )}
@@ -128,7 +128,7 @@ export default function SymbolPalette({
               </ToolButton>
             ))}
           </div>
-          <p className="px-1 pt-2 text-[11px] leading-snug text-slate-400">{t("在画布上点击放置；选中后在左下方编辑，右侧说明表随输入自动更新。")}</p>
+          <p className="prose-hint px-1 pt-2 text-[11px] leading-snug text-slate-400">{t("在画布上点击放置；选中后在左下方编辑，右侧说明表随输入自动更新。")}</p>
         </section>
       )}
 

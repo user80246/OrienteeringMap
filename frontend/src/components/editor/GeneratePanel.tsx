@@ -22,6 +22,8 @@ export interface GenJobView {
   elapsed_s: number;
   result: {
     base_image: string;
+    /** Full-res original ref (local v1.27); null on older backends. */
+    base_image_ref?: string | null;
     declination: number | null;
     scale: number;
     interval: number;
@@ -32,6 +34,9 @@ export interface GenJobView {
     /** Survey checklist read from the engine's -survey.json
      *  (local v1.16). Absent on jobs from an older backend. */
     survey_items?: import("@/lib/types").SurveyItem[];
+    /** The base's governing standard, from the engine's resolved
+     *  style (local v1.26). Absent/null on older backends. */
+    standard?: string | null;
   } | null;
   error: string | null;
 }
@@ -163,7 +168,7 @@ export default function GeneratePanel({
       <div>
         <p className="font-mono text-[10px] tracking-widest text-slate-500 uppercase">Generate base</p>
         <h3 className="font-heading text-base font-semibold">{t("生成底图")}</h3>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+        <p className="prose-hint mt-1 text-xs leading-relaxed text-slate-500">
           {t("在左侧地图上拖动紫色框选好范围（圆点移动、四角缩放），点生成；底图由内置生成引擎按 OpenStreetMap 与高程数据自动绘制，完成后直接落到图纸上。")}
         </p>
       </div>
@@ -191,7 +196,7 @@ export default function GeneratePanel({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
+      <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
           <Label className="text-xs text-slate-500">{t("中心纬度")}</Label>
           <NumField value={center.lat} step={0.0001} testId="gen-lat-input" onCommit={(n) => onCenterChange({ ...center, lat: n })} />
@@ -244,7 +249,7 @@ export default function GeneratePanel({
         {running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
         {running ? t("生成中…") : t("生成底图")}
       </Button>
-      <p className="text-[11px] leading-snug text-slate-400">
+      <p className="prose-hint text-[11px] leading-snug text-slate-400">
         {t("生成需要联网抓取地图与高程数据，通常要一到三分钟，大范围会更久；生成期间可以切换工位，任务不会中断。")}
       </p>
 

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { DESC_TABLE_W, MapStatic, layoutDescBlockH, layoutDescOrigin, layoutInfoLines, layoutOrgAnchor, layoutTitleAnchor, pathD } from "@/components/MapSheet";
-import { hasLayoutContent, layoutOf, type MapDoc, type Pt } from "@/lib/types";
+import { contentBBox, rescaleMapBody, snapToStandardScale } from "@/lib/sheetOps";
+import { baseNaturalOf, hasLayoutContent, layoutOf, type BaseNatural, type MapDoc, type Pt } from "@/lib/types";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +13,16 @@ interface Props {
   apply: Apply;
   /** Push one undo snapshot — called once when a logo drag starts. */
   onBeginDrag: () => void;
+  /** Whole-sheet geometry ops (station 4): the map-body drag-resize
+   *  routes through here, like paper swap / rotation — it rewrites
+   *  the base placement, so the layer-snapshot undo history does
+   *  not apply (local v1.25). */
+  onSheetOp: (fn: (d: MapDoc) => MapDoc) => void;
+  /** The underlay's live natural size, for placement maths. */
+  baseNatural: BaseNatural | null;
+  /** Drag-resize snap-to-standard-scales toggle (LayoutPanel owns
+   *  the checkbox, the Editor owns the state). */
+  snapScale: boolean;
   selSponsor: string | null;
   onSelSponsor: (id: string | null) => void;
   /** Whiteout brush mode (Phase I): while on, the preview takes brush
@@ -52,7 +64,7 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
  * brushing is the edge that prints. Releasing the pointer commits the
  * stroke through apply/autosave; undo/clear live in LayoutPanel.
  */
-export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius, zoom, onZoomChange }: Props) {
+export default function LayoutPreview({ doc, apply, onBeginDrag, onSheetOp, baseNatural, snapScale, selSponsor, onSelSponsor, brushMode, onBrushModeChange, brushRadius, zoom, onZoomChange }: Props) {
   const { t } = useLang();
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -150,6 +162,72 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
       round1(Math.min(doc.height, Math.max(0, ((e.clientY - r.top) / r.height) * doc.height))),
     ];
   };
+
+  // ---- map-body drag-resize (local v1.25) ----
+  // Lijian: a generated base map often sits small on the finished
+  // sheet — the mapper grabs a corner of the map body and pulls it
+  // bigger. Dragging a corner IS an explicit scale change (his
+  // standing rule: scale may only ever change deliberately, never
+  // silently): every move routes through rescaleMapBody, so the
+  // scale value, the scale bar and the footer line update in
+  // lockstep, and a live chip next to the corner shows the scale
+  // being dragged through. rescaleMapBody scales rigidly about the
+  // sheet centre, so the drag factor is the pointer's distance
+  // from the sheet centre relative to its distance at grab time —
+  // the corner then tracks the pointer radially. With snapping on,
+  // scales within 3% of a standard stop land exactly on it.
+  const nat = baseNatural ?? baseNaturalOf(doc);
+  const bodyBox = contentBBox(doc, nat);
+  type BodyCorner = "nw" | "ne" | "sw" | "se";
+  const bodyDrag = useRef<{ corner: BodyCorner; startDist: number; startScale: number } | null>(null);
+  const [bodyDragUi, setBodyDragUi] = useState<{ corner: BodyCorner; scale: number; snapped: boolean } | null>(null);
+  const toSheetRaw = (e: { clientX: number; clientY: number }): Pt | null => {
+    const el = wrapRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return [((e.clientX - r.left) / r.width) * doc.width, ((e.clientY - r.top) / r.height) * doc.height];
+  };
+  const startBodyDrag = (corner: BodyCorner) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = toSheetRaw(e);
+    if (!p) return;
+    const d0 = Math.hypot(p[0] - doc.width / 2, p[1] - doc.height / 2);
+    bodyDrag.current = { corner, startDist: Math.max(24, d0), startScale: doc.scale };
+    setBodyDragUi({ corner, scale: doc.scale, snapped: false });
+  };
+  const moveBodyDrag = (e: React.PointerEvent) => {
+    const d = bodyDrag.current;
+    if (!d) return;
+    const p = toSheetRaw(e);
+    if (!p) return;
+    const dist = Math.max(24, Math.hypot(p[0] - doc.width / 2, p[1] - doc.height / 2));
+    const raw = Math.min(40000, Math.max(800, (d.startScale * d.startDist) / dist));
+    const snappedVal = snapScale ? snapToStandardScale(raw) : null;
+    const target = snappedVal ?? Math.round(raw);
+    setBodyDragUi({ corner: d.corner, scale: target, snapped: snappedVal !== null });
+    if (target !== doc.scale) onSheetOp((dd) => rescaleMapBody(dd, target, nat));
+  };
+  const endBodyDrag = () => {
+    const d = bodyDrag.current;
+    bodyDrag.current = null;
+    setBodyDragUi(null);
+    if (d && doc.scale !== d.startScale) {
+      toast.success(t("图体已缩放，比例尺更新为 1:{scale}（比例尺数值、比例条与页脚已同步）", { scale: doc.scale.toLocaleString() }));
+    }
+  };
+  const bodyCornerPt = (c: BodyCorner): Pt =>
+    !bodyBox
+      ? [0, 0]
+      : c === "nw"
+        ? [bodyBox.minX, bodyBox.minY]
+        : c === "ne"
+          ? [bodyBox.maxX, bodyBox.minY]
+          : c === "sw"
+            ? [bodyBox.minX, bodyBox.maxY]
+            : [bodyBox.maxX, bodyBox.maxY];
 
   const commitStroke = () => {
     const pts = strokeRef.current;
@@ -300,6 +378,70 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
           data-testid="layout-preview"
         >
           <MapStatic map={doc} showLayout hideSponsorLogos className="block h-auto w-full" />
+          {bodyBox && !brushMode && (
+            <div
+              data-testid="layout-body-outline"
+              className="pointer-events-none absolute rounded-[2px] outline-1 outline-dashed outline-[#D9148C]/50"
+              style={{
+                left: `${(bodyBox.minX / doc.width) * 100}%`,
+                top: `${(bodyBox.minY / doc.height) * 100}%`,
+                width: `${((bodyBox.maxX - bodyBox.minX) / doc.width) * 100}%`,
+                height: `${((bodyBox.maxY - bodyBox.minY) / doc.height) * 100}%`,
+              }}
+            />
+          )}
+          {bodyBox &&
+            !brushMode &&
+            (["nw", "ne", "sw", "se"] as const).map((corner) => {
+              const [hx, hy] = bodyCornerPt(corner);
+              return (
+                <div
+                  key={corner}
+                  role="button"
+                  aria-label={t("图体缩放手柄（拖动改比例尺）")}
+                  title={t("拖动缩放图体 — 拖动即改比例尺，数值、比例条与页脚同步更新")}
+                  data-testid={`layout-body-handle-${corner}`}
+                  onPointerDown={startBodyDrag(corner)}
+                  onPointerMove={moveBodyDrag}
+                  onPointerUp={endBodyDrag}
+                  onPointerCancel={endBodyDrag}
+                  className="absolute z-10 flex touch-none items-center justify-center"
+                  style={{
+                    left: `${(hx / doc.width) * 100}%`,
+                    top: `${(hy / doc.height) * 100}%`,
+                    width: 34,
+                    height: 34,
+                    transform: "translate(-50%, -50%)",
+                    cursor: corner === "nw" || corner === "se" ? "nwse-resize" : "nesw-resize",
+                  }}
+                >
+                  <span
+                    className={cn(
+                      "pointer-events-none block h-3.5 w-3.5 rounded-[4px] border-2 bg-white shadow",
+                      bodyDragUi?.corner === corner ? "border-[#D9148C] ring-2 ring-[#D9148C]/40" : "border-[#D9148C]/70",
+                    )}
+                  />
+                </div>
+              );
+            })}
+          {bodyDragUi && bodyBox && (
+            <div
+              data-testid="layout-body-scale-chip"
+              data-snapped={bodyDragUi.snapped || undefined}
+              className={cn(
+                "pointer-events-none absolute z-20 rounded-full px-3 py-1 font-mono text-xs font-semibold whitespace-nowrap shadow-lg",
+                bodyDragUi.snapped ? "bg-[#D9148C] text-white" : "bg-slate-900/85 text-white",
+              )}
+              style={{
+                left: `${(bodyCornerPt(bodyDragUi.corner)[0] / doc.width) * 100}%`,
+                top: `${(bodyCornerPt(bodyDragUi.corner)[1] / doc.height) * 100}%`,
+                transform: "translate(-50%, -190%)",
+              }}
+            >
+              {`1:${bodyDragUi.scale.toLocaleString()}`}
+              {bodyDragUi.snapped ? ` · ${t("标准档")}` : ""}
+            </div>
+          )}
           {showBlocks && (
             <div
               role="button"
@@ -453,10 +595,20 @@ export default function LayoutPreview({ doc, apply, onBeginDrag, selSponsor, onS
             </svg>
           )}
         </div>
-        <p className="rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md" data-testid="layout-preview-hint">
+        <p
+          className="rounded-lg border border-white/60 bg-white/75 px-3.5 py-2 text-xs text-slate-700 shadow-md backdrop-blur-md"
+          data-testid="layout-preview-hint"
+          // v1.25: cap the hint at the sheet's own width. As a flex
+          // item in the w-max column its unwrapped max-content width
+          // otherwise dictates the column width (~950 px), which on a
+          // phone pushes the 350 px sheet off-screen to the right —
+          // the corner handles included. Wrapping at the sheet width
+          // keeps the sheet centred at every zoom.
+          style={fitW > 0 ? { maxWidth: `${Math.round(fitW * zoom)}px` } : undefined}
+        >
           {brushMode
             ? t("刷白修边：在图上按住拖动即可把笔迹处刷白 · 笔尖大小在右侧面板调 · Esc 退出 · 刷过头了用右侧「撤销上一笔」")
-            : t("成品图预览（真实纸面比例）· 标题块、说明表、主办单位、徽标都可拖到任意空位放下定位 · 顶栏「打印出图」即按此版面出图")}
+            : t("成品图预览（真实纸面比例）· 标题块、说明表、主办单位、徽标都可拖到任意空位放下定位 · 拖图体四角可缩放图体（比例尺同步更新）· 顶栏「打印出图」即按此版面出图")}
         </p>
       </div>
     </div>

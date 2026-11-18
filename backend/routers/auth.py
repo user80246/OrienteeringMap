@@ -4,7 +4,6 @@ from lib.auth import COOKIE_NAME, get_current_user, hash_password, start_session
 from lib.db import LOCAL_MODE, db
 from models.auth import LoginIn, MeOut, RegisterIn, UserPublic
 from models.maps import new_id, utcnow
-from routers.maps import create_sample_map
 from seed import DEMO_EMAIL
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -23,7 +22,7 @@ async def register(body: RegisterIn, response: Response):
         "created_at": utcnow(),
     }
     await db.users.insert_one(user)
-    await create_sample_map(user["id"])
+    # Local v1.24: no sample map for new accounts (see seed.py).
     await start_session(response, user["id"])
     return UserPublic(**user)
 

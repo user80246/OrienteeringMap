@@ -187,6 +187,11 @@ def _run_job(job: dict) -> None:
         "--extent-w", str(float(params["extent_w"])),
         "--extent-h", str(float(params["extent_h"])),
         "--no-course",
+        # Editor chain (local v1.26): the base is an underlay for the
+        # editor's own sheet — body only, no furniture (title band /
+        # in-body scale bar / footer). The standalone generator's
+        # default stays the full sheet.
+        "--body-only",
         "--out", str(out_dir),
     ]
     env = dict(os.environ)
@@ -246,6 +251,18 @@ def _run_job(job: dict) -> None:
         return
     try:
         data_url = _to_jpeg_data_url(py, png_path)
+        # Full-resolution original (local v1.27): the preview above
+        # is what the document carries and the sheet renders, but
+        # print/export must read the untouched 600 dpi PNG — store
+        # it in lib/basestore and carry only its ref. A storage
+        # failure degrades to preview-only, never fails the job.
+        base_ref = None
+        try:
+            from lib import basestore
+
+            base_ref = basestore.save_base_file(job["map_id"], png_path)
+        except Exception:
+            base_ref = None
         stem = png_path.with_suffix("")
         omap_text = None
         omap_path = Path(str(stem) + ".omap")
@@ -253,6 +270,13 @@ def _run_job(job: dict) -> None:
             omap_text = omap_path.read_text(encoding="utf-8", errors="replace")
         decl = parse_declination(omap_text, log_text)
         scale, interval = int(params["scale"]), float(params["interval"])
+        # The base's governing standard (local v1.26): the engine's
+        # RESOLVED style (auto is resolved inside the engine), read
+        # from the -mapqc.json map section like scale/interval; the
+        # fallback mirrors the engine's own auto rule. The editor's
+        # sheet footer names this standard — it hardcoded ISOM
+        # before, mislabelling every sprint base.
+        style = str(params["style"])
         qc_path = Path(str(stem) + "-mapqc.json")
         if qc_path.is_file():
             try:
@@ -261,8 +285,13 @@ def _run_job(job: dict) -> None:
                     scale = int(qc_map["scale"])
                 if qc_map.get("interval"):
                     interval = float(qc_map["interval"])
+                if qc_map.get("style") in ("sprint", "forest"):
+                    style = str(qc_map["style"])
             except Exception:
                 pass
+        if style == "auto":
+            style = "sprint" if scale <= 5000 else "forest"
+        standard = "ISSprOM 2019-2" if style == "sprint" else "ISOM 2017-2"
         # Survey checklist (local v1.16): the engine writes
         # ``<stem>-survey.json`` next to the sheet. Normalise its
         # items into the field-survey package shape here so the map
@@ -294,9 +323,11 @@ def _run_job(job: dict) -> None:
         return
     job["result"] = {
         "base_image": data_url,
+        "base_image_ref": base_ref,
         "declination": decl,
         "scale": scale,
         "interval": interval,
+        "standard": standard,
         # Geographic anchor (v1.7): everything a field photo's GPS
         # projection needs — the frame centre/extent from the job
         # parameters, the scale the sheet was actually rendered at,
@@ -391,9 +422,13 @@ async def registration_watcher() -> None:
                 r = job["result"]
                 sets: dict = {
                     "base_image": r["base_image"],
+                    "base_image_ref": r.get("base_image_ref"),
                     "has_base_image": True,
                     "scale": r["scale"],
                     "contour_interval": r["interval"],
+                    # local v1.26: the sheet footer's standard line
+                    # follows the base (older job records lack it).
+                    "base_standard": r.get("standard"),
                     "updated_at": utcnow(),
                 }
                 # A fresh base lands unrotated. If the document's

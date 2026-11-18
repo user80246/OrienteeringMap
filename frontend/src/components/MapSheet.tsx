@@ -1,6 +1,6 @@
 import { useId, type Ref } from "react";
 import { placementQuad, rotationOf } from "@/lib/basePlacement";
-import { baseNaturalOf, IDENTITY_BASE_TRANSFORM, layoutOf, whiteoutStrokesOf, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
+import { baseNaturalOf, baseStandardOf, IDENTITY_BASE_TRANSFORM, layoutOf, whiteoutStrokesOf, type BaseTransform, type Control, type Feature, type Pt, type SheetData } from "@/lib/types";
 import { ISOM, SYMBOL_BY_CODE } from "@/lib/symbols";
 import { controlNumbers, COURSE_RADIUS, courseLegs, courseLengthMeters, courseSequence, formatDistance, unitsToMeters } from "@/lib/course";
 import { cellSymbolId, cellTextValue, getIofSymbol } from "@/lib/iofDesc";
@@ -121,27 +121,36 @@ const CLIFF_TEETH = { spacing: 5, len: 3, w: 0.8 };
 const FENCE_BARBS = { spacing: 7.5, len: 2.5, w: 0.7 };
 
 /**
- * Overprint rule (local v1.18 — Lijian's hard rule, 2026-11-14, no
- * exemptions): colour a user paints over the base map must NEVER cover
- * or lighten the base map's own symbols — contours, roads, point
- * symbols, all of them. Area fills therefore render with multiply
- * blending: the colour tints only the blank paper, and every base
- * line/symbol underneath shows through at full strength (dark stays
- * dark). A white fill (405) becomes a visual no-op under multiply,
- * which is exactly its meaning. Applied on the area paths themselves
- * so the screen, print and the PNG/SVG/PDF exports (all of which
- * render this same SVG) all obey the rule. The station-4 white-out
- * brush is a deliberate eraser and is NOT part of this — it renders
- * separately, unblended, in MapLayers.
+ * Fill rendering rule (local v1.26 — supersedes the v1.18 multiply
+ * regime for AREA FILLS; Lijian 2026-11-17 17:42): an area fill is a
+ * surface assertion — the colour drawn must BE the colour specified.
+ * Under multiply, every non-black fill shifted on a coloured ground
+ * (measured: paved #F2C9AA over 406 green → greenish-yellow, over
+ * 408 → nearly pure green), and the white 405 fill was an identity
+ * no-op (multiply by white changes nothing),
+ * so a surveyed "runnable" correction could not be drawn at all.
+ * Area fills therefore render OPAQUE, in true colour, on the screen
+ * and in every export (all render this same SVG). The trade-off is
+ * explicit: a user-drawn area covers the base linework inside it —
+ * the same semantics as the two deliberate erasers (the white-out
+ * brush and the 405 correction below); symbols that must survive are
+ * re-drawn as objects at station 2. What remains of the v1.18
+ * non-covering rule is its intent — user line/point symbols stay
+ * visible — now carried by paint order instead of blending: user
+ * areas paint above the base image, user lines/points above areas
+ * (the z-order in symbols.ts), and course symbols keep their
+ * standard purple overprint in CourseLayer (not an area fill).
  */
-const OVERPRINT = { mixBlendMode: "multiply" } as const;
 
 const AREA_STYLE: Record<string, { fill: string; stroke?: string; w?: number }> = {
   open_land: { fill: ISOM.yellow },
   rough_open: { fill: ISOM.yellowLight },
-  // ISOM 405 (v1.7): runnable forest is WHITE on the sheet — the
-  // fill paints the claim "surveyed runnable forest floor" over
-  // whatever lay beneath, with no boundary line, per ISOM.
+  // ISOM 405 (v1.7, rendering fixed v1.26): runnable forest is WHITE
+  // on the sheet — an opaque white assertion that erases wrongly
+  // drawn green beneath it (deliberate-eraser class, like the
+  // white-out brush), with no boundary line, per ISOM. The editing
+  // canvas adds a screen-only dashed edge so the area can be seen,
+  // selected and reshaped (FeatureShape, editOverlay).
   forest_runnable: { fill: "#FFFFFF" },
   forest_slow: { fill: ISOM.green1 },
   forest_difficult: { fill: ISOM.green2 },
@@ -155,9 +164,13 @@ interface ShapeProps {
   f: Feature;
   uid: string;
   hit?: number;
+  /** Editing-canvas only (local v1.26): enables screen-only edit
+   *  aids (the 405 dashed edge). Never set on print/export/preview
+   *  renders, so the aids can never reach paper. */
+  editOverlay?: boolean;
 }
 
-export function FeatureShape({ f, uid, hit }: ShapeProps) {
+export function FeatureShape({ f, uid, hit, editOverlay }: ShapeProps) {
   const { t } = useLang();
   const def = SYMBOL_BY_CODE[f.symbol];
   if (!def || f.points.length === 0) return null;
@@ -289,14 +302,44 @@ export function FeatureShape({ f, uid, hit }: ShapeProps) {
 
   if (def.kind === "area") {
     const d = pathD(f.points, true, smooth);
+    // Area fills render opaque, in true colour (local v1.26 — see
+    // the fill rendering rule above). Pattern screens keep their own
+    // tiles: ug1/ug2 are opaque white-based screens by design; the
+    // marsh/stony screens are line/dot marks whose colour now stays
+    // true over whatever surface lies beneath.
     if (f.symbol === "marsh" || f.symbol === "stony_ground") {
-      return <path d={d} fill={`url(#${uid}-${f.symbol === "marsh" ? "marsh" : "stony"})`} style={OVERPRINT} />;
+      return <path d={d} fill={`url(#${uid}-${f.symbol === "marsh" ? "marsh" : "stony"})`} />;
     }
     if (f.symbol === "undergrowth_slow" || f.symbol === "undergrowth_difficult") {
-      return <path d={d} fill={`url(#${uid}-${f.symbol === "undergrowth_slow" ? "ug1" : "ug2"})`} style={OVERPRINT} />;
+      return <path d={d} fill={`url(#${uid}-${f.symbol === "undergrowth_slow" ? "ug1" : "ug2"})`} />;
     }
     const s = AREA_STYLE[f.symbol] ?? { fill: "#ccc" };
-    return <path d={d} fill={s.fill} stroke={s.stroke ?? "none"} strokeWidth={s.w ?? 0} strokeLinejoin="round" style={OVERPRINT} />;
+    const fillPath = (
+      <path d={d} fill={s.fill} stroke={s.stroke ?? "none"} strokeWidth={s.w ?? 0} strokeLinejoin="round" />
+    );
+    if (f.symbol === "forest_runnable" && editOverlay) {
+      // 405 is invisible by design (opaque white, no boundary per
+      // ISOM): on the editing canvas only, outline it with a dashed
+      // grey edge so it can be seen / selected / reshaped. This path
+      // exists solely under editOverlay, so print and the PNG/SVG/
+      // PDF exports never carry it.
+      return (
+        <>
+          {fillPath}
+          <path
+            d={d}
+            fill="none"
+            stroke="#666666"
+            strokeWidth={0.9}
+            strokeDasharray="4 2.5"
+            strokeLinejoin="round"
+            pointerEvents="none"
+            data-testid="veg-405-edit-edge"
+          />
+        </>
+      );
+    }
+    return fillPath;
   }
 
   // line
@@ -675,6 +718,16 @@ export function layoutDescBlockH(map: SheetData): number {
 
 export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData; hideSponsorLogos?: boolean }) {
   const { t } = useLang();
+  // Footer credit (local v1.26): the standard named here follows the
+  // base map's own standard (ISSprOM for sprint bases, ISOM for
+  // forest) — it hardcoded "ISOM 2017-2" before, mislabelling every
+  // sprint sheet. No recorded standard → no standard claimed.
+  const std = baseStandardOf(map);
+  const credit = std ? t("{std} · 定向制图室", { std }) : t("定向制图室");
+  // The title block's own standard segment follows the same rule
+  // (it hardcoded "ISOM 2017" — a third mislabelling spot next to
+  // the two footer lines). Short form drops the "-2" revision tag.
+  const stdSeg = std ? t(" · 制图标准 {std}", { std: std.replace(/-2$/, "") }) : "";
   const layout = layoutOf(map);
   const W = map.width;
   const H = map.height;
@@ -712,9 +765,10 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
           {title}
         </text>
         <text x={ta.x} y={ta.y + 30} fontSize={13.5} textAnchor="middle" fill="#444" style={{ paintOrder: "stroke", stroke: "#fff", strokeWidth: 3 }}>
-          {t("比例尺 1:{scale} · 等高距 {interval} m · 制图标准 ISOM 2017 · 说明标准 IOF 2018/2024{decl}", {
+          {t("比例尺 1:{scale} · 等高距 {interval} m{stdseg} · 说明标准 IOF 2018/2024{decl}", {
             scale: map.scale.toLocaleString(),
             interval: map.contour_interval ?? 5,
+            stdseg: stdSeg,
             decl:
               map.declination !== null && map.declination !== undefined
                 ? t(" · 磁偏角 {d}°", { d: `${map.declination >= 0 ? "+" : ""}${map.declination.toFixed(1)}` })
@@ -810,7 +864,7 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
           {`${barMeters} m`}
         </text>
         <text x={0} y={19} fontSize={9} fill="#555">
-          {t("ISOM 2017-2 · 定向制图室")}
+          {credit}
         </text>
       </g>
 
@@ -833,6 +887,10 @@ export function LayoutLayer({ map, hideSponsorLogos = false }: { map: SheetData;
 
 function Marginalia({ map }: { map: SheetData }) {
   const { t } = useLang();
+  // Footer credit follows the base's standard (local v1.26 — see
+  // LayoutLayer).
+  const std = baseStandardOf(map);
+  const credit = std ? t("{std} · 定向制图室", { std }) : t("定向制图室");
   const barMeters = Math.round(map.scale / 25); // always 40 mm = 200 units
   const by = map.height - 52;
   const bodyRot = rotationOf(baseTransformOf(map));
@@ -875,7 +933,7 @@ function Marginalia({ map }: { map: SheetData }) {
           {`${barMeters} m`}
         </text>
         <text x={0} y={19} fontSize={9} fill="#555">
-          {t("ISOM 2017-2 · 定向制图室")}
+          {credit}
         </text>
       </g>
     </g>
@@ -978,7 +1036,7 @@ export function MapLayers({ map, uid, interactive, hit, showCourse = true, showM
         )}
         {sorted.map((f) => (
           <g key={f.id} data-fid={interactive ? f.id : undefined}>
-            <FeatureShape f={f} uid={uid} hit={interactive ? hit : undefined} />
+            <FeatureShape f={f} uid={uid} hit={interactive ? hit : undefined} editOverlay={!!interactive} />
           </g>
         ))}
         {/* v1.17 audit: this editor-drawn grid (fixed 150-unit
