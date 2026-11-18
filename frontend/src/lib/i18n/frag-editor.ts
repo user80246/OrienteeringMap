@@ -9,7 +9,7 @@ export const fragEditor = {
     "本地版 v1.23": "Local edition v1.23",
     "本地版 v1.25": "Local edition v1.25",
     "本地版 v1.26": "Local edition v1.26",
-    "本地版 v1.29": "Local edition v1.29",
+    "本地版 v1.30": "Local edition v1.30",
     "刷白中：在图上按住拖动刷白，松手即成一笔 · Esc 退出刷白":
       "Whitening: press and drag on the map to whiten, release to commit · Esc exits the brush",
     "已保存": "Saved",

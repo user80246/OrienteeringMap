@@ -797,6 +797,8 @@ CLUMP_MIN_AREA = 120.0
 CLUMP_MIN_STAND_CELLS = 4
 VERGE_M = 3.0
 VERGE_KEEP_SHARE = 0.06
+ROADSIDE_M = 13.5            # 贴路判定带宽（贴路小簇则）
+SMALL_GROUP_MAX_AREA = 400.0  # 大于此且贴路的大簇须在鞍部分小簇
 CANOPY_MIN_H = 2.0
 
 
@@ -912,14 +914,20 @@ def carve_clumps(records, grid, path_lines_xy, wildland=False):
     from shapely.ops import unary_union
 
     stats = {"clumped": 0, "clumps": 0, "dissolved": 0}
+    if os.environ.get("ORIMAP_LB_DEBUG"):
+        import atexit
+        atexit.register(lambda: print("CARVE-STATS", stats))
     share9, _has, k, (e0, n1) = grid.share_grid9()
     verge = None
+    verge_wide = None
     if path_lines_xy:
         lines_en = [LineString([grid.to_en(x, y) for x, y in cs])
                     for cs in path_lines_xy if len(cs) >= 2]
         if lines_en:
             verge = unary_union([g.buffer(VERGE_M)
                                  for g in lines_en])
+            verge_wide = unary_union([g.buffer(ROADSIDE_M)
+                                      for g in lines_en])
     ri = 0
     while ri < len(records):
         r = records[ri]
@@ -979,6 +987,59 @@ def carve_clumps(records, grid, path_lines_xy, wildland=False):
                     keep[a, b] = True
             sig = keep
         lab, cnt = ndi.label(sig, structure=np.ones((3, 3)))
+        if park_ctx and verge_wide is not None and cnt \
+                and not os.environ.get("ORIMAP_NO_ROADSIDE"):
+            # 贴路小簇则（2026-11-18 16:00，Lijian）：旁边
+            # 有路/平坦可通行的植被画成一小组一组——公园语
+            # 境里紧贴道路的大簇，在弱信号鞍部（低带份额
+            # <408 门或仅冠层相连的遮蔽格＝丛间可穿行地
+            # 段）再分；无鞍部可分（均匀密丛/绿篱）或强信
+            # 号不足半数时保持整簇，不强行切碎。
+            new_lab = np.zeros_like(lab)
+            nxt = 0
+            for c in range(1, cnt + 1):
+                cells_c = [(int(a), int(b)) for a, b
+                           in zip(*np.nonzero(lab == c))]
+                near_road = False
+                if len(cells_c) * k * k > SMALL_GROUP_MAX_AREA:
+                    for a, b in cells_c:
+                        cx = e0 + (j0 + b + 0.5) * k
+                        cy = n1 - (i0 + a + 0.5) * k
+                        if verge_wide.contains(Point(cx, cy)):
+                            near_road = True
+                            break
+                if not near_road:
+                    nxt += 1
+                    for a, b in cells_c:
+                        new_lab[a, b] = nxt
+                    continue
+                strong = [(a, b) for a, b in cells_c
+                          if not math.isnan(float(sub_share[a, b]))
+                          and float(sub_share[a, b]) >= LADDER_408]
+                pieces = []
+                if len(strong) >= 0.5 * len(cells_c):
+                    smask = np.zeros_like(sig)
+                    for a, b in strong:
+                        smask[a, b] = True
+                    slab, scnt = ndi.label(
+                        smask, structure=np.ones((3, 3)))
+                    pieces = [[(int(a), int(b)) for a, b in
+                               zip(*np.nonzero(slab == s))]
+                              for s in range(1, scnt + 1)]
+                    pieces = [p for p in pieces
+                              if len(p) >= CLUMP_MIN_CELLS]
+                if len(pieces) >= 2:
+                    stats["roadside_splits"] = \
+                        stats.get("roadside_splits", 0) + 1
+                    for p in pieces:
+                        nxt += 1
+                        for a, b in p:
+                            new_lab[a, b] = nxt
+                else:
+                    nxt += 1
+                    for a, b in cells_c:
+                        new_lab[a, b] = nxt
+            lab, cnt = new_lab, nxt
         subs = []
         covered = 0.0
         for c in range(1, cnt + 1):

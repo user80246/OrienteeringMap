@@ -126,7 +126,7 @@ def main():
     check("species_attributes == 27", counts["species_attributes"] == 27)
     check("grade_priors >= 24", counts["grade_priors"] >= 24)
     check("bec_chains >= 13", counts["bec_chains"] >= 13)
-    check("field_samples == 5 (4 gold + 1 batch)", counts["field_samples"] == 5)
+    check("field_samples == 15 (4 UBC gold + 1 batch + 10 QE gold, 2026-11-18)", counts["field_samples"] == 15)
     check("rules >= 40", counts["rules"] >= 40)
 
     # provenance discipline

@@ -425,8 +425,20 @@ def build_bec_chains():
 
 # ------------------------------------------------------------ field_samples
 
+DATASET_QE_JSON = DATASETS / "dataset-qe-2026-11-18.json"
+
+
 def build_field_samples():
-    data = json.loads(DATASET_JSON.read_text(encoding="utf-8"))
+    out = []
+    for _ds_path in (DATASET_JSON, DATASET_QE_JSON):
+        if _ds_path.exists():
+            out.extend(_samples_from_dataset(_ds_path))
+    return out
+
+
+def _samples_from_dataset(_ds_path):
+    data = json.loads(_ds_path.read_text(encoding="utf-8"))
+    _src = data.get("source_doc", SOURCE_DOCS["dataset"])
     out = []
     for s in data.get("vegetation_samples", []):
         pg = re.search(r"\b(40[5-9]|410)\b", s.get("prior_grade", ""))
@@ -450,7 +462,7 @@ def build_field_samples():
                 "shrub_height_class": s.get("shrub_height_class", ""),
                 "note": s.get("note", ""),
             }, ensure_ascii=False),
-            "source_doc": SOURCE_DOCS["dataset"],
+            "source_doc": _src,
         })
     b = data.get("batch_determination", {})
     if b:
@@ -472,7 +484,7 @@ def build_field_samples():
                 "scope": b.get("scope", ""),
                 "by": b.get("by", ""),
             }, ensure_ascii=False),
-            "source_doc": SOURCE_DOCS["dataset"],
+            "source_doc": _src,
         })
     return out
 
@@ -661,6 +673,15 @@ def build_rules():
         ("default_grade_stand_lb", Q, None, None, "",
          "Where a point cloud covers the frame, the no-evidence default grade of a stand is set by its stand-scale low-band occupancy — never by a single frame-wide default (the four blind rounds' no-evidence wells were 405 / 406 / 405+406 / 408: the default is a frame property, not a constant). Refines no_evidence_forest_default for cloud-covered frames; without cloud coverage the context rules and 'unknown' remain. (Blind-test candidate C1, approved 2026-11-18.)",
          "idsys v1.6 §五; blind rounds 1–4"),
+        ("cand_connectivity_dimension", Q, None, None, "",
+         "CANDIDATE (registered 2026-11-18 on Lijian's 落库 approval; NOT engine-active): low-band share alone under-determines grade — spatial CONNECTIVITY of the shrub mass matters. QE field pair: qe01 continuous hedge wall at share 0.328 judged 410 vs qe08 scattered patches at share 0.503 judged 405. A connectivity statistic (largest-component fraction of signal cells at stand/clump scale) is the proposed second dimension; needs more labelled pairs before any threshold is set.",
+         "QE verification 2026-11-18 (qe01/qe08); ref qe-photo-verification-results-2026-11-18.md"),
+        ("cand_fern_layer_below_03m", Q, None, None, "",
+         "CANDIDATE (registered 2026-11-18; NOT engine-active): the 0.3 m low-band floor misses the 0–0.5 m sword-fern layer. QE qe02/qe03: finished map 406 and low-band share ≈0.05 both underestimated a knee-high sword-fern floor judged 410 in the field. Any fix (lower band floor, fern prior from BEC/moisture) must be validated against the occlusion cost before adoption.",
+         "QE verification 2026-11-18 (qe02/qe03); ref qe-photo-verification-results-2026-11-18.md"),
+        ("cand_ornamental_beds_default_survey", Q, None, None, "",
+         "CANDIDATE (registered 2026-11-18; NOT engine-active): in park context, ornamental planting beds are the epicentre of map-vs-sensor disagreement (QE qe04 map right / sensor blind; qe06 both right; qe09/qe10 split along one band). Default for planted-bed polygons: raise survey items, do not auto-grade from low-band alone.",
+         "QE verification 2026-11-18 (qe04/qe06/qe09/qe10); ref qe-photo-verification-results-2026-11-18.md"),
     ]
     return [{
         "rule_key": k, "kind": kind, "value_min": vmin, "value_max": vmax,

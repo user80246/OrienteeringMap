@@ -636,8 +636,18 @@ def fetch_canopy(proj, half_w, half_h, mask_geom=None):
     ny = int(2 * half_h / step) + 1
     xs = np.linspace(-half_w, half_w, nx)
     ys = np.linspace(-half_h, half_h, ny)
-    dsm = _hrdem_sample(assets["dsm"], proj, xs, ys)
-    dtm = _hrdem_sample(assets["dtm"], proj, xs, ys)
+    dsm = dtm = None
+    for _try in range(3):
+        # HRDEM 采样是网络读，偶发失败（2026-11-18 一天两次
+        # 令整段低带静默跳过）——重试三次再降级。
+        dsm = _hrdem_sample(assets["dsm"], proj, xs, ys)
+        dtm = _hrdem_sample(assets["dtm"], proj, xs, ys)
+        if dsm is not None and dtm is not None:
+            break
+        if _try < 2:
+            print(f"  HRDEM DSM/DTM 第 {_try + 1} 次读取失败，"
+                  "5s 后重试…")
+            time.sleep(5)
     if dsm is None or dtm is None:
         return [], "HRDEM DSM/DTM 读取失败，植被仅用 OSM 数据"
     hgt = np.clip(dsm - dtm, 0.0, None)          # 冠层高度模型（CHM）
