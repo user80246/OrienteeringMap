@@ -165,6 +165,7 @@ PALETTES = {
                "building": "#7F7F7F", "road_fill": "#E8A774",
                "paved": "#F2C9AA", "residential": "#9EBA00",
                "campus": "#F2C9AA", "flowerbed": "#A659C0",
+               "island": "#9EBA00",
                "construction": "#FFFFFF", "roof": "#E8E8E8",
                "storage_tank": "#FFFFFF"},
     "sprint": {"forest": "#FFFFFF", "open": "#FFBB36",
@@ -176,6 +177,7 @@ PALETTES = {
                "building": "#7F7F7F", "road_fill": "#E8A774",
                "paved": "#F2C9AA", "residential": "#9EBA00",
                "campus": "#F2C9AA", "flowerbed": "#A659C0",
+               "island": "#9EBA00",
                "construction": "#FFFFFF", "roof": "#E8E8E8",
                "storage_tank": "#FFFFFF"},
 }
@@ -3697,13 +3699,17 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     # 步道压到 0.6–0.8 mm 细带（QE 环路 4 m 路只剩 0.8 mm、
     # 读感像直路即此），成图主路带 3.0–3.4 mm、步道带
     # ≈1.3 mm。只抬符号带宽、不动几何（形状一致口径）。
-    _BAND_FLOOR_501 = {"motorway": 3.0, "trunk": 3.0,
-                       "primary": 2.8, "secondary": 2.4,
-                       "tertiary": 2.0, "residential": 1.6,
-                       "unclassified": 1.6, "living_street": 1.5,
-                       "service": 1.2, "pedestrian": 1.3,
+    # v6.49 路宽放大则：车行道下限按成图实测 ×1.25（主路
+    # 3.5 mm、环路/住宅 2.0 mm @1:4000）；步道带下限维持
+    # 1.3 mm（成图实测 1.0–1.3 mm，本轮起步道成带后此下
+    # 限才真正生效）。
+    _BAND_FLOOR_501 = {"motorway": 3.8, "trunk": 3.8,
+                       "primary": 3.5, "secondary": 3.0,
+                       "tertiary": 2.5, "residential": 2.0,
+                       "unclassified": 2.0, "living_street": 1.9,
+                       "service": 1.5, "pedestrian": 1.6,
                        "footway": 1.3, "path": 1.3,
-                       "cycleway": 1.3, "track": 1.2}
+                       "cycleway": 1.3, "track": 1.5}
 
     def _band_geom(plan):
         """成带符号 → (总宽 pt, 填充宽 pt, 填充色)。总宽 =
@@ -5115,25 +5121,88 @@ def main():
                         if any(k == "paved" for k, _ in areas) \
                         else None
                     _planes_drawn, _absorbed = 0, 0
-                    for _pl in _gen.extract_planes(*_fine2):
+                    # v6.49 停车场画法通则：平面提取下调至
+                    # 300 m²（喷泉花园逐级小平台）；密度门
+                    # 按 3 m 邻接计（平面贴着建筑/铺装即建
+                    # 成语境——山顶平台本体少有建筑落面内，
+                    # v6.48 口径下喷泉/环路一带整片漏检）；
+                    # 通过门的平面再按 ≤9 m 缝合并（环路/
+                    # 步道切开的同一铺装系统并回一个面，
+                    # 路在面上同色成带、只剩套边——圈 4
+                    # 「平面和路的合并」）。
+                    _acc = []
+                    # 建成邻接裁剪（v6.49 二修）：山顶平台的
+                    # 平坦面经缓坡鞍部与全园连成 40 ha 巨型
+                    # 连通面，整面门（≤3 ha＋密度）永远拒收
+                    # ——平台由此漏检（v6.49 首渲实测）。改
+                    # 双路接受：甲）平面与「建筑∪既有铺装∪
+                    # 车行道」15 m 邻域的交片 ≥300 m²、且交
+                    # 片 3 m 内贴建筑或既有铺装者落图（巨
+                    # 面只取建成邻接部分；远离建筑/铺装的
+                    # 路旁草坪不误涂）；乙）≤3 ha 整面过旧
+                    # 密度门（建筑＋既有铺装 ≥3%，v6.48
+                    # 口径，防缓坡巨面擦一栋楼整面涂装）。
+                    _veh = [LineString(_cs)
+                            for (_hw, _cs) in roads
+                            if _hw in ("motorway", "trunk",
+                                       "primary", "secondary",
+                                       "tertiary", "residential",
+                                       "unclassified",
+                                       "living_street", "service",
+                                       "pedestrian")
+                            and len(_cs) >= 2]
+                    _bp = list(buildings) + (
+                        [p for k, p in areas if k == "paved"])
+                    _near = _uu(
+                        _bp + [_v.buffer(3.0)
+                               for _v in _veh]).buffer(15.0)
+                    _touch = _uu(_bp).buffer(3.0) if _bp \
+                        else None
+                    for _pl in _gen.extract_planes(
+                            *_fine2, min_area=300.0):
                         _pp = _pl["poly"]
-                        # 面积上限＋建成密度门（v6.48 批次修
-                        # 正）：QE 首版无上限，缓坡连通的巨
-                        # 型面（数十 ha）只因擦到一栋建筑就
-                        # 整面涂铺装、吞 349 段路。建成平面
-                        # 以 3 ha 为限，且面内建成密度（建
-                        # 筑＋既有铺装占面比）须 ≥3%。
+                        # 路径甲只对 ≤6 ha 的源面启用：63 ha
+                        # 级全域缓坡连通面的邻接片会沿每条街
+                        # 涂出路旁带（v6.49 首渲实测教训），
+                        # 那类面不是铺装系统的一部分。
+                        if _pp.area <= 60000:
+                            for _q in _gen._polygonal_parts(
+                                    _pp.intersection(_near)):
+                                if _q.area >= 300.0 and (
+                                        _touch is None
+                                        or _q.intersects(_touch)):
+                                    _acc.append(_q)
                         if _pp.area > 30000:
                             continue
+                        _ppb = _pp.buffer(3.0)
                         _b_area = sum(
-                            _pp.intersection(_b).area
+                            _ppb.intersection(_b).area
                             for _b in buildings)
-                        _pf = (_pp.intersection(_paved_u).area
+                        _pf = (_ppb.intersection(_paved_u).area
                                / _pp.area) if _paved_u else 0.0
                         _dens = (_b_area / _pp.area) + _pf
                         if _dens < 0.03:
                             continue
+                        _acc.append(_pp)
+                    if _acc:
+                        _merged = _uu(
+                            [_p.buffer(4.5) for _p in _acc])
+                        # 合并后单面 >6 ha 必为蔓延伪影（真铺
+                        # 装系统无此量级），整面剔除；追加
+                        # areas 同步追加 area_meta（证据链入
+                        # 册）。
+                        _acc = [_q.buffer(-4.5)
+                                for _q in _gen._polygonal_parts(
+                                    _merged)
+                                if 250.0 <= _q.buffer(-4.5).area
+                                <= 60000.0]
+                    for _pp in _acc:
                         areas.append(("paved", _pp))
+                        org_meta["area_meta"].append({
+                            "evidence": "建成平面（DTM 平坦面"
+                                        "＋建成邻接，停车场画法）",
+                            "confidence": "medium",
+                            "key": "built_plane"})
                         _planes_drawn += 1
                         _nr, _nm = [], []
                         for (_hw, _cs), _m in zip(
@@ -5164,6 +5233,72 @@ def main():
                         print(f"  综合：建成平面落图 "
                               f"{_planes_drawn} 处、平面内线绘"
                               f"取消 {_absorbed} 段（平面吸收则）")
+                    # 环内绿岛（v6.49，圈 4 对照）：车行道闭
+                    # 合环围出的小面（150–4000 m²）是环路中
+                    # 央绿化带——成图画橄榄绿水滴岛（实测色
+                    # ≈#A0B40A，与住宅橄榄同值），旧版留
+                    # 白。候选两路：路网多边形化环面＋车行
+                    # 类闭合 way 自身围面。覆盖判据只认硬阻
+                    # 挡（建筑/水面/铺装/住宅/花坛/工地）：
+                    # park/campus 是范围容器不是地表（公园
+                    # 让位同理）、环内草坪/植被面正是岛要
+                    # 盖印的底——首版把 park 计入覆盖，公园
+                    # 内所有环岛被整批误杀（实测教训）。街
+                    # 区面多被住宅/建筑覆盖过半，自动排除。
+                    try:
+                        from shapely.ops import polygonize as _pz
+                        from shapely.geometry import Polygon \
+                            as _Pg
+                        _vset = ("motorway", "trunk", "primary",
+                                 "secondary", "tertiary",
+                                 "residential", "unclassified",
+                                 "living_street", "service",
+                                 "pedestrian")
+                        _faces = [
+                            _f for _f in _pz(
+                                [LineString(_cs)
+                                 for (_hw, _cs) in roads
+                                 if _hw in _vset
+                                 and len(_cs) >= 2])
+                            if 150.0 <= _f.area <= 4000.0]
+                        for (_hw, _cs) in roads:
+                            if _hw in _vset and len(_cs) >= 4 \
+                                    and _cs[0] == _cs[-1]:
+                                _cf = _Pg(_cs)
+                                if _cf.is_valid and 150.0 <= \
+                                        _cf.area <= 4000.0:
+                                    _faces.append(_cf)
+                        # 铺装阻挡只认 OSM 原生铺装面
+                        # （_paved_u，平面追加前快照）：本轮
+                        # 追加的 DTM 平面正是岛要盖印的底，
+                        # 计入阻挡则环岛被自己的平面误杀
+                        # （山顶环路实测）。
+                        _cov_u = _uu(
+                            [_p for _k, _p in areas
+                             if _k in ("water", "residential",
+                                       "flowerbed",
+                                       "construction", "roof")]
+                            + list(buildings)
+                            + ([_paved_u] if _paved_u
+                               is not None else []))
+                        _n_isl = 0
+                        for _f in _faces:
+                            if _f.intersection(_cov_u).area \
+                                    / _f.area > 0.5:
+                                continue
+                            areas.append(("island", _f))
+                            org_meta["area_meta"].append({
+                                "evidence": "车行环围合绿岛"
+                                            "（路网多边形化）",
+                                "confidence": "medium",
+                                "key": "road_ring_island"})
+                            _n_isl += 1
+                        if _n_isl:
+                            print(f"  综合：环内绿岛落图 "
+                                  f"{_n_isl} 处（车行环围合面，"
+                                  "v6.49）")
+                    except Exception as _e:
+                        print(f"  综合：环内绿岛跳过（{_e}）")
         except Exception as _e:
             print(f"  综合：台面/台阶推断跳过（{_e}）")
 
@@ -5231,9 +5366,15 @@ def main():
             _flen = sum(sum(math.dist(a, b)
                             for a, b in zip(_cs, _cs[1:]))
                         for _cs in forbidden_roads)
-            print(f"  综合：access 受限禁行线 {len(forbidden_roads)} 段"
+            print(f"  综合：access 受限段 {len(forbidden_roads)} 段"
                   f"（access=private/no 且受限最低类，合计 "
-                  f"{_flen:.0f} m，图面补画细紫线，v6.39）")
+                  f"{_flen:.0f} m，只立项不落图，v6.49 改口径）")
+        # v6.49：紫线不落图——access 标签与实地通行常有出
+        # 入（QE 花园服务道标 no/private 却 foot=yes、步行
+        # 可通，成图不画紫线；Lijian 圈注亦将其圈为多余
+        # 线），且按「推断紫色须实勘」口径，受限段只进核
+        # 勘清单、图面不 assert 禁行（推翻 v6.39 落图）。
+        forbidden_roads = []
     except Exception as _e:
         forbidden_roads = []
         print(f"  综合：access 禁行线筛段跳过（{_e}）")
@@ -5242,6 +5383,24 @@ def main():
     # 核勘清单、不绘制为符号；非 HRDEM 区跳过并在清单注明。
     rock_cands, rock_note = [], None
     bank_cands, bank_lines = [], []
+    # OSM 直标土坎（man_made=embankment）：测绘数据、非
+    # DTM 推断，不受 v6.39 同进同出口径约束，按 ISOM 104
+    # 棕色坎线落图（v6.49，QE 圈注对照——成图台地边缘的
+    # 坎线有一部分正是 OSM 已标的 embankment，如喷泉花
+    # 园西南台地边、停车场东南侧）。齿向按 OSM 线序（惯
+    # 例左侧高侧、齿向右=下坡）；个别误向由核勘复核。
+    for _el in elements:
+        if _el.get("type") != "way":
+            continue
+        if (_el.get("tags") or {}).get("man_made") \
+                != "embankment":
+            continue
+        _ecs = way_coords(_el, proj)
+        if len(_ecs) >= 2:
+            bank_lines.append(_ecs)
+    if bank_lines:
+        print(f"  综合：OSM 土坎落图 {len(bank_lines)} 条"
+              "（man_made=embankment 直标，v6.49）")
     if elev_source == "hrdem":
         try:
             _fine = _sample_fine_dtm(proj, half_w, half_h)
@@ -5292,16 +5451,27 @@ def main():
         _water_u2 = _water_union_sanitised(
             areas, 4 * half_w * half_h)
         if _cover_u is not None or _water_u2 is not None:
+            # 不按 zip(areas, area_meta) 对齐：低带簇化等
+            # 段重建 areas 后两者长度可不一致，zip 会把尾
+            # 部追加的面（建成平面/绿岛）静默截断——v6.48/
+            # v6.49 平面与绿岛实际未落图的真根（PROBE 二
+            # 分定位，2026-11-18）。meta 仅在长度对齐时同
+            # 步过滤，不对齐则原样保留（下游按长度守卫）。
+            _aligned = len(org_meta["area_meta"]) == len(areas)
             _new_areas, _new_meta = [], []
-            for (_k, _p), _m in zip(areas, org_meta["area_meta"]):
+            for _i, (_k, _p) in enumerate(areas):
                 if _k == "park" and _cover_u is not None:
                     _p = _p.difference(_cover_u)
                 elif _k == "marsh" and _water_u2 is not None:
                     _p = _p.difference(_water_u2)
                 if _p is not None and not _p.is_empty:
                     _new_areas.append((_k, _p))
-                    _new_meta.append(_m)
-            areas, org_meta["area_meta"] = _new_areas, _new_meta
+                    if _aligned:
+                        _new_meta.append(
+                            org_meta["area_meta"][_i])
+            areas = _new_areas
+            if _aligned:
+                org_meta["area_meta"] = _new_meta
     except Exception as _e:
         print(f"  综合：公园让位处理跳过（{_e}）")
 
@@ -5771,6 +5941,76 @@ def main():
                           "（计数入册，v6.40）")
         except Exception as _e:
             print(f"  综合：v6.40 综合段跳过（{_e}）")
+
+
+    # 植被细化（v6.49，公园植被细化则，Lijian 2026-11-18
+    # 18:00：「植被还是成片，只要有空就变成簇；这里不可能
+    # 会有白色的植被」）：①路径切簇——步道走廊（两侧 2 m）
+    # 是空隙，≥300 m² 的植被面被步道穿过时按走廊切开成
+    # 簇、弃 <40 m² 碎屑，植被不许压路成片；②公园草坪默
+    # 认——公园框（有 leisure=park 面）内，405 白面若
+    # <1 ha 或贴建成区（铺装/建筑 5 m 内），改判 401 草
+    # 坪黄：修剪型公园开阔地默认是草坪，白色须由大片连
+    # 续真林地挣得（西坡野林大面保留 405）。areas 与
+    # canopy_draw 同口径；核勘/裁决记录不动，只改图面。
+    try:
+        from shapely.ops import unary_union as _uu_v
+        _path_u = _uu_v([LineString(_cs).buffer(2.0)
+                         for _h, _cs in roads
+                         if _h in ("footway", "path", "cycleway")
+                         and len(_cs) >= 2]) \
+            if roads else None
+        _veg_kinds = ("forest", "veg_slow", "veg_walk",
+                      "veg_fight")
+
+        def _split_veg(_lst):
+            _out, _n = [], 0
+            for _k, _p in _lst:
+                if _path_u is not None and _k in _veg_kinds \
+                        and _p.area >= 300.0 \
+                        and _p.intersects(_path_u):
+                    _parts = _gen._polygonal_parts(
+                        _p.difference(_path_u))
+                    if len(_parts) > 1:
+                        _n += 1
+                    for _q in _parts:
+                        if _q.area >= 40.0:
+                            _out.append((_k, _q))
+                else:
+                    _out.append((_k, _p))
+            return _out, _n
+
+        areas, _nv1 = _split_veg(areas)
+        canopy_draw, _nv2 = _split_veg(canopy_draw)
+        if _nv1 or _nv2:
+            print(f"  综合：植被路径切簇 {_nv1 + _nv2} 面"
+                  "（步道走廊为空隙，v6.49 细化则）")
+        if any(_k == "park" for _k, _ in areas):
+            _built_u = _uu_v(
+                [_p.buffer(5.0) for _k, _p in areas
+                 if _k == "paved"]
+                + [_b.buffer(5.0) for _b in buildings])
+
+            def _lawn(_lst):
+                _out, _n = [], 0
+                for _k, _p in _lst:
+                    if _k == "forest" and (
+                            _p.area < 10000.0
+                            or _p.intersects(_built_u)):
+                        _out.append(("open", _p))
+                        _n += 1
+                    else:
+                        _out.append((_k, _p))
+                return _out, _n
+
+            areas, _nl1 = _lawn(areas)
+            canopy_draw, _nl2 = _lawn(canopy_draw)
+            if _nl1 or _nl2:
+                print(f"  综合：公园草坪默认 {_nl1 + _nl2} 面"
+                      "（405 白→401 草坪，v6.49 细化则）")
+    except Exception as _e:
+        print(f"  综合：植被细化跳过（{_e}）")
+
     draw_map(str(base), title + " — Orienteering", subtitle, proj, half_w, half_h,
              scale, areas, buildings, roads, waters_line, barriers,
              elev, args.interval, course, codes, total, climb, points, style,

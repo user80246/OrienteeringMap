@@ -1136,25 +1136,23 @@ def _classify_one_road(meta, style):
                                       or meta.get("campus_ctx"))
                                      and not meta.get("woodland_ctx")
                                      and scls != "unpaved"):
-                # v6.44（QE 红圈对照 R6）：铺装步道不再逐
-                # 段成 501 宽带——成图里步道是线、只有真铺
-                # 装面（广场/停车场，另由 prepare_roads 的
-                # 广场综合成面）才是 501。宽度标签 ≥3.5 m
-                # 的宽步道（滨水步道级）保留成带；其余按
-                # 505 线符号绘制（render=line）。
-                if w_tag is not None and w_tag >= 3.5:
-                    rec["symbol"] = "501"
-                else:
-                    rec["symbol"] = "505"
-                    rec["render"] = "line"
+                # v6.49（路宽放大则，Lijian 2026-11-18 全
+                # 图标注「所有的路都等比例放大、看看成图
+                # 的路有多宽」）：建成/园艺语境的铺装步道
+                # 按成图成带（501 带，带宽下限 1.3 mm
+                # @1:4000）——推翻 v6.44 R6 的线符号口径：
+                # QE 成图里花园/广场步道全是米色带（约
+                # 1.0–1.3 mm），0.35 mm 黑线在成图上不存
+                # 在。R6 当时据的是另一张成图的线状步道，
+                # 本轮以 QE 成图＋用户标注为准。
+                rec["symbol"] = "501"
             elif (w_tag is not None and w_tag < NARROW_PATH_MAX_M) \
                     or meta.get("sac_scale") in _ROUGH_SAC:
                 rec["symbol"] = "506"
             else:
+                # 未铺装主步道同样成带（505 黑棕带，成图
+                # 口径）；只有 indistinct 小径走 507 线。
                 rec["symbol"] = "505"
-                if hw in ("footway", "path", "cycleway",
-                          "bridleway"):
-                    rec["render"] = "line"
         if rec["symbol"] in ("501", "505") \
                 and rec["width_m"] is None:
             rec["width_m"] = _PATH_DEFAULT_W.get(hw, 2.0)
@@ -1480,18 +1478,18 @@ def classify_road_levels(road_meta, style=None):
 # 择、审计表具名。
 ROAD_DASH = {
     "forest": {  # sym: (线宽 mm, [划, 间隔, ...] mm)
-        "504": (0.35, (3.0, 0.25)),
-        "505": (0.25, (2.0, 0.25)),
-        "506": (0.18, (1.0, 0.25)),
-        "507": (0.18, (1.0, 0.25, 1.0, 1.0)),
-        "508": (0.18, (2.0, 0.5)),
+        "504": (0.44, (3.0, 0.25)),
+        "505": (0.31, (2.0, 0.25)),
+        "506": (0.23, (1.0, 0.25)),
+        "507": (0.23, (1.0, 0.25, 1.0, 1.0)),
+        "508": (0.23, (2.0, 0.5)),
     },
     "sprint": {
-        "506": (0.27, (1.5, 0.37)),
-        "507": (0.27, (1.5, 0.37, 1.5, 1.5)),
+        "506": (0.34, (1.5, 0.37)),
+        "507": (0.34, (1.5, 0.37, 1.5, 1.5)),
     },
 }
-ROAD_LINE_W = {"forest": {"503": 0.35},
+ROAD_LINE_W = {"forest": {"503": 0.44},
                "sprint": {}}
 # 成带符号（套边 + 填充）：森林 502；短距离 501（铺装
 # 面）/ 505（未铺装，黑棕组合）。边线宽 mm@基准。
@@ -1500,9 +1498,12 @@ ROAD_BAND_EDGE = {"forest": {"502": 0.14},
 # 短距离边线 v6.40 按道路专研 R2 由 0.14 升至 0.2 mm 级：
 # 成图边线实测 0.2–0.3 mm，0.14 边线＋浅填充使带面在黄
 # 底上发飘（对比不足）；森林 502 边线维持 ISOM 规范 0.14。
-# 成带符号纸面总宽下限（mm@基准）
-ROAD_BAND_MIN = {"forest": {"502": 0.58},
-                 "sprint": {"501": 0.58, "505": 0.50}}
+# 成带符号纸面总宽下限（mm@基准）。v6.49 路宽放大则
+# （Lijian 2026-11-18 全图标注）：全部符号宽度按成图实
+# 测等比例 ×1.25（主路带 3.5 mm、步道带 1.0–1.3 mm
+# @1:4000），本表与 ROAD_DASH/ROAD_LINE_W 同步放大。
+ROAD_BAND_MIN = {"forest": {"502": 0.72},
+                 "sprint": {"501": 0.72, "505": 0.63}}
 # 水道符号纸面线宽（mm@基准，与渲染器水系口径一致）：
 # 304 大水道 / 305 小水道 / 306 间歇水道
 _WATER_LW_MM = {"304": 0.30, "305": 0.18, "306": 0.18}
@@ -2854,13 +2855,15 @@ PLANE_FLAT_MAX = 0.12        # 大平面坡度上限（rise/run）
 PLANE_MIN_AREA = 800.0       # m²
 
 
-def extract_planes(xs, ys, dtm):
+def extract_planes(xs, ys, dtm, min_area=None):
     """细采样 DTM 提取大平面（台地顶/广场基面候选）。
 
     返回 [{poly, area}] 按面积降序。是否按铺装面落图由
     调用方结合建成语境判定（建筑/既有铺装），本函数只
-    管地形事实：坡度 ≤0.12 的连通平坦面 ≥800 m²。多边
-    形经 buffer 开闭运算抹掉栅格台阶边。
+    管地形事实：坡度 ≤0.12 的连通平坦面 ≥min_area m²
+    （默认 PLANE_MIN_AREA；建成台阶平台可下调——喷泉花
+    园逐级小平台约 300 m² 级，v6.49）。多边形经 buffer
+    开闭运算抹掉栅格台阶边。
     """
     xs = np.asarray(xs, dtype=float)
     ys = np.asarray(ys, dtype=float)
@@ -2891,7 +2894,7 @@ def extract_planes(xs, ys, dtm):
     for geom, val in _rio_shapes(mask, mask=mask > 0,
                                  transform=tr):
         p = shapely.geometry.shape(geom)
-        if p.is_empty or p.area < PLANE_MIN_AREA:
+        if p.is_empty or p.area < (min_area or PLANE_MIN_AREA):
             continue
         p = p.buffer(max(sx, sy), join_style=1)
         p = p.buffer(1.2, join_style=1).buffer(-1.2,
