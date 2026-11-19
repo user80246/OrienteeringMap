@@ -1536,7 +1536,48 @@ def organize(elements, proj, half_w, half_h):
     area_meta = []               # 与 areas 平行（v6.19）：植被证据/可信度
     road_meta = []               # 与 roads 平行（v6.19）：弱标签标记
 
+    def _smooth_bed_poly(poly):
+        """园床轮廓平滑（v6.48 合并批次）：OSM 花坛面多为
+        粗折线/矩形块，成图园床为平滑曲线。Chaikin ×2 +
+        面积守卫 [0.8, 1.2]，超限回退原面；仅 flowerbed
+        类调用（硬质面/建筑不平滑）。"""
+        def _chaikin(coords, iters=2):
+            pts = list(coords)
+            for _ in range(iters):
+                out = [pts[0]]
+                for i in range(len(pts) - 1):
+                    (x0, y0), (x1, y1) = pts[i], pts[i + 1]
+                    out.append((0.75 * x0 + 0.25 * x1,
+                                0.75 * y0 + 0.25 * y1))
+                    out.append((0.25 * x0 + 0.75 * x1,
+                                0.25 * y0 + 0.75 * y1))
+                out.append(pts[-1])
+                pts = out
+            return pts
+        try:
+            parts = list(poly.geoms) if isinstance(
+                poly, MultiPolygon) else [poly]
+            done = []
+            for p in parts:
+                ring = _chaikin(list(p.exterior.coords))
+                if len(ring) < 4:
+                    done.append(p)
+                    continue
+                np_ = Polygon(ring)
+                if np_.is_valid and not np_.is_empty and \
+                        0.8 <= np_.area / p.area <= 1.2:
+                    done.append(np_)
+                else:
+                    done.append(p)
+            if len(done) == 1:
+                return done[0]
+            return MultiPolygon(done)
+        except Exception:
+            return poly
+
     def _add_area(kind, poly, tags=None):
+        if kind == "flowerbed":
+            poly = _smooth_bed_poly(poly)
         areas.append((kind, poly))
         ev = classify_area_evidence(tags) if tags \
             else (None, None, None)
@@ -5019,6 +5060,33 @@ def main():
             if _fine2 is not None:
                 bench_cands = _gen.extract_bench_candidates(
                     *_fine2)
+                # 台面立项收紧（v6.48 合并批次）：与铺装面/
+                # 道路（3 m 缓冲）重叠 ≥50% 的台面多为路肩/
+                # 铺装边缘，不是待勘台地——剔除（QE 首版
+                # 132 处含大量此类）。
+                try:
+                    from shapely.ops import unary_union as _uu2
+                    _hard = [p for k, p in areas
+                             if k == "paved"]
+                    _hard += [LineString(cs).buffer(3.0)
+                              for _h, cs in roads if len(cs) >= 2]
+                    if _hard:
+                        _hu = _uu2(_hard)
+                        _kept = []
+                        for _bc in bench_cands:
+                            _ov = _bc["poly"].intersection(
+                                _hu).area / _bc["area"] \
+                                if _bc["area"] else 0.0
+                            if _ov < 0.5:
+                                _kept.append(_bc)
+                        if len(_kept) != len(bench_cands):
+                            print(f"  综合：台面立项收紧 "
+                                  f"{len(bench_cands)}→"
+                                  f"{len(_kept)} 处（剔路肩/"
+                                  f"铺装边缘）")
+                        bench_cands = _kept
+                except Exception:
+                    pass
                 _runs, _weak = _gen.infer_step_runs(
                     roads, *_fine2)
                 if _runs:
@@ -5032,6 +5100,70 @@ def main():
                       f"（只立项）；陡径判台阶落图 "
                       f"{len(_step_drawn)} 段、仅立项 "
                       f"{len(_step_weak)} 段")
+                # 平面吸收则（v6.48 合并批次，Lijian
+                # 2026-11-18 红线批注「红线都是不必要的
+                # 路」）：DTM 大平面若落在建成语境（面内
+                # 有建筑，或与既有铺装面相交 ≥4%），即按
+                # 铺装平面落图——平面本身即通行面，面内
+                # 的 footway/path/service/pedestrian 线
+                # 路（≥90% 落在面内者）取消线绘、并入平
+                # 面；台阶、穿越干道不在此列。仅 sprint。
+                if style == "sprint":
+                    from shapely.ops import unary_union as _uu
+                    _paved_u = _uu([p for k, p in areas
+                                    if k == "paved"]) \
+                        if any(k == "paved" for k, _ in areas) \
+                        else None
+                    _planes_drawn, _absorbed = 0, 0
+                    for _pl in _gen.extract_planes(*_fine2):
+                        _pp = _pl["poly"]
+                        # 面积上限＋建成密度门（v6.48 批次修
+                        # 正）：QE 首版无上限，缓坡连通的巨
+                        # 型面（数十 ha）只因擦到一栋建筑就
+                        # 整面涂铺装、吞 349 段路。建成平面
+                        # 以 3 ha 为限，且面内建成密度（建
+                        # 筑＋既有铺装占面比）须 ≥3%。
+                        if _pp.area > 30000:
+                            continue
+                        _b_area = sum(
+                            _pp.intersection(_b).area
+                            for _b in buildings)
+                        _pf = (_pp.intersection(_paved_u).area
+                               / _pp.area) if _paved_u else 0.0
+                        _dens = (_b_area / _pp.area) + _pf
+                        if _dens < 0.03:
+                            continue
+                        areas.append(("paved", _pp))
+                        _planes_drawn += 1
+                        _nr, _nm = [], []
+                        for (_hw, _cs), _m in zip(
+                                roads, org_meta["road_meta"]):
+                            if _hw in ("footway", "path",
+                                       "service", "pedestrian"):
+                                _ls = LineString(_cs)
+                                # 穿越保护：长段且两端伸出面
+                                # 外者是穿越干道，不吸收；闭
+                                # 合环（环路）按面内论。
+                                _ends_in = (
+                                    _pp.covers(Point(*_ls.coords[0]))
+                                    and _pp.covers(Point(*_ls.coords[-1])))
+                                _closed = _ls.coords[0] == \
+                                    _ls.coords[-1]
+                                if _ls.length and \
+                                        _ls.intersection(_pp).length / _ls.length >= 0.9 \
+                                        and (_ls.length <= 150
+                                             or _ends_in
+                                             or _closed):
+                                    _absorbed += 1
+                                    continue
+                            _nr.append((_hw, _cs))
+                            _nm.append(_m)
+                        roads = _nr
+                        org_meta["road_meta"] = _nm
+                    if _planes_drawn:
+                        print(f"  综合：建成平面落图 "
+                              f"{_planes_drawn} 处、平面内线绘"
+                              f"取消 {_absorbed} 段（平面吸收则）")
         except Exception as _e:
             print(f"  综合：台面/台阶推断跳过（{_e}）")
 

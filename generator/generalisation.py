@@ -30,7 +30,8 @@ from pathlib import Path
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, Polygon, box as _shp_box
+from shapely.geometry import (LineString, Point, Polygon,
+                               box as _shp_box)
 from shapely.ops import unary_union
 
 # 植被类别 → ISOM 代码（405 白 / 406 慢行 / 407 灌木慢行 /
@@ -2849,6 +2850,59 @@ def extract_bench_candidates(xs, ys, dtm):
     return out
 
 
+PLANE_FLAT_MAX = 0.12        # 大平面坡度上限（rise/run）
+PLANE_MIN_AREA = 800.0       # m²
+
+
+def extract_planes(xs, ys, dtm):
+    """细采样 DTM 提取大平面（台地顶/广场基面候选）。
+
+    返回 [{poly, area}] 按面积降序。是否按铺装面落图由
+    调用方结合建成语境判定（建筑/既有铺装），本函数只
+    管地形事实：坡度 ≤0.12 的连通平坦面 ≥800 m²。多边
+    形经 buffer 开闭运算抹掉栅格台阶边。
+    """
+    xs = np.asarray(xs, dtype=float)
+    ys = np.asarray(ys, dtype=float)
+    g = np.asarray(dtm, dtype=float)
+    if g.size == 0 or np.isnan(g).all():
+        return []
+    g = np.nan_to_num(g, nan=float(np.nanmean(g)))
+    sx = float(xs[1] - xs[0])
+    sy = float(ys[1] - ys[0])
+    gy, gx = np.gradient(g, sy, sx)
+    slope = np.hypot(gx, gy)
+    try:
+        from rasterio.features import shapes as _rio_shapes
+        from rasterio.transform import Affine as _Affine
+    except Exception:
+        return []
+    tr = _Affine(sx, 0.0, xs[0] - sx / 2, 0.0, -sy,
+                 ys[-1] + sy / 2)
+    # 先腐蚀 1 格再连通：缓坡草坪会把整座公园的平坦面经
+    # 窄颈连成一片（QE 首版实测巨型面吞掉全园路网），
+    # 腐蚀切断窄颈、保住各自独立的平面；多边形后以
+    # buffer 补回腐蚀量。
+    from scipy import ndimage as _ndi
+    flat = (slope <= PLANE_FLAT_MAX)
+    flat = _ndi.binary_erosion(flat, structure=np.ones((3, 3)))
+    mask = flat[::-1, :].astype(np.int32)
+    out = []
+    for geom, val in _rio_shapes(mask, mask=mask > 0,
+                                 transform=tr):
+        p = shapely.geometry.shape(geom)
+        if p.is_empty or p.area < PLANE_MIN_AREA:
+            continue
+        p = p.buffer(max(sx, sy), join_style=1)
+        p = p.buffer(1.2, join_style=1).buffer(-1.2,
+                                               join_style=1)
+        if p.is_empty or p.area < PLANE_MIN_AREA:
+            continue
+        out.append({"poly": p, "area": float(p.area)})
+    out.sort(key=lambda c: -c["area"])
+    return out
+
+
 def _dtm_bilinear(xs, ys, g, x, y):
     sx = float(xs[1] - xs[0])
     sy = float(ys[1] - ys[0])
@@ -2936,6 +2990,19 @@ def infer_step_runs(roads, xs, ys, dtm):
             else:
                 _flush()
         _flush()
+        # 第二遍（v6.48 合并批次，台阶补全）：短连接径整段
+        # 判台阶——台面与台面之间的连接小径全长 2.5–12 m、
+        # 两端高差 ≥1.2 m、且贴坎者，第一遍的「陡段 ≥5 m」
+        # 会把这种全段即台阶的短径漏掉（成图西梯的连接段
+        # 多属此类）。整段入 runs（点列 = 全段加密点）。
+        _wlen = sum(math.dist(dense[k], dense[k + 1])
+                    for k in range(len(dense) - 1))
+        if 2.5 <= _wlen <= 12.0 and zs[0] is not None \
+                and zs[-1] is not None \
+                and abs(zs[-1] - zs[0]) >= 1.2 \
+                and any(bank_near(x, y) for x, y in dense):
+            runs.append((ri, list(dense), _wlen,
+                         abs(zs[-1] - zs[0]) / _wlen))
     return runs, weak
 
 
@@ -3965,16 +4032,42 @@ def apply_vegdb(canopy_records, osm_records, areas, proj,
 
     kind_by_code = {v: k for k, v in VEG_ISOM.items()}
     extra_items = []
-    for r in canopy_records:
+    # 实勘金样本归属（v6.48 合并批次收紧）：旧口径「质心
+    # 距样本 ≤150 m 的面全翻」——QE 落库后覆盖 57 面、把
+    # 邻近林分一并拖翻（深绿命中 40.8%→21.9%、405 误报
+    # 4.1%→11.0% 的主因）。新口径：样本只覆盖**包含该点
+    # 的那个面**；点不落在任何冠层面上时（样本打在园床
+    # 等非冠层面），退而覆盖距点 ≤25 m 的最近面；再远
+    # 不覆盖。一面被多样本命中时取距点最近者。
+    _gold_assign = {}
+    for gx, gy, ggrade, sid in gold_pts:
+        _best, _best_d = None, None
+        for _ri, _rr in enumerate(canopy_records):
+            try:
+                if _rr["poly"].covers(Point(gx, gy)):
+                    _d = 0.0
+                else:
+                    _d = float(_rr["poly"].distance(
+                        Point(gx, gy)))
+                    if _d > 25.0:
+                        continue
+            except Exception:
+                continue
+            if _best_d is None or _d < _best_d:
+                _best, _best_d = _ri, _d
+        if _best is not None:
+            if _best not in _gold_assign or \
+                    _best_d < _gold_assign[_best][2]:
+                _gold_assign[_best] = (ggrade, sid, _best_d)
+    for _ri, r in enumerate(canopy_records):
         r["field_override"] = None
         code = VEG_ISOM[r["kind"]]
         c = r["poly"].centroid
         # 1) 实勘覆盖（最新层，永不被先验覆盖）
         _gold = None
-        for gx, gy, ggrade, sid in gold_pts:
-            if math.hypot(c.x - gx, c.y - gy) <= 150.0:
-                _gold = (ggrade, sid)
-                break
+        if _ri in _gold_assign:
+            _ggrade, _sid, _gd = _gold_assign[_ri]
+            _gold = (_ggrade, _sid)
         if _gold is not None:
             ggrade, sid = _gold
             r["kind"] = kind_by_code[ggrade]
