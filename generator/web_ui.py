@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-定向越野地图生成器 · 本地网页界面 v6.42
+定向越野地图生成器 · 本地网页界面 v6.51
 布局：左侧 MapLibre 互动地图（选制图范围），右侧参数面板。
 运行：python web_ui.py  然后浏览器打开 http://127.0.0.1:18765
 只监听本机，不对外开放。地图瓦片与数据均为全球服务，本软件全球可用。
@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-PORT = 30117
+PORT = 31917
 
 PAGE = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -164,9 +164,9 @@ PAGE = """<!DOCTYPE html>
     <circle cx="78" cy="31.5" r="1.8" fill="#1a1a1a"/>
     <line x1="5" y1="86" x2="78" y2="92" stroke="#7A4E22" stroke-width="4" stroke-linecap="round"/>
   </svg>
-  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.42 新版</span></h1>
-  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.42</p>
-  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.42 改进（点云低带定级专版）</b>：①<b>点云低带层（L3）接入定级</b>——体系升 v1.6 并落库（知识库 58 条规则）：有点云覆盖的图框，0.3–2 m 身体带回波按 City 2022 复跑定值裁决——<b>410 候选</b>改由相对份额门检出（lb_share_c3 ≥ 0.06、高置信 ≥ 0.10，只立项进实勘清单、不自动定级；绝对密度门已退役）、无先验林分的<b>默认级由林分低带占用落档</b>、地面回波门把关；无点云覆盖时行为与 v6.41 完全一致。②<b>双诊断图随图交付</b>：实际冠层覆盖图 ＋ 预测通行性及置信度图（410 候选品红圈出）。③<b>质检加固</b>：渲染一致性检查失败不再静默（原因入 JSON 并显式告警「未验证」）；10 m 不一致格下钻 2.5 m 细网格复核，区分真不一致与边缘效应。④<b>高程精度与图纸标注</b>：页脚与质检报告明示精度等级（HRDEM 竞赛级 / 30 m 数据「地形示意级」），图纸尺寸报告最小标准纸。⑤<b>随版回归包</b>（regression/）：知识库完整性、低带特征协议、.omap 地理参考自洽三项离线自检。此前改进（v6.41 保孔渲染与一致性复核、v6.40 评审四件事等）全部保留。</p>
+  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.51 新版</span></h1>
+  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.51</p>
+  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.51 改进（低带锚点修复＋卫星影像双源接入）</b>：①<b>低带数据锚点修复</b>：预计算点云低带格此前按「建格中心」存、按「出图中心」读——用地名搜索出图时 QE 曾整体错位 74 m，压低了深绿判定；现加载时自动按锚点平移对齐，QE 深绿命中由 24.7% 恢复到 52.3%（同帧对照），KEW 不受影响；②<b>平面第二证人</b>：生成时自动拼接 Esri 正射影像核对 DTM 平面——铺装度 ≥0.5 双源一致才确认，&lt;0.20 否决转实勘项（QE 否决 2 面、KEW 1 面，都是影像里实为草坪的平坦面）；③<b>台面置信标记</b>：台面候选的实勘条目带上影像铺装度（QE 98 处、KEW 105 处全标记），实勘时先看分数心里有数。此前 v6.50（长椅台地/广场融合/台阶平台/成图路宽）全部保留。</p>
 </header>
 <main>
   <div id="mapWrap">
@@ -1457,8 +1457,8 @@ if __name__ == "__main__":
         raise SystemExit(1)
     url = f"http://127.0.0.1:{port}"
     print("=" * 52)
-    print(f"定向地图生成器 v6.42 已启动：{url}")
-    print("看到上面这行 v6.42 字样，说明运行的是新版程序。")
+    print(f"定向地图生成器 v6.51 已启动：{url}")
+    print("看到上面这行 v6.44 字样，说明运行的是新版程序。")
     print("（左侧是地图、右侧是参数面板，才是本程序的界面）")
     try:
         webbrowser.open(url)

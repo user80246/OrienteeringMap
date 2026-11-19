@@ -258,21 +258,64 @@ class LowBandGrid:
 # 数据源 1：预计算 npz（校准帧）
 # ------------------------------------------------------------------
 
+def _shift_fill(a, d_row, d_col, fill):
+    """b[i, j] = a[i + d_row, j + d_col]（越界取 fill）。"""
+    b = np.full(a.shape, fill, dtype=a.dtype)
+    H, W = a.shape
+    i0, i1 = max(0, -d_row), min(H, H - d_row)
+    j0, j1 = max(0, -d_col), min(W, W - d_col)
+    if i1 > i0 and j1 > j0:
+        b[i0:i1, j0:j1] = a[i0 + d_row:i1 + d_row,
+                            j0 + d_col:j1 + d_col]
+    return b
+
+
 def _grid_from_npz(path, proj):
     side = Path(str(path) + ".json")
     if not side.exists():
         side = Path(path).with_suffix(".json")
     meta = json.loads(side.read_text(encoding="utf-8"))
     z = np.load(path)
+    band = z["band"].astype(np.float64)
+    tot = z["tot"].astype(np.float64)
+    gnd = z["gnd"].astype(np.float64)
+    band_c3 = (z["band_c3"].astype(np.float64)
+               if "band_c3" in z.files else None)
+    maxh3 = z["maxh"] if "maxh" in z.files else None
+    dtm3 = z["dtm"] if "dtm" in z.files else None
+    # 锚点对齐（v6.51）：边车带建格中心 lat0/lon0 时，若与本次
+    # 渲染帧心不一致，整格按米偏移平移——否则低带特征会随帧心
+    # 漂移（QE 按地名出图时帧心被地理编码挪走约 75 m，v6.50 前
+    # 的 QE 低带数据整体平移，深绿命中被拖低一半，2026-11-18
+    # 冠层覆盖核对时发现）。
+    if "lat0" in meta and "lon0" in meta:
+        de = (float(meta["lon0"]) - proj.lon0) * proj.kx
+        dn = (float(meta["lat0"]) - proj.lat0) * proj.ky
+        if abs(de) > 1.0 or abs(dn) > 1.0:
+            r1 = (int(round(dn)), int(round(-de)))
+            band = _shift_fill(band, *r1, 0.0)
+            tot = _shift_fill(tot, *r1, 0.0)
+            gnd = _shift_fill(gnd, *r1, 0.0)
+            if band_c3 is not None:
+                band_c3 = _shift_fill(band_c3, *r1, 0.0)
+            st = float(meta.get("d_step", 3.0))
+            r3 = (int(round(dn / st)), int(round(-de / st)))
+            if maxh3 is not None:
+                maxh3 = _shift_fill(maxh3, *r3, -9999.0)
+            if dtm3 is not None:
+                dtm3 = _shift_fill(
+                    dtm3, *r3, float(np.median(dtm3)))
+            print(f"  低带格锚点对齐：建格中心 "
+                  f"({meta['lat0']}, {meta['lon0']}) 与帧心差 "
+                  f"({de:+.0f}, {dn:+.0f}) m，已平移校正")
+    else:
+        print("  低带格锚点对齐：边车无 lat0/lon0 建格中心，"
+              "按帧心解释——若建格中心与帧心不一致将整体漂移，"
+              "请为该 npz 补写边车锚点")
     return LowBandGrid(
         proj.lat0, proj.lon0, proj.kx, proj.ky, proj._cos, proj._sin,
-        band=z["band"].astype(np.float64),
-        tot=z["tot"].astype(np.float64),
-        gnd=z["gnd"].astype(np.float64),
-        band_c3=(z["band_c3"].astype(np.float64)
-                 if "band_c3" in z.files else None),
-        maxh3=z["maxh"] if "maxh" in z.files else None,
-        dtm3=z["dtm"] if "dtm" in z.files else None,
+        band=band, tot=tot, gnd=gnd, band_c3=band_c3,
+        maxh3=maxh3, dtm3=dtm3,
         g_half=meta.get("g_half", 615.0),
         d_half=meta.get("d_half", 645.0),
         d_step=meta.get("d_step", 3.0),

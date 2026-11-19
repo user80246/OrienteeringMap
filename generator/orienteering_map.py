@@ -5066,6 +5066,8 @@ def main():
     # 未过门者只立项。非 HRDEM 区整体跳过。
     bench_cands = []
     _bench_all = []
+    _demoted_planes = []  # 影像第二证人否决的平面（转实勘项）
+    _ortho = None
     platform_edges = []
     _step_drawn, _step_weak = [], []
     if elev_source == "hrdem":
@@ -5116,6 +5118,32 @@ def main():
                       f"（只立项）；陡径判台阶落图 "
                       f"{len(_step_drawn)} 段、仅立项 "
                       f"{len(_step_weak)} 段")
+                # 影像双源核证（v6.51，实验裁决接入）：台面
+                # 候选打影像铺装度置信标记（只进实勘包证据
+                # 链，不作落图门——影像边缘信号无效、内部
+                # 铺装度可分，见 ortho 实验报告）；平面验收
+                # 的第二证人在下方平面块内执行。
+                _ortho = None
+                try:
+                    from ortho_imagery import OrthoImagery
+                    _ortho = OrthoImagery(proj, half_w, half_h)
+                    if _ortho is not None and _ortho.ok:
+                        _tagged = 0
+                        for _bc in bench_cands:
+                            _pf = _ortho.paved_fraction(
+                                _bc["poly"])
+                            if _pf is not None:
+                                _bc["evidence"] += (
+                                    f"；影像核证：铺装度 "
+                                    f"{_pf:.2f}（Esri 正射影像，"
+                                    f"高=偏人工铺装台面、低=偏"
+                                    f"自然缓坡，仅置信参考）")
+                                _tagged += 1
+                        print(f"  影像：台面候选置信标记 "
+                              f"{_tagged}/{len(bench_cands)} 处")
+                except Exception as _oe:
+                    print(f"  影像：接入跳过（{_oe}）")
+                    _ortho = None
                 # 平面吸收则（v6.48 合并批次，Lijian
                 # 2026-11-18 红线批注「红线都是不必要的
                 # 路」）：DTM 大平面若落在建成语境（面内
@@ -5292,11 +5320,45 @@ def main():
                                     _merged)
                                 if 250.0 <= _q.buffer(-4.5).area
                                 <= 60000.0]
+                    # 影像第二证人（v6.51，实验裁决：真广场
+                    # 影像铺装 0.69 vs 草坪/林地对照 0.00）：
+                    # 接受面影像铺装度 ≥0.50 证据升级；
+                    # <0.20 的 DTM 与影像双源冲突——不落
+                    # 图，转实勘项（双源一致才落图的口径）；
+                    # 中间带维持 DTM 判定并记录分数。影像
+                    # 不可用时整段跳过、口径不变。
+                    _plane_notes = {}
+                    if _acc and _ortho is not None and _ortho.ok:
+                        _kept_acc = []
+                        for _pp in _acc:
+                            _pf = _ortho.paved_fraction(_pp)
+                            if _pf is None:
+                                _kept_acc.append(_pp)
+                            elif _pf >= 0.50:
+                                _plane_notes[id(_pp)] = (
+                                    f"；影像核证铺装度 "
+                                    f"{_pf:.2f}（双源一致）")
+                                _kept_acc.append(_pp)
+                            elif _pf < 0.20:
+                                _demoted_planes.append(
+                                    (_pp, _pf))
+                            else:
+                                _plane_notes[id(_pp)] = (
+                                    f"；影像铺装度 {_pf:.2f}"
+                                    f"（中间带，维持 DTM 判定）")
+                                _kept_acc.append(_pp)
+                        if _demoted_planes:
+                            print(f"  影像：平面第二证人否决 "
+                                  f"{len(_demoted_planes)} 面"
+                                  f"（铺装度 <0.20，转实勘项）")
+                        _acc = _kept_acc
                     for _pp in _acc:
                         areas.append(("paved", _pp))
                         org_meta["area_meta"].append({
                             "evidence": "建成平面（DTM 平坦面"
-                                        "＋建成邻接，停车场画法）",
+                                        "＋建成邻接，停车场画法）"
+                                        + _plane_notes.get(
+                                            id(_pp), ""),
                             "confidence": "medium",
                             "key": "built_plane"})
                         _planes_drawn += 1
@@ -6433,6 +6495,30 @@ def main():
             if _cor_n:
                 print(f"  核勘接线：电力线走廊疑问项 {_cor_n} 条"
                       "（清理带待核，只立项不落图，v6.40）")
+        # 影像否决平面转实勘（v6.51）：DTM 判为建成平面但
+        # 影像铺装度 <0.20——双源冲突，桌面不裁决，实勘确认
+        # 地面材质后决定画铺装面还是恢复真实地表。
+        for _dpoly, _dpf in _demoted_planes:
+            _dc = _dpoly.representative_point()
+            _dlat, _dlon = proj.inverse(_dc.x, _dc.y)
+            _s_items.append({
+                "type": "平面候选影像未证（待实勘）",
+                "lat": round(_dlat, 5), "lon": round(_dlon, 5),
+                "grade": "DTM 平坦面＋建成邻接曾判铺装平面，"
+                         "影像未证，未绘制",
+                "area_m2": round(_dpoly.area),
+                "confidence": "low", "priority": "普通",
+                "evidence": f"DTM 平面候选（面积 "
+                            f"{_dpoly.area:.0f} m²），Esri 正射"
+                            f"影像铺装度仅 {_dpf:.2f}（<0.20）"
+                            f"——双源冲突",
+                "reason": "请实勘确认地面材质：确为铺装则在"
+                          "编辑器补绘铺装面；为草坪/裸土则维持"
+                          "现状地表绘制",
+            })
+        if _demoted_planes:
+            print(f"  核勘接线：影像否决平面立项 "
+                  f"{len(_demoted_planes)} 条（v6.51）")
         # 推断台阶立项（v6.47）：过门落图者与未过门仅立项
         # 者都进清单——落图是 DTM 坡度推断、非实测，实勘
         # 确认台阶存在与级数后定稿。
