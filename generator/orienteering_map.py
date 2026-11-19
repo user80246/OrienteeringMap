@@ -3107,7 +3107,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
              north_spacing=None, contour_pack=None, road_levels=None,
              labels=(), road_widths=None, banks=(), road_plans=None,
              landforms=(), unidentified_rings=(), forbidden_roads=(),
-             body_only=False):
+             platform_edges=(), body_only=False):
     has_course = course is not None
     start, controls, finish = course if has_course else (None, [], None)
     pal = PALETTES[style]
@@ -3891,6 +3891,13 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
         _draw_cliff(ax, _bk, mm, main_lw=_lw(0.2),
                     teeth_lw=_lw(0.12), teeth_step=0.5 * sf,
                     teeth_len=0.6, color=C_CONTOUR)
+    # 平台边线（v6.50）：铺装系统内层级台地的轮廓——黑
+    # 细线压在铺装面上，表示台阶分级（喷泉南台地口径）。
+    for _pe in platform_edges:
+        if len(_pe) >= 2:
+            _pxs, _pys = zip(*_pe)
+            ax.plot(_pxs, _pys, color="black", lw=_lw(0.13),
+                    zorder=5.6, solid_capstyle="round")
     # 地貌符号上图（v6.38，Lijian 2026-11-16「地貌增加」）：
     # 高程全周判读达标的小丘/凹地画正式符号——小丘 ISOM
     # 111 棕色实心点、凹地 ISOM 114 棕色 V 形。未达标的
@@ -5058,6 +5065,8 @@ def main():
     # prepare_roads 之前，成段合并与定级按真台阶走），
     # 未过门者只立项。非 HRDEM 区整体跳过。
     bench_cands = []
+    _bench_all = []
+    platform_edges = []
     _step_drawn, _step_weak = [], []
     if elev_source == "hrdem":
         try:
@@ -5066,6 +5075,7 @@ def main():
             if _fine2 is not None:
                 bench_cands = _gen.extract_bench_candidates(
                     *_fine2)
+                _bench_all = list(bench_cands)
                 # 台面立项收紧（v6.48 合并批次）：与铺装面/
                 # 道路（3 m 缓冲）重叠 ≥50% 的台面多为路肩/
                 # 铺装边缘，不是待勘台地——剔除（QE 首版
@@ -5120,6 +5130,11 @@ def main():
                                     if k == "paved"]) \
                         if any(k == "paved" for k, _ in areas) \
                         else None
+                    # 吸收前路网快照：环内绿岛按完整路网找
+                    # 环——v6.50 融合把环路吸收进平面后，现
+                    # 行 roads 里环已消失、水滴岛随之丢失
+                    # （9→7 实测），绿岛判据改读此快照。
+                    _roads_pre = list(roads)
                     _planes_drawn, _absorbed = 0, 0
                     # v6.49 停车场画法通则：平面提取下调至
                     # 300 m²（喷泉花园逐级小平台）；密度门
@@ -5185,6 +5200,87 @@ def main():
                             continue
                         _acc.append(_pp)
                     if _acc:
+                        # 平面融合（v6.50，Lijian 2026-11-18
+                        # 19:02 红圈：「红圈位置应该和广场融
+                        # 合」）：接受面只是铺装系统的平坦核，
+                        # 系统边缘的路缘、环路内衬、被平面与
+                        # 道路夹住的开阔地条带仍是黄/白，与广
+                        # 场割裂。融合口径：以接受面外扩 10 m
+                        # 为系统包络，非铺装面（开阔/公园/植
+                        # 被/沙/裸岩，≤2 ha）若 ≥75% 落在包络
+                        # 内且贴硬网络（原生铺装/建筑/任一道路
+                        # 4 m 带），其包络内部分并入平面——
+                        # 广场与环路、路缘一次成面。
+                        try:
+                            _env = _uu(_acc).buffer(10.0)
+                            _hard = list(buildings)
+                            if _paved_u is not None:
+                                _hard.append(_paved_u)
+                            _hard += [LineString(_cs).buffer(4.0)
+                                      for (_h, _cs) in roads
+                                      if len(_cs) >= 2]
+                            _hard_u = _uu(_hard) if _hard else None
+                            if _hard_u is not None:
+                                _fuse = []
+                                # 贴面门：夹缝面必须贴接受面
+                                # （≤2 m）——环内绿岛的底面隔着
+                                # 环路（≈6 m）不许被融合吞掉
+                                # （v6.50 首跑绿岛 9→7 的教训）。
+                                _acc_near = _uu(_acc).buffer(2.0)
+                                for _k, _p in areas:
+                                    if _k not in (
+                                            "open", "park",
+                                            "forest", "veg_slow",
+                                            "veg_walk", "veg_fight",
+                                            "sand", "bare_rock") \
+                                            or _p.area > 20000.0:
+                                        continue
+                                    _in = _p.intersection(_env)
+                                    if _in.area >= 0.75 * _p.area \
+                                            and _p.intersects(
+                                                _hard_u) \
+                                            and _p.intersects(
+                                                _acc_near):
+                                        for _q in \
+                                                _gen._polygonal_parts(
+                                                    _in):
+                                            if _q.area >= 100.0:
+                                                _fuse.append(_q)
+                                if _fuse:
+                                    _acc = _acc + _fuse
+                                    print(f"  综合：平面融合 "
+                                          f"{len(_fuse)} 片夹缝"
+                                          "面并入广场系统"
+                                          "（v6.50）")
+                            # 路带并入：两端都落在系统包络内、
+                            # 且贴接受面的路段，其路带（中心
+                            # 线外扩 4 m）并入平面——环路与沿
+                            # 广场边走的路不再以独立带压在广
+                            # 场边上，吸收段随即按新平面全覆盖
+                            # 取消（同红圈口径）。两端在包络外
+                            # 的穿越路不并入。
+                            _strips = []
+                            _acc_u = _uu(_acc)
+                            for (_h, _cs) in roads:
+                                if len(_cs) < 2:
+                                    continue
+                                _ls = LineString(_cs)
+                                if _env.covers(
+                                        Point(_ls.coords[0])) \
+                                        and _env.covers(
+                                            Point(
+                                                _ls.coords[-1])) \
+                                        and _ls.intersects(
+                                            _acc_u.buffer(3.0)):
+                                    _strips.append(
+                                        _ls.buffer(4.0))
+                            if _strips:
+                                _acc.append(_uu(_strips))
+                                print(f"  综合：平面融合 "
+                                      f"{len(_strips)} 段路带"
+                                      "并入广场系统（v6.50）")
+                        except Exception as _e:
+                            print(f"  综合：平面融合跳过（{_e}）")
                         _merged = _uu(
                             [_p.buffer(4.5) for _p in _acc])
                         # 合并后单面 >6 ha 必为蔓延伪影（真铺
@@ -5205,10 +5301,22 @@ def main():
                             "key": "built_plane"})
                         _planes_drawn += 1
                         _nr, _nm = [], []
+                        # 吸收类：步行类＋台阶恒吸收（广场内
+                        # 台阶是广场的级差、不是独立线，v6.50
+                        # 红圈口径）；车行类仅对 ≥5000 m² 的
+                        # 真铺装系统吸收（环路/场内道与广场
+                        # 成面），小街面不吞城市街道——穿越
+                        # 保护（长段两端在外）对所有类不变。
+                        _abs_cls = ("footway", "path", "service",
+                                    "pedestrian", "steps")
+                        if _pp.area >= 5000.0:
+                            _abs_cls = _abs_cls + (
+                                "residential", "unclassified",
+                                "living_street", "cycleway",
+                                "track")
                         for (_hw, _cs), _m in zip(
                                 roads, org_meta["road_meta"]):
-                            if _hw in ("footway", "path",
-                                       "service", "pedestrian"):
+                            if _hw in _abs_cls:
                                 _ls = LineString(_cs)
                                 # 穿越保护：长段且两端伸出面
                                 # 外者是穿越干道，不吸收；闭
@@ -5257,11 +5365,11 @@ def main():
                         _faces = [
                             _f for _f in _pz(
                                 [LineString(_cs)
-                                 for (_hw, _cs) in roads
+                                 for (_hw, _cs) in _roads_pre
                                  if _hw in _vset
                                  and len(_cs) >= 2])
                             if 150.0 <= _f.area <= 4000.0]
-                        for (_hw, _cs) in roads:
+                        for (_hw, _cs) in _roads_pre:
                             if _hw in _vset and len(_cs) >= 4 \
                                     and _cs[0] == _cs[-1]:
                                 _cf = _Pg(_cs)
@@ -5299,6 +5407,145 @@ def main():
                                   "v6.49）")
                     except Exception as _e:
                         print(f"  综合：环内绿岛跳过（{_e}）")
+                    # 长椅簇台地＋观景台地（v6.50，圈 1/2/3
+                    # 对照，Lijian 2026-11-18 19:00：「有几个
+                    # 圆形地貌是放长椅的」）：成图把成簇长椅
+                    # 坐落的圆形台地画成铺装圆盘（雕塑台地、
+                    # 入口长椅台地），我们此前全缺——OSM 只
+                    # 有长椅点、没有台地面数据，台地须由长椅
+                    # 簇＋路网形态推断。口径：①单椅不上图
+                    # （2026-11-16 裁定不变）；②≥2 椅成簇
+                    # （间距 ≤8 m）且簇心贴路（≤12 m）→ 簇
+                    # 凸包外扩 3 m 为铺装台地（过小者取 r=4 m
+                    # 圆盘）；③landmark（雕塑/纪念物）15 m
+                    # 内有长椅且 8 m 内有路 → 以地标为心
+                    # r=5 m 圆盘（观景台地）。以 paved 追加、
+                    # meta 同步（防公园让位截断，同平面口径）。
+                    try:
+                        from shapely.geometry import (
+                            MultiPoint as _MPt)
+                        from collections import Counter as _Ctr
+                        _bpts = [(x, y) for (x, y, _k)
+                                 in points if _k == "bench"]
+                        _par = list(range(len(_bpts)))
+
+                        def _find(_i):
+                            while _par[_i] != _i:
+                                _par[_i] = _par[_par[_i]]
+                                _i = _par[_i]
+                            return _i
+
+                        for _i in range(len(_bpts)):
+                            for _j in range(_i + 1, len(_bpts)):
+                                _dx = _bpts[_i][0] - _bpts[_j][0]
+                                _dy = _bpts[_i][1] - _bpts[_j][1]
+                                if _dx * _dx + _dy * _dy <= 64.0:
+                                    _ri, _rj = _find(_i), _find(_j)
+                                    if _ri != _rj:
+                                        _par[_ri] = _rj
+                        _clusters = {}
+                        for _i, _bp2 in enumerate(_bpts):
+                            _clusters.setdefault(
+                                _find(_i), []).append(_bp2)
+                        _plin = [LineString(_cs)
+                                 for (_h, _cs) in roads
+                                 if _h in ("footway", "path",
+                                           "cycleway", "steps",
+                                           "pedestrian")
+                                 and len(_cs) >= 2]
+                        _pu2 = _uu(_plin) if _plin else None
+                        _pads = []
+                        for _cl in _clusters.values():
+                            if len(_cl) < 2:
+                                continue
+                            _cx = sum(p[0] for p in _cl) / len(_cl)
+                            _cy = sum(p[1] for p in _cl) / len(_cl)
+                            if _pu2 is not None and _pu2.distance(
+                                    Point(_cx, _cy)) > 12.0:
+                                continue
+                            _pad = _MPt(_cl).convex_hull.buffer(3.0)
+                            if _pad.area < 50.0:
+                                _pad = Point(_cx, _cy).buffer(4.0)
+                            _pads.append(_pad)
+                        # 观景台地口径（v6.50 实测修正）：
+                        # 路网死端判据在 OSM 分段下不稳（支路
+                        # 末端常与他线共点）——改 landmark 本
+                        # 人口径：地标 15 m 内有长椅且 8 m 内
+                        # 有路 → 以地标为心 r=5 m 圆盘。QE
+                        # 全幅实测仅「Love in the Rain」一处
+                        # 命中，其余雕塑（无椅/离路）不误报。
+                        for (x, y, _k) in points:
+                            if _k != "landmark":
+                                continue
+                            _nb = any(
+                                (x - _bx) ** 2 + (y - _by) ** 2
+                                <= 225.0 for (_bx, _by) in _bpts)
+                            if _nb and (_pu2 is None
+                                        or _pu2.distance(
+                                            Point(x, y)) <= 8.0):
+                                _pads.append(
+                                    Point(x, y).buffer(5.0))
+                        _n_pad = 0
+                        for _pd in _pads:
+                            for _q in _gen._polygonal_parts(_pd):
+                                areas.append(("paved", _q))
+                                org_meta["area_meta"].append({
+                                    "evidence": "长椅簇/观景台地"
+                                                "（长椅点簇＋路网"
+                                                "死端推断）",
+                                    "confidence": "medium",
+                                    "key": "bench_terrace"})
+                                _n_pad += 1
+                        if _n_pad:
+                            print(f"  综合：长椅台地落图 "
+                                  f"{_n_pad} 处（长椅簇/观景"
+                                  "台地推断，v6.50）")
+                    except Exception as _e:
+                        print(f"  综合：长椅台地跳过（{_e}）")
+                    # 有台阶的平台（v6.50，Lijian 2026-11-18
+                    # 19:05 红圈：喷泉南台地「是有台阶的平
+                    # 台」）：台面候选落在已落图铺装平面内
+                    # 的，是广场系统的层级台地（设计地物），
+                    # 其轮廓画为平台边线（黑细线）——台阶的
+                    # 存在由此上图。平面之外的候选仍只立项
+                    # （「台面先不落图」裁定限野外推断台地，
+                    # 不变）。候选取收紧前全集（收紧剔掉的
+                    # 「铺装边缘」正是这类设计台地）。
+                    try:
+                        _pl = [_p for _k, _p in areas
+                               if _k == "paved"]
+                        if _pl and _bench_all:
+                            _pl_u = _uu(_pl)
+                            for _bc in _bench_all:
+                                _bp = _bc["poly"]
+                                if not (60.0 <= _bc["area"]
+                                        <= 2000.0):
+                                    continue
+                                if _bc["area"] >= 0.8 * _pl_u.area:
+                                    continue
+                                if _bp.intersection(
+                                        _pl_u).area >= \
+                                        0.6 * _bc["area"]:
+                                    # 候选多边形是 2 m 栅格
+                                    # 轮廓，直接画是台阶锯齿
+                                    # 线——先过平滑口径
+                                    # （generalisation 的面平
+                                    # 滑：抽稀＋Chaikin＋漂移
+                                    # 守卫）再取外环。
+                                    for _q in \
+                                            _gen._polygonal_parts(
+                                                _gen._smooth_one_poly(
+                                                    _bp, 1.0, 2.0)):
+                                        platform_edges.append(
+                                            list(_q.exterior
+                                                 .coords))
+                            if platform_edges:
+                                print(f"  综合：台阶平台边线 "
+                                      f"{len(platform_edges)} 处"
+                                      "（平面内台面落图，"
+                                      "v6.50）")
+                    except Exception as _e:
+                        print(f"  综合：台阶平台跳过（{_e}）")
         except Exception as _e:
             print(f"  综合：台面/台阶推断跳过（{_e}）")
 
@@ -6029,7 +6276,8 @@ def main():
              body_only=args.body_only,
              labels=org_meta.get("labels", ()) if os.environ.get("ORIMAP_LABELS") else (),
              unidentified_rings=org_meta.get("unidentified_rings", ()),
-             forbidden_roads=forbidden_roads)
+             forbidden_roads=forbidden_roads,
+             platform_edges=platform_edges)
 
     # 核勘清单 + 地图级质检（v6.19，与综合阶段配套）：只记录、
     # 只报告，不改变图面、不拦截出图。底图与带路线任务都产出。
