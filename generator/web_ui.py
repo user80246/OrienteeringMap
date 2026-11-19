@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-定向越野地图生成器 · 本地网页界面 v6.51
+定向越野地图生成器 · 本地网页界面 v6.53
 布局：左侧 MapLibre 互动地图（选制图范围），右侧参数面板。
 运行：python web_ui.py  然后浏览器打开 http://127.0.0.1:18765
 只监听本机，不对外开放。地图瓦片与数据均为全球服务，本软件全球可用。
@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-PORT = 31917
+PORT = 32317
 
 PAGE = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -164,9 +164,9 @@ PAGE = """<!DOCTYPE html>
     <circle cx="78" cy="31.5" r="1.8" fill="#1a1a1a"/>
     <line x1="5" y1="86" x2="78" y2="92" stroke="#7A4E22" stroke-width="4" stroke-linecap="round"/>
   </svg>
-  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.51 新版</span></h1>
-  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.51</p>
-  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.51 改进（低带锚点修复＋卫星影像双源接入）</b>：①<b>低带数据锚点修复</b>：预计算点云低带格此前按「建格中心」存、按「出图中心」读——用地名搜索出图时 QE 曾整体错位 74 m，压低了深绿判定；现加载时自动按锚点平移对齐，QE 深绿命中由 24.7% 恢复到 52.3%（同帧对照），KEW 不受影响；②<b>平面第二证人</b>：生成时自动拼接 Esri 正射影像核对 DTM 平面——铺装度 ≥0.5 双源一致才确认，&lt;0.20 否决转实勘项（QE 否决 2 面、KEW 1 面，都是影像里实为草坪的平坦面）；③<b>台面置信标记</b>：台面候选的实勘条目带上影像铺装度（QE 98 处、KEW 105 处全标记），实勘时先看分数心里有数。此前 v6.50（长椅台地/广场融合/台阶平台/成图路宽）全部保留。</p>
+  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.53 新版</span></h1>
+  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.53</p>
+  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.53 改进（QE 临摹二轮：广场折线/道路细节/平面融合）</b>：①<b>崖线收敛</b>：OSM 直标崖线此前按「不可通过崖」规范满宽绘制（0.50 mm 黑梳），在广场/花园边压成一排黑折线——改按可通过崖口径（主线 0.30 mm、疏齿），成图同位同形但克制；②<b>平面轮廓平滑</b>：DTM 平面（广场/停车场系统）落图前统一平滑轮廓（漂移上限 3 m），栅格锯齿不再描成黑色细折线，平面与道路交界干净；③<b>未铺装步道改线符号</b>：土路/碎石路（surface=dirt/gravel 等）按 ISSprOM 505 画 0.35 mm 黑实线，不再与铺装路同样成带——铺装带/土路线/虚线小径三档可辨；④小花坛（&lt;60 m²）按种植岛画（橄榄底＋黑硬边），不再糊成紫斑。含 v6.52 全部内容（道路成图口径、花园画法、陡岸密植、低带随包自动启用）。此前 v6.50（长椅台地/广场融合/台阶平台/成图路宽）全部保留。</p>
 </header>
 <main>
   <div id="mapWrap">
@@ -1457,7 +1457,7 @@ if __name__ == "__main__":
         raise SystemExit(1)
     url = f"http://127.0.0.1:{port}"
     print("=" * 52)
-    print(f"定向地图生成器 v6.51 已启动：{url}")
+    print(f"定向地图生成器 v6.53 已启动：{url}")
     print("看到上面这行 v6.44 字样，说明运行的是新版程序。")
     print("（左侧是地图、右侧是参数面板，才是本程序的界面）")
     try:

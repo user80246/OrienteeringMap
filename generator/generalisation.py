@@ -1153,6 +1153,18 @@ def _classify_one_road(meta, style):
                 # 未铺装主步道同样成带（505 黑棕带，成图
                 # 口径）；只有 indistinct 小径走 507 线。
                 rec["symbol"] = "505"
+        if rec["symbol"] == "505" and not is_vehicle_hw \
+                and scls == "unpaved":
+            # v6.53（QE 临摹二轮，Lijian 2026-11-19「道
+            # 路的细节一点没改」）：未铺装步道（dirt/
+            # gravel/compacted 等）按 ISSprOM 505 **线符
+            # 号**绘制（0.35 mm 黑实线），不做黑棕带——
+            # v6.44 R6 的 as_line 通道一直在，但 render
+            # 字段从无人赋值、通道恒关，v6.49 又把未铺
+            # 装主步道改成带，公园土路与铺装路在图上再
+            # 无区别。铺装步道仍走 501 带、车行慢行道
+            # （track 等）仍成带，不动。
+            rec["render"] = "line"
         if rec["symbol"] in ("501", "505") \
                 and rec["width_m"] is None:
             rec["width_m"] = _PATH_DEFAULT_W.get(hw, 2.0)

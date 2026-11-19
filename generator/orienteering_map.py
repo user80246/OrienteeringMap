@@ -161,7 +161,7 @@ PALETTES = {
                "veg_fight": "#3DFF17", "bare_rock": "#BFBFBF",
                "under_slow": "#FFFFFF", "under_fight": "#C2FFBA",
                "scree": "#DCDCDC", "orchard": "#F2F7E4", "marsh": "#D9ECEA",
-               "park": "#FFBB36", "sand": "#EAD27E", "track": "#D9B98A", "water": "#00FFFF",
+               "park": "#FFBB36", "garden": "#9EBA00", "pitch_grass": "#FFBB36", "sand": "#EAD27E", "track": "#D9B98A", "water": "#00FFFF",
                "building": "#7F7F7F", "road_fill": "#E8A774",
                "paved": "#F2C9AA", "residential": "#9EBA00",
                "campus": "#F2C9AA", "flowerbed": "#A659C0",
@@ -173,7 +173,7 @@ PALETTES = {
                "veg_fight": "#3DFF17", "bare_rock": "#BFBFBF",
                "under_slow": "#FFFFFF", "under_fight": "#C2FFBA",
                "scree": "#DCDCDC", "orchard": "#F2F7E4", "marsh": "#D9ECEA",
-               "park": "#FFBB36", "sand": "#EAD27E", "track": "#D9B98A", "water": "#00FFFF",
+               "park": "#FFBB36", "garden": "#9EBA00", "pitch_grass": "#7C9C1A", "sand": "#EAD27E", "track": "#D9B98A", "water": "#00FFFF",
                "building": "#7F7F7F", "road_fill": "#E8A774",
                "paved": "#F2C9AA", "residential": "#9EBA00",
                "campus": "#F2C9AA", "flowerbed": "#A659C0",
@@ -1371,7 +1371,12 @@ def classify_area(tags):
         return "open"
     if lu in ("orchard", "vineyard"):
         return "orchard"
-    if le in ("park", "common", "garden") or lu in ("recreation_ground", "cemetery"):
+    if le == "garden":
+        # 花园独立成类（v6.52 临摹修复）：旧版与 park 混同
+        # 平涂 401 黄；成图口径为橄榄绿种植面＋紫格床芯
+        # （见 draw_map 的 garden 分支）。
+        return "garden"
+    if le in ("park", "common") or lu in ("recreation_ground", "cemetery"):
         return "park"
     if le == "track":
         # 跑道关系面（v6.39 §三）：multipolygon 的内外环经
@@ -1409,7 +1414,11 @@ def classify_area(tags):
                      "woodchips", "dirt", "earth", "ground",
                      "mud", "unpaved"):
             return "scree"
-        return "open"
+        # 草地球场独立成类（v6.52 临摹修复，QE 成图实证）：
+        # GVOC 口径草坪球场（保龄球绿地/推杆果岭）画橄榄绿
+        # #9ABA00 而非 401 黄；forest 调色板把 pitch_grass
+        # 仍映射黄（林地口径不变），仅 sprint 生效。
+        return "pitch_grass"
     if lu == "residential":
         # 住宅用地独立成类（v6.33，Grousewoods 盲考）：短距离
         # 式样下是禁入私有地（ISSprOM 520），不能与可通行的
@@ -3190,6 +3199,28 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
         areas, 4 * half_w * half_h,
         frame_poly=Polygon([(-half_w, -half_h), (half_w, -half_h),
                             (half_w, half_h), (-half_w, half_h)]))
+    # v6.52 临摹修复（QE 采石池实证）：沼泽面不得压盖开阔
+    # 水面——OSM 湿地多边形常把池塘一并圈入，marsh 填充与
+    # 横纹按原面绘制会横切水面（成图口径：水面完整、沼泽
+    # 只在岸外）。绘制前把 marsh 面对水面并集作差。
+    if _water_union is not None:
+        _areas_fixed = []
+        for _k, _p in areas:
+            if _k == "marsh":
+                try:
+                    _p = _p.difference(_water_union)
+                    if not _p.is_valid:
+                        _p = _p.buffer(0)
+                except Exception:
+                    pass
+                if hasattr(_p, "geoms"):
+                    _p = MultiPolygon(
+                        [q for q in _p.geoms
+                         if q.geom_type == "Polygon"])
+                if _p.is_empty:
+                    continue
+            _areas_fixed.append((_k, _p))
+        areas = _areas_fixed
     # 冠层植被背景层（HRDEM DSM−DTM 推算的林相分级）：只作底子，
     # OSM 已测绘的植被/土地面画在它上面、以 OSM 为准。
     # v6.41：填充走 _fill_patch 复合路径保孔——带孔的矩阵面
@@ -3307,6 +3338,42 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     edgecolor=C_COURSE,
                                     lw=_lw(0.18),
                                     zorder=1.01))
+                            elif kind == "garden":
+                                # 花园（v6.52 临摹修复，QE 大
+                                # 采石花园实证）：成图口径＝橄
+                                # 榄绿种植面打底＋内缩床芯紫格
+                                # 网（格网画法同 flowerbed 的
+                                # 斜纹交叉，单层 xx 纹）；旧版
+                                # garden 混入 park 平涂 401
+                                # 黄，与成图整面错位。内缩 6 m
+                                # 近似床芯；水面/园路后画覆盖，
+                                # 格网不压水、不压路；内缩后
+                                # <150 m² 的小花园只打底。
+                                ax.add_patch(_fill_patch(
+                                    _rp, pal["garden"],
+                                    0.4 if _under else 1))
+                                try:
+                                    _core = _rp.buffer(-12.0)
+                                except Exception:
+                                    _core = None
+                                if _core is not None \
+                                        and not _core.is_empty:
+                                    _cores = list(_core.geoms) \
+                                        if hasattr(_core, "geoms") \
+                                        else [_core]
+                                    for _cp in _cores:
+                                        if _cp.geom_type != "Polygon" \
+                                                or _cp.area < 150:
+                                            continue
+                                        for _hh in ("///", chr(92) * 3):
+                                            ax.add_patch(MplPolygon(
+                                                np.asarray(
+                                                    _cp.exterior.coords),
+                                                closed=True,
+                                                facecolor="none",
+                                                edgecolor=pal["flowerbed"],
+                                                lw=_lw(0.12), hatch=_hh,
+                                                zorder=1))
                             elif kind == "flowerbed":
                                 # 花坛（v6.44，QE 红圈 R5）：
                                 # 成图口径为紫格网禁入面——无
@@ -3315,15 +3382,30 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                 # 法），黑硬边由链后既有代码
                                 # 补画。旧口径实心紫填读作普
                                 # 通禁区斑块、坛形丢失。
-                                for _hh in ("///", "\\\\\\"):
-                                    ax.add_patch(MplPolygon(
-                                        np.asarray(
-                                            _rp.exterior.coords),
-                                        closed=True,
-                                        facecolor="none",
-                                        edgecolor=pal["flowerbed"],
-                                        lw=_lw(0.12), hatch=_hh,
-                                        zorder=0.4 if _under else 1))
+                                # v6.53：小花坛（<60 m²，广
+                                # 场花池级）格网在纸面糊成紫
+                                # 斑——成图按种植岛画：橄榄
+                                # 底＋黑硬边（边线由链后代码
+                                # 补），不打格网。
+                                if _rp.area < 60.0:
+                                    ax.add_patch(_fill_patch(
+                                        _rp, pal["garden"],
+                                        0.4 if _under else 1))
+                                else:
+                                    for _hh in ("///",
+                                                chr(92) * 3):
+                                        ax.add_patch(MplPolygon(
+                                            np.asarray(
+                                                _rp.exterior
+                                                .coords),
+                                            closed=True,
+                                            facecolor="none",
+                                            edgecolor=pal[
+                                                "flowerbed"],
+                                            lw=_lw(0.12),
+                                            hatch=_hh,
+                                            zorder=0.4 if _under
+                                            else 1))
                             elif kind == "storage_tank":
                                 # 储罐（v6.39 §八）：灰色轮廓，
                                 # 不填黑圆盘、不填色。
@@ -3336,12 +3418,21 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                             elif kind == "roof":
                                 # 屋顶/凉棚（v6.39 §八）：浅灰
                                 # 面 + 灰轮廓，不作建筑深色。
-                                ax.add_patch(MplPolygon(
-                                    np.asarray(_rp.exterior.coords),
-                                    closed=True, facecolor=pal[kind],
-                                    edgecolor="#808080",
-                                    lw=_lw(0.1),
-                                    zorder=0.4 if _under else 1))
+                                # v6.52 临摹修正：sprint 图面不
+                                # 绘——凉棚只是柱上盖顶、地面仍
+                                # 是广场，成图（GVOC QE）整类
+                                # 省略，浅灰条压在铺装面上只
+                                # 剩杂物感；forest 口径不变。
+                                if style != "sprint":
+                                    ax.add_patch(MplPolygon(
+                                        np.asarray(
+                                            _rp.exterior.coords),
+                                        closed=True,
+                                        facecolor=pal[kind],
+                                        edgecolor="#808080",
+                                        lw=_lw(0.1),
+                                        zorder=0.4 if _under
+                                        else 1))
                             else:
                                 # v6.41：默认实心填充同走复合
                                 # 路径保孔（areas 侧植被面带孔
@@ -3707,9 +3798,19 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                        "primary": 3.5, "secondary": 3.0,
                        "tertiary": 2.5, "residential": 2.0,
                        "unclassified": 2.0, "living_street": 1.9,
-                       "service": 1.5, "pedestrian": 1.6,
-                       "footway": 1.3, "path": 1.3,
-                       "cycleway": 1.3, "track": 1.5}
+                       "service": 1.5, "pedestrian": 1.2,
+                       "footway": 0.6, "path": 0.6,
+                       "cycleway": 0.8, "track": 1.5}
+    # v6.52 临摹复测（2026-11-18 夜，QE 成图扫描线实测，
+    # 比例尺杆标定 6.07 px/mm）：花园园路带宽 0.33–0.99
+    # mm、典型 0.5 mm，无 1.3 mm 级园路——v6.49 的
+    # 1.0–1.3 mm 系广场主带误记为园路（v6.50 已就
+    # ROAD_BAND_MIN 更正过同一误测，但本地板表漏改，
+    # max() 恒取 1.3，园路带宽从未真正降下来：用户
+    # 2026-11-18 22:57「道路特点一点都没体现」的主因
+    # 之一）。footway/path 地板改 0.6（与 ROAD_BAND_MIN
+    # 同口径），cycleway 0.8，pedestrian 1.2（广场主带
+    # 口径保留在 pedestrian/service 上）。
 
     def _band_geom(plan):
         """成带符号 → (总宽 pt, 填充宽 pt, 填充色)。总宽 =
@@ -3866,9 +3967,18 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     # 0.35 mm、齿 0.12 mm @0.5 mm CC；ISSprOM 主线
     # 0.50 mm、齿 0.18 mm @0.75 mm CC（均 × sf）。
     if style == "sprint":
-        _cliff_main, _cliff_tooth, _cliff_cc = 0.50, 0.18, 0.75
+        # v6.53（QE 临摹二轮，Lijian 2026-11-19「广场有
+        # 很多黑色细折线」）：ISSprOM 0.50 是**不可通过**
+        # 崖的规范值；OSM natural=cliff 不带可通过性，QE
+        # 成图采石场边/台地边一律按可通过崖的克制口径画
+        # （细线疏齿）。旧口径 0.50 主线＋0.6 齿在图上呈
+        # 「黑毛毛虫」，压过广场与花园——改主线 0.30、
+        # 齿 0.12 @0.60 CC、齿长 0.5。
+        _cliff_main, _cliff_tooth, _cliff_cc = 0.30, 0.12, 0.60
+        _cliff_tlen = 0.5
     else:
         _cliff_main, _cliff_tooth, _cliff_cc = 0.35, 0.12, 0.5
+        _cliff_tlen = 0.6
     for coords in cliffs:
         _segs = [coords]
         if _water_union is not None and len(coords) >= 2:
@@ -3884,7 +3994,8 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
         for _sg in _segs:
             _draw_cliff(ax, _sg, mm, main_lw=_lw(_cliff_main),
                         teeth_lw=_lw(_cliff_tooth),
-                        teeth_step=_cliff_cc * sf)
+                        teeth_step=_cliff_cc * sf,
+                        teeth_len=_cliff_tlen)
     # 土坎（ISOM 104，v6.36 S1）：DTM 候选坎顶线，主程序已按
     # DTM 梯度定向（行进方向右侧 = 下坡侧），棕色主线 + 齿。
     for _bk in banks:
@@ -4070,6 +4181,12 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
         ax.add_patch(Circle((_px, _py), 0.15 * sf * mm,
                             facecolor="black",
                             edgecolor="none", zorder=8))
+        # v6.52 临摹修正：sprint 图面不注峰名/高程文字——
+        # 城市公园的「山顶」只是园内高点，成图（GVOC QE）
+        # 不注 Little Mountain 与 127，两行文字压在广场上
+        # 只剩杂物；603 高程点圆点保留。forest 口径不变。
+        if style == "sprint":
+            _ele, _nm = "", ""
         if _ele:
             ax.text(_px + 1.1 * mm, _py, _ele, fontsize=5.5, va="center",
                     color="black", zorder=8)
@@ -4953,6 +5070,96 @@ def main():
                                   f"{_lg_stats['clumps']} 簇、"
                                   f"撤销 "
                                   f"{_lg_stats['dissolved']} 面")
+                # 陡岸密植通则（v6.52 临摹）：坡面连续冠层
+                # 面（≤406）至少 408——冠层记录与 areas 旧
+                # 层植被面同受此则（QE 停车场南缘带实证）。
+                if os.environ.get("ORIMAP_BANK_DEBUG"):
+                    for _k, _p in areas:
+                        _c = _p.centroid
+                        if -40 < _c.x < 200 and -260 < _c.y < -80:
+                            print(f"    [areas-box] ({_c.x:+.0f},"
+                                  f"{_c.y:+.0f}) kind={_k} "
+                                  f"area={_p.area:.0f}")
+                    for _r in canopy_records:
+                        _c = _r["poly"].centroid
+                        if -40 < _c.x < 200 and -260 < _c.y < -80:
+                            print(f"    [canopy-box] ({_c.x:+.0f},"
+                                  f"{_c.y:+.0f}) "
+                                  f"kind={_r['kind']} "
+                                  f"area={_r['poly'].area:.0f}")
+                _bk = _lbm.apply_bank_rule(canopy_records,
+                                           _lb_grid)
+                if style == "sprint":
+                    _veg_kinds_bk = ("forest", "veg_slow",
+                                     "veg_walk", "veg_fight")
+                    _bk_rec = [{"kind": _k, "poly": _p,
+                                "evidence": ""}
+                               for _k, _p in areas
+                               if _k in _veg_kinds_bk]
+                    _bk2 = _lbm.apply_bank_rule(_bk_rec,
+                                                _lb_grid)
+                    if _bk2["upgraded"]:
+                        _up = {(id(_r["poly"])): _r["kind"]
+                               for _r in _bk_rec}
+                        areas = [(_up.get(id(_p), _k), _p)
+                                 for _k, _p in areas]
+                        _bk["upgraded"] += _bk2["upgraded"]
+                if _bk["upgraded"]:
+                    print(f"  综合：陡岸密植通则升档 "
+                          f"{_bk['upgraded']} 面 → 408"
+                          "（坡面＋冠层证据，v6.52）")
+                # 陡岸密植面生成（v6.52 临摹）：岸坡＋冠层
+                # 掩膜成面、只补已有植被/铺装的空白——成图
+                # 的连续岸带（QE 停车场南缘）既无 OSM 面、
+                # 冠层又窄到不成林冠面，只能按地形生成。
+                # 郊野帧不启用（冠层口径另行）。
+                if not _wild:
+                    try:
+                        from shapely.geometry import \
+                            box as _fbox
+                        from shapely.ops import \
+                            unary_union as _uu_bk
+                        _bf = _lbm.bank_mask_faces(_lb_grid)
+                        if _bf:
+                            _excl = [r["poly"]
+                                     for r in canopy_records]
+                            _excl += [_p for _k, _p in areas
+                                      if _k in (
+                                          "forest", "veg_slow",
+                                          "veg_walk", "veg_fight",
+                                          "under_slow",
+                                          "under_fight", "paved",
+                                          "roof", "water",
+                                          "garden", "pitch_grass")]
+                            _excl += list(buildings)
+                            _ex_u = _uu_bk(_excl) if _excl \
+                                else None
+                            _frame = _fbox(-half_w, -half_h,
+                                            half_w, half_h)
+                            _n_bf = 0
+                            for _f in _bf:
+                                _g = _f.intersection(_frame)
+                                if _ex_u is not None:
+                                    _g = _g.difference(_ex_u)
+                                for _q in \
+                                        _gen._polygonal_parts(_g):
+                                    if _q.area >= 100.0:
+                                        canopy_records.append({
+                                            "kind": "veg_walk",
+                                            "poly": _q,
+                                            "source": "canopy",
+                                            "lb_status": "ok",
+                                            "evidence":
+                                                "陡岸密植面（岸坡"
+                                                "＋冠层掩膜生成，"
+                                                "v6.52）"})
+                                        _n_bf += 1
+                            if _n_bf:
+                                print(f"  综合：陡岸密植面生成 "
+                                      f"{_n_bf} 面（岸坡掩膜补"
+                                      "空白，v6.52）")
+                    except Exception as _e:
+                        print(f"  综合：陡岸面生成跳过（{_e}）")
                 canopy_draw = [(r["kind"], r["poly"])
                                for r in canopy_records]
                 print(f"  综合：点云低带裁决 {_lb_stats['covered']}"
@@ -5353,6 +5560,25 @@ def main():
                                   f"（铺装度 <0.20，转实勘项）")
                         _acc = _kept_acc
                     for _pp in _acc:
+                        # v6.53（QE 临摹二轮，Lijian
+                        # 2026-11-19「道路和平面融合还是有
+                        # 问题」）：DTM 栅格边界带 1–3 m 锯
+                        # 齿阶，平面轮廓描边后在图上是黑色
+                        # 细折线，与道路交界处最扎眼——落
+                        # 图前统一平滑（漂移上限 3 m、面积
+                        # 守卫 ±15%，失败回退原面）。
+                        try:
+                            _ps = _gen._smooth_one_poly(
+                                _pp, 1.5, 3.0)
+                            if (_ps is not None
+                                    and not _ps.is_empty
+                                    and _ps.is_valid
+                                    and 0.85 <= _ps.area
+                                    / max(_pp.area, 1e-9)
+                                    <= 1.15):
+                                _pp = _ps
+                        except Exception:
+                            pass
                         areas.append(("paved", _pp))
                         org_meta["area_meta"].append({
                             "evidence": "建成平面（DTM 平坦面"

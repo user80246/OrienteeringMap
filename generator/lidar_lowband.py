@@ -99,6 +99,155 @@ def _kind_for(kind, rung):
     return _KIND_FOR.get((fam, rung), kind)
 
 
+# ---- 陡岸密植通则（v6.52 临摹，QE 停车场南缘带实证）----
+# 成图把台地/停车场边缘的成线密植带画深绿（408）：这类
+# 带的低带占用常弱（冠层遮蔽＋带窄），证据在地形与冠层
+# 本身——坡面上的连续冠层对跑者就是减速带。平地大冠仍
+# 按城市规则不给绿（坡度门把关）；低带已实测开阔（覆盖
+# 足且 share 近零）的面不推翻实测。面级标定（QE 实测）：
+# 南缘带三面 slope_mean 0.16–0.47、canopy_frac ≥0.98；
+# 平地草坪面 slope_mean <0.05。
+BANK_SLOPE_MEAN = 0.15
+BANK_CANOPY_FRAC = 0.90
+# 60 m²：岸带经簇化后多碎成 60–460 m² 小簇（七稿实测），
+# 200 m² 门把整条带漏在门外；60 仍排除碎屑点。
+BANK_MIN_AREA = 60.0
+
+
+def bank_mask_faces(grid):
+    """陡岸密植面生成（v6.52 临摹）：坡度 ≥0.35（3 m 格）
+    且有冠层的连通域 → 408 面（图面坐标）。成图里台地/
+    停车场边缘的成线密植带常既无 OSM 林地多边形、冠层
+    又窄到形不成林冠面，带是制图员按地形直接画的——本
+    函数按同一证据（岸坡＋冠层掩膜）生成面。调用方负责
+    与已有植被面/铺装面求差（只补空白）并裁帧。"""
+    from scipy import ndimage as _ndi
+    from shapely.geometry import box as _box
+    from shapely.ops import unary_union as _uu
+    slope = _slope3_grid(grid)
+    mh = grid.maxh3
+    if slope is None or mh is None:
+        return []
+    # 阈值口径（QE 实测标定）：成图岸带是整面岸坡（坡面
+    # ≥约 0.2 的植被面），不是最陡的坎芯——0.35 只剩窄
+    # 线、带读不出来；0.22＋1 格膨胀补孔后与成图带宽
+    # 相当。定级仍为 408（成图岸带采样 #8EF76C≈408 色）。
+    mask = (slope >= 0.22) & (mh >= CANOPY_MIN_H)
+    if not mask.any():
+        return []
+    mask = _ndi.binary_dilation(mask,
+                                structure=np.ones((3, 3)))
+    mask &= mh >= CANOPY_MIN_H
+    lab, cnt = _ndi.label(mask, structure=np.ones((3, 3)))
+    d, st = grid.d_half, grid.d_step
+    out = []
+    for ci in range(1, cnt + 1):
+        cells = np.argwhere(lab == ci)
+        if len(cells) * st * st < 150.0:
+            continue
+        boxes = []
+        for i3, j3 in cells:
+            e_c = -d + (j3 + 0.5) * st
+            n_c = d - (i3 + 0.5) * st
+            boxes.append(_box(e_c - st / 2, n_c - st / 2,
+                              e_c + st / 2, n_c + st / 2))
+        try:
+            u = _uu(boxes)
+        except Exception:
+            continue
+        for part in LowBandGrid._polygonal_parts(u):
+            if part.area < 150.0:
+                continue
+            rect = part.minimum_rotated_rectangle
+            try:
+                rc = list(rect.exterior.coords)
+                sides = sorted([
+                    math.hypot(rc[1][0] - rc[0][0],
+                               rc[1][1] - rc[0][1]),
+                    math.hypot(rc[2][0] - rc[1][0],
+                               rc[2][1] - rc[1][1])])
+                if sides[1] < 25.0:      # 短小团块不作岸带
+                    continue
+            except Exception:
+                continue
+            sm = _smooth_poly(part)
+            for q in LowBandGrid._polygonal_parts(sm):
+                if q.area >= 150.0:
+                    out.append(grid.poly_to_xy(q))
+    return out
+
+
+def apply_bank_rule(records, grid):
+    """坡面密植面（现行 ≤406）至少落 408。就地改 kind，
+    返回统计。仅地形证据升档，不降档；实勘/先验定级面
+    （field_override）不动。"""
+    stats = {"checked": 0, "upgraded": 0}
+    if grid is None or grid.dtm3 is None or grid.maxh3 is None:
+        return stats
+    dtm = np.where(grid.dtm3 > -900, grid.dtm3, np.nan)
+    if not np.isfinite(dtm).any():
+        return stats
+    fill = float(np.nanmean(dtm))
+    gy, gx = np.gradient(np.nan_to_num(dtm, nan=fill),
+                         grid.d_step)
+    slope = np.hypot(gx, gy)
+    mh = grid.maxh3
+    d, st = grid.d_half, grid.d_step
+    from matplotlib.path import Path as _MplPath
+    for r in records:
+        cur = _RUNG.get(r.get("kind"))
+        if cur is None or cur > 406:
+            continue
+        if r.get("field_override"):
+            continue
+        # 注：低带实测开阔不作否决——本则的适用面恰是低带
+        # 沉默/近零的坡面密植带（冠层遮蔽＋带窄），坡度门
+        # （≥0.15）与冠层门（≥90%）已把平地开阔面排除在
+        # 外；五稿实测：带面 lb_share_c3<0.005 曾被旧守卫
+        # 误杀，六稿起取消该守卫。
+        poly = r.get("poly")
+        if poly is None or poly.area < BANK_MIN_AREA:
+            continue
+        stats["checked"] += 1
+        try:
+            pe = grid.poly_to_en(poly)
+            minx, miny, maxx, maxy = pe.bounds
+            j0 = max(0, int((minx + d) / st))
+            j1 = min(slope.shape[1], int((maxx + d) / st) + 1)
+            i0 = max(0, int((d - maxy) / st))
+            i1 = min(slope.shape[0], int((d - miny) / st) + 1)
+            if i1 <= i0 or j1 <= j0:
+                continue
+            es = (np.arange(j0, j1) + 0.5) * st - d
+            ns = d - (np.arange(i0, i1) + 0.5) * st
+            EE, NN = np.meshgrid(es, ns)
+            inside = _MplPath(
+                np.asarray(pe.exterior.coords)).contains_points(
+                np.column_stack([EE.ravel(), NN.ravel()])
+            ).reshape(EE.shape)
+            if inside.sum() < 4:
+                continue
+            sl = slope[i0:i1, j0:j1][inside]
+            cf = float((mh[i0:i1, j0:j1][inside]
+                        > CANOPY_MIN_H).mean())
+            sm = float(np.mean(sl))
+        except Exception:
+            continue
+        if sm >= BANK_SLOPE_MEAN and cf >= BANK_CANOPY_FRAC:
+            r["kind"] = _kind_for(r["kind"], 408)
+            r["evidence"] = (r.get("evidence") or "") + (
+                f"；陡岸密植通则：坡面 slope_mean={sm:.2f}、"
+                f"冠层占比 {cf:.0%}，成线密植至少 408")
+            stats["upgraded"] += 1
+        if os.environ.get("ORIMAP_BANK_DEBUG"):
+            _c = poly.centroid
+            print(f"    [bank] ({_c.x:+.0f},{_c.y:+.0f}) "
+                  f"kind={r.get('kind')} area={poly.area:.0f} "
+                  f"slope={sm:.3f} canopy={cf:.2f} "
+                  f"up={sm >= BANK_SLOPE_MEAN and cf >= BANK_CANOPY_FRAC}")
+    return stats
+
+
 class LowBandGrid:
     """真北 (e, n) 帧上的低带计数格。1 m 格 row0 = 北（n 最大）。"""
 
@@ -451,7 +600,12 @@ def _grid_from_las(dirpath, proj, half_w, half_h):
 
 
 def load_grid(proj, half_w, half_h):
-    """按数据源顺序取本图框的低带格；无覆盖返回 (None, 原因)。"""
+    """按数据源顺序取本图框的低带格；无覆盖返回 (None, 原因)。
+
+    数据源顺序：环境变量 npz → 环境变量 LAS 目录 → **随包
+    lidar_data/ 自动发现**（v6.52：按边车锚点与帧心的距离
+    选最近的一格——v6.51 及以前低带只认环境变量，出厂包
+    里从未真正启用过低带，这是当晚投诉的根源）。"""
     npz = os.environ.get("ORIMAP_LIDAR_NPZ")
     if npz and Path(npz).exists():
         try:
@@ -467,7 +621,37 @@ def load_grid(proj, half_w, half_h):
             return None, "LAS 目录无瓦片覆盖本图框"
         except Exception as e:
             return None, f"LAS 现算失败（{e}）"
-    return None, "未配置点云数据源（ORIMAP_LIDAR_DIR / ORIMAP_LIDAR_NPZ）"
+    # 随包自动发现：lidar_data/*.npz（边车带 lat0/lon0）
+    _cands = []
+    for _base in (Path(__file__).resolve().parent,
+                  Path.cwd()):
+        _dd = _base / "lidar_data"
+        if _dd.is_dir():
+            _cands += sorted(_dd.glob("*.npz"))
+    _best, _best_m = None, 1000.0
+    for _p in _cands:
+        try:
+            _meta = json.loads(
+                Path(str(_p) + ".json").read_text(
+                    encoding="utf-8"))
+            _de = (_meta["lon0"] - proj.lon0) * proj.kx
+            _dn = (_meta["lat0"] - proj.lat0) * proj.ky
+            _dist = math.hypot(_de, _dn)
+        except Exception:
+            continue
+        if _dist < _best_m:
+            _best, _best_m = _p, _dist
+    if _best is not None:
+        try:
+            _g = _grid_from_npz(str(_best), proj)
+            print(f"  低带格自动发现：{_best.name}"
+                  f"（随包 lidar_data，锚点距帧心 "
+                  f"{_best_m:.0f} m）")
+            return _g, None
+        except Exception as e:
+            return None, f"随包预计算格读取失败（{e}）"
+    return None, ("未配置点云数据源（环境变量未设、随包 "
+                  "lidar_data 无覆盖本图框的格）")
 
 
 # ------------------------------------------------------------------
@@ -875,6 +1059,58 @@ def _canopy9_window(grid, i0, i1, j0, j1, k, e0, n1):
     return out
 
 
+def _slope3_grid(grid):
+    """dtm3 坡度幅值格（陡岸判定用，缓存于 grid 对象）。"""
+    got = getattr(grid, "_slope3", None)
+    if got is not None:
+        return got
+    dtm = np.where(grid.dtm3 > -900, grid.dtm3, np.nan)
+    if not np.isfinite(dtm).any():
+        grid._slope3 = None
+        return None
+    fill = float(np.nanmean(dtm))
+    gy, gx = np.gradient(np.nan_to_num(dtm, nan=fill),
+                         grid.d_step)
+    grid._slope3 = np.hypot(gx, gy)
+    return grid._slope3
+
+
+def _bank9_window(grid, i0, i1, j0, j1, k, e0, n1):
+    """9 m 窗口内的陡岸格：窗口内 dtm3 坡度最大值 ≥0.35
+    （约 1 m 落差/3 m）且有冠层（maxh3 ≥ CANOPY_MIN_H）。
+    与 _canopy9_window 同坐标口径。"""
+    out = np.zeros((i1 - i0, j1 - j0), dtype=bool)
+    slope = _slope3_grid(grid)
+    mh = grid.maxh3
+    if slope is None or mh is None:
+        return out
+    d, st = grid.d_half, grid.d_step
+    for a in range(i1 - i0):
+        n_hi = n1 - (i0 + a) * k
+        n_lo = n_hi - k
+        i3a = max(0, int(math.floor((d - (n_hi + st / 2)) / st)))
+        i3b = min(slope.shape[0],
+                  int(math.ceil((d - (n_lo - st / 2)) / st)))
+        if i3b <= i3a:
+            continue
+        for b in range(j1 - j0):
+            e_lo = e0 + (j0 + b) * k
+            e_hi = e_lo + k
+            j3a = max(0, int(math.floor((e_lo - st / 2 + d) / st)))
+            j3b = min(slope.shape[1],
+                      int(math.ceil((e_hi + st / 2 + d) / st)))
+            if j3b <= j3a:
+                continue
+            swin = slope[i3a:i3b, j3a:j3b]
+            mwin = mh[i3a:i3b, j3a:j3b]
+            mwin = mwin[mwin > -900]
+            if swin.size and mwin.size \
+                    and float(np.nanmax(swin)) >= 0.35 \
+                    and float(np.nanmax(mwin)) >= CANOPY_MIN_H:
+                out[a, b] = True
+    return out
+
+
 def _chaikin_ring(coords, rounds=2):
     """闭合环 Chaikin 切角（簇界平滑用）。"""
     pts = [np.asarray(p, float) for p in coords[:-1]]
@@ -1007,8 +1243,15 @@ def carve_clumps(records, grid, path_lines_xy, wildland=False):
         park_ctx = (not wildland) and \
             r.get("context") in ("公园", "城市")
         if park_ctx:
+            # 陡岸密植（v6.52 临摹）：坡面冠层格是成线密植
+            # 带的载体——低带在冠层下沉默不等于开阔，岸格
+            # 同作信号，免整面被「实测开阔」撤销（QE 停车
+            # 场南缘带实证）；定级仍由后段陡岸通则把关。
+            bank = _bank9_window(grid, i0, i1, j0, j1, k,
+                                 e0, n1)
             sig = mask & ((sub_share >= LADDER_406)
-                          | (np.isnan(sub_share) & canopy))
+                          | (np.isnan(sub_share) & canopy)
+                          | bank)
         else:
             sig = mask & (canopy | (sub_share >= LADDER_406))
         sig_raw = sig
