@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-定向越野地图生成器 · 本地网页界面 v6.54
+定向越野地图生成器 · 本地网页界面 v6.55
 布局：左侧 MapLibre 互动地图（选制图范围），右侧参数面板。
 运行：python web_ui.py  然后浏览器打开 http://127.0.0.1:18765
 只监听本机，不对外开放。地图瓦片与数据均为全球服务，本软件全球可用。
@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-PORT = 32517
+PORT = 32717
 
 PAGE = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -164,9 +164,9 @@ PAGE = """<!DOCTYPE html>
     <circle cx="78" cy="31.5" r="1.8" fill="#1a1a1a"/>
     <line x1="5" y1="86" x2="78" y2="92" stroke="#7A4E22" stroke-width="4" stroke-linecap="round"/>
   </svg>
-  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.54 新版</span></h1>
-  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.54</p>
-  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.54 改进（QE 临摹三轮＋判读顺序重构）</b>：①<b>身份层两步</b>：先认对象身份（绿化带/栽植床成带统一）再定级，碎片按身份归并，不再逐面孤立判级；②<b>硬面优先</b>：判级植被面与实测铺装/水面/屋面重叠处按硬面切除，步道不被绿面封死；③<b>深绿证据门</b>：深绿（408/410）须有低带＋中带（2–6 m）植被减速证据，坡度/崖脚只触发核查、不再直接给深绿；④<b>南带条纹修复</b>：带缘碎片归并，身份层之后重跑边界自然化；⑤<b>成图实测色板</b>：全图配色改按 GVOC 成图实测值；⑥<b>质地通道</b>：402 散树点屏按真实树位证据落点成场，不再整片铺点；⑦<b>中带数据随包</b>：QE/KEW 低带格网新增 2–6 m 中带层，判读「冠下空」须低带与中带都空；⑧<b>道路口径</b>：公园步道普升一级按线符号绘制（505 为 0.35 mm 实线），主路升级带画法。含 v6.53 全部内容（崖线收敛/平面平滑/未铺装步道线化/低带随包）。已知残差见包内 RESIDUALS-v6.54.md。</p>
+  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.55 新版</span></h1>
+  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.55</p>
+  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.55 改进（第一批：护栏①＋南坡扶手＋两条追溯）</b>：①<b>带连接门</b>：绿化带整带合并改逐连接判定——每条拟新增连接独立查两侧长边与独立对象边界（铺装/床缘/维护线）的重合支撑（≥2/3）与身份同侧，已观测通道横穿即否决并登记；桥面已被植被覆盖的内部衔接豁免；②<b>路廊末端防御</b>：全部身份工序之后、绘图之前，判级植被面与身份地面统一让出车行路廊（按实绘带宽），路口与路廊不再被绿面封口；③<b>裁决点保护补全</b>：实勘裁决点宿主片按裁决级落图，带组中位推断不再翻实勘裁决；④<b>南坡扶手</b>：407/409 条纹只裁于实测路面之内，不外扩净空环；⑤<b>追溯入档</b>：fin#114 定为「基础定级与 2023 参考分歧」留实勘裁决；点屏↔410 互误完成逐簇归因（认对象错/取证错分布见包内残差清单）。含 v6.54 全部内容（身份层两步/硬面优先/深绿证据门/成图实测色板/质地通道/中带随包）。已知残差见包内 RESIDUALS-v6.55.md。</p>
 </header>
 <main>
   <div id="mapWrap">
@@ -1457,8 +1457,8 @@ if __name__ == "__main__":
         raise SystemExit(1)
     url = f"http://127.0.0.1:{port}"
     print("=" * 52)
-    print(f"定向地图生成器 v6.54 已启动：{url}")
-    print("看到上面这行 v6.54 字样，说明运行的是新版程序。")
+    print(f"定向地图生成器 v6.55 已启动：{url}")
+    print("看到上面这行 v6.55 字样，说明运行的是新版程序。")
     print("（左侧是地图、右侧是参数面板，才是本程序的界面）")
     try:
         webbrowser.open(url)

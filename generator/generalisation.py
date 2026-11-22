@@ -3911,7 +3911,8 @@ def unify_green_belts(faces, paved_gap=4.0, join_gap=8.0,
                       min_group_area=250.0, slope_fn=None,
                       slope_thr=None, dividers_u=None,
                       veh_u=None, shrub_fn=None,
-                      shrub_thr=0.20, protect_pts=None):
+                      shrub_thr=0.20, protect_pts=None,
+                      road_cut_u=None, protect_kinds=None):
     """绿化带整带认定（r97 定性层第一步；r98 第二步，
     2026-11-20 Lijian 定性总纲：「制图员整带按深绿
     判，是因为他先认出这是绿化带」——身份在先、定
@@ -4643,6 +4644,501 @@ def unify_green_belts(faces, paved_gap=4.0, join_gap=8.0,
                         print(f"    [带诊断] 分边子组 "
                               f"{_stot:.0f} m² 超限，"
                               f"仍成带（域限宽兜底）")
+        # ── 护栏①：带合并逐连接段设门（r117 第一批，
+        # Finch×ChatGPT 2026-11-22 收敛版；AB-r116 判
+        # 定「保留＋收窄」的落码）──
+        # 判定单位不是合并后的整带，而是「这次合并需
+        # 要推定连续的那一段」：组内两候选面不直接相
+        # 接、仅靠分组缓冲相连者＝一条新连接，逐条判。
+        # 连接桥域＝两面凸包夹出的空隙（合并所推定连
+        # 续的最小区域；首版以最近点连线为心、带宽两
+        # 侧均分构桥，桥身必压铺装侧——否决 262 条多
+        # 为此伪影，r117 首渲诊断后改凸包空隙）。
+        #  · 两长边（桥域边界中不与两面边界重合的弦）
+        #    各算「独立观测边缘支撑长度／该侧全长」：
+        #    支撑＝侧弦采样点在容差内与独立测绘对象
+        #    边界重合（铺装/水面/屋面/跑道面＋花坛/
+        #    草地/林地/公园等测绘多边形边，即 paving
+        #    edge / bed edge / maintenance line），且
+        #    对象本体在边的另一侧（身份检查：边只证
+        #    明对象到此为止，还须能定带体在边的哪一
+        #    侧才算带体正证据；定级产物面——绿级面
+        #    自身——的边界不算独立证据）。遮挡（无
+        #    观测边缘）长度留在分母。两侧都 ≥2/3 才
+        #    进自动合并候选（2/3 是本轮冻结的工程参
+        #    数，不是规范值）。
+        #  · 硬面几何横穿桥域 ≥1 m² → 否决该连接：
+        #    保住通道、登记冲突。本函数输入内无中心
+        #    线级证据，不据中心线切统一宽度假口。
+        #  · 遮挡子段（轴向两侧皆无支撑、连续 ≥3 m）
+        #    内含疑似开口/岔口/端点（硬面边界进入子
+        #    桥域）→ 该连接分出另判：正式面不跨未证
+        #    实的遮挡段合并。
+        # 边缘容差按当地配准误差在看 fin 之前冻结：
+        # QE 锚帧 r116 留出中位 2.02 m → 2.0 m（东叶
+        # 6.7 m 只是该窗旁证，不是全图吸附半径）。
+        # 逐连接决定记 stats["gate_segments"]；env
+        # ORIMAP_BELT_GATE_LOG=<路径> 时另写 JSON。
+        _GATE_TOL = 2.0
+        _GATE_RATIO = 2.0 / 3.0
+        _gate_log = []
+        _gate_cnt = {"links": 0, "accept": 0,
+                     "reject_ratio": 0, "veto_channel": 0,
+                     "occluded_split": 0, "error": 0}
+        try:
+            _hard_fs = [p for k, p in faces
+                        if k in ("paved", "water", "roof",
+                                 "track")
+                        and p is not None
+                        and not p.is_empty]
+            # 内部衔接判据用：输入植被面并集（桥面
+            # 被既有植被面覆盖 ≥90% ⇒ 两候选本是同
+            # 一植被连续面被管线碎片化，不跨通道、
+            # 不主张新地面，免比率判）。
+            _veg_cover_u = None
+            try:
+                _vcf = [p for k, p in faces
+                        if (k in _veg or k in (
+                            "garden", "flowerbed", "park",
+                            "island", "bed_lav",
+                            "bed_purple"))
+                        and p is not None
+                        and not p.is_empty]
+                if _vcf:
+                    _veg_cover_u = unary_union(_vcf)
+            except Exception:
+                _veg_cover_u = None
+            if _veg_cover_u is None:
+                stats["gate_cover_missing"] = 1
+            _edge_fs = [p for k, p in faces
+                        if k in ("paved", "water", "roof",
+                                 "track", "garden",
+                                 "flowerbed", "park", "island",
+                                 "forest", "campus",
+                                 "residential", "open",
+                                 "pitch_grass", "pitch",
+                                 "construction")
+                        and p is not None
+                        and not p.is_empty]
+            if _hard_fs and _edge_fs:
+                from shapely import STRtree as _STg
+                from shapely.ops import \
+                    nearest_points as _npg
+                _ebnd = [p.boundary for p in _edge_fs]
+                _etree = _STg(_ebnd)
+
+                def _edge_ok(_sp, _cen):
+                    """采样点支撑判定：容差内有独立对
+                    象边界、且对象本体在与桥心相反的
+                    一侧（带体与对象分居边界两侧）。"""
+                    try:
+                        for _hi in _etree.query(
+                                _sp.buffer(
+                                    _GATE_TOL + 0.6)):
+                            _hf = _edge_fs[int(_hi)]
+                            _b = _ebnd[int(_hi)]
+                            if _b.distance(_sp) \
+                                    > _GATE_TOL:
+                                continue
+                            if _hf.contains(_sp):
+                                continue
+                            _np = _npg(_b, _sp)[0]
+                            _vx = _sp.x - _np.x
+                            _vy = _sp.y - _np.y
+                            _vl = math.hypot(_vx, _vy)
+                            if _vl >= 1e-6:
+                                _in = Point(
+                                    _np.x - _vx / _vl
+                                    * 0.4,
+                                    _np.y - _vy / _vl
+                                    * 0.4)
+                            else:
+                                # 采样点恰在边界上：以
+                                # 桥心方向定内外
+                                _cx = _cen[0] - _sp.x
+                                _cy = _cen[1] - _sp.y
+                                _cl = math.hypot(
+                                    _cx, _cy)
+                                if _cl < 1e-6:
+                                    continue
+                                _in = Point(
+                                    _sp.x - _cx / _cl
+                                    * 0.4,
+                                    _sp.y - _cy / _cl
+                                    * 0.4)
+                            if _hf.contains(_in):
+                                return True
+                    except Exception:
+                        return False
+                    return False
+
+                def _gate_link(_i, _j):
+                    """单条新连接判定 → (outcome, rec)。
+                    outcome: accept / reject_ratio /
+                    veto_channel / occluded_split。"""
+                    _A = cand[_i][1]
+                    _B = cand[_j][1]
+                    _pa, _pb = _npg(_A, _B)
+                    _rec = {"i": _i, "j": _j,
+                            "ki": cand[_i][0],
+                            "kj": cand[_j][0],
+                            "a": [round(_pa.x, 1),
+                                  round(_pa.y, 1)],
+                            "b": [round(_pb.x, 1),
+                                  round(_pb.y, 1)],
+                            "gap_m": round(
+                                _pa.distance(_pb), 2)}
+                    try:
+                        _u = unary_union([_A, _B])
+                        _gap = _u.convex_hull.difference(
+                            _u)
+                    except Exception:
+                        _gap = None
+                    if _gap is None or _gap.is_empty \
+                            or _gap.area < 0.5:
+                        _rec["outcome"] = "accept"
+                        _rec["note"] = "no_gap_geometry"
+                        return "accept", _rec
+                    _gparts = [g for g in (
+                        list(_gap.geoms)
+                        if hasattr(_gap, "geoms")
+                        else [_gap])
+                        if g.geom_type == "Polygon"
+                        and g.area >= 0.5]
+                    if not _gparts:
+                        _rec["outcome"] = "accept"
+                        _rec["note"] = "no_gap_geometry"
+                        return "accept", _rec
+                    _gap = unary_union(_gparts)
+                    _rec["gap_area_m2"] = round(
+                        float(_gap.area), 1)
+                    # 否决域＝连接走廊：两面互近端部
+                    # （距对方面 ≤间隙+3 m 的部分）的
+                    # 质心连线为轴、平均短边为宽的矩形
+                    # 与凸包空隙的交——带体实际跨越间
+                    # 隙所经的最小走廊（凸包空隙全域会
+                    # 把两面侧方三角一并算入，首版实测
+                    # 否决中位横穿 68.9 m² 多为侧三角压
+                    # 铺装的伪影）。
+                    _sd_a2 = _sides(_A)
+                    _sd_b2 = _sides(_B)
+                    _wa2 = min(_sd_a2) if _sd_a2 else 6.0
+                    _wb2 = min(_sd_b2) if _sd_b2 else 6.0
+                    _w2 = max(2.5, min(
+                        26.0, 0.5 * (_wa2 + _wb2)))
+                    _mA = _pa
+                    _mB = _pb
+                    try:
+                        _nA = _A.intersection(
+                            _B.buffer(
+                                _pa.distance(_pb) + 3.0))
+                        if not _nA.is_empty:
+                            _mA = _nA.centroid
+                        _nB = _B.intersection(
+                            _A.buffer(
+                                _pa.distance(_pb) + 3.0))
+                        if not _nB.is_empty:
+                            _mB = _nB.centroid
+                    except Exception:
+                        pass
+                    _cdx = _mB.x - _mA.x
+                    _cdy = _mB.y - _mA.y
+                    _clen = max(math.hypot(_cdx, _cdy),
+                                1e-6)
+                    _cux, _cuy = _cdx / _clen, \
+                        _cdy / _clen
+                    _cvx, _cvy = -_cuy, _cux
+                    _hw2 = _w2 / 2.0
+                    _corr = Polygon([
+                        (_mA.x + _cvx * _hw2,
+                         _mA.y + _cvy * _hw2),
+                        (_mB.x + _cvx * _hw2,
+                         _mB.y + _cvy * _hw2),
+                        (_mB.x - _cvx * _hw2,
+                         _mB.y - _cvy * _hw2),
+                        (_mA.x - _cvx * _hw2,
+                         _mA.y - _cvy * _hw2)])
+                    try:
+                        _bridge = _gap.intersection(_corr)
+                        if _bridge.is_empty:
+                            _bridge = _corr
+                    except Exception:
+                        _bridge = _corr
+                    # 硬面横穿走廊 → 通道否决；车行走
+                    # 廊（veh_u：铺装∪车行道按实宽缓
+                    # 冲，调用方注入）同列否决源但分开
+                    # 记账——否决只是拒绝合并、不按缓
+                    # 冲切口，不违「中心线不切假口」。
+                    _xa = 0.0
+                    try:
+                        for _hf in _hard_fs:
+                            if _bridge.intersects(_hf):
+                                _xa += _bridge.intersection(
+                                    _hf).area
+                    except Exception:
+                        _xa = 0.0
+                    _xv = 0.0
+                    if veh_u is not None:
+                        try:
+                            if _bridge.intersects(veh_u):
+                                _xv = _bridge.intersection(
+                                    veh_u).area
+                        except Exception:
+                            _xv = 0.0
+                    _rec["hard_cross_m2"] = round(_xa, 2)
+                    _rec["veh_cross_m2"] = round(_xv, 2)
+                    if _xa >= 1.0 or _xv >= 1.0:
+                        _rec["outcome"] = "veto_channel"
+                        _rec["veto_src"] = (
+                            "hard" if _xa >= 1.0
+                            else "veh")
+                        return "veto_channel", _rec
+                    # 内部衔接豁免：桥面 ≥90% 已被输
+                    # 入植被面覆盖 ⇒ 连接不跨任何地表
+                    # 通道、带体不扩张到新地面，两候
+                    # 选属同一植被连续面（被管线碎片
+                    # 化），免长边支撑比判（比率判的
+                    # 立法目的＝证明跨「间隙」的连接
+                    # 是真对象边界相接；无间隙则无须
+                    # 证明）。硬面否决已在上。
+                    if _veg_cover_u is not None:
+                        try:
+                            _vc = _bridge.intersection(
+                                _veg_cover_u).area
+                        except Exception:
+                            _vc = 0.0
+                        _rec["bridge_veg_share"] = round(
+                            _vc / max(_bridge.area,
+                                      1e-9), 3)
+                        if _rec["bridge_veg_share"] \
+                                >= 0.90:
+                            _rec["outcome"] = "accept"
+                            _rec["note"] = "interior_join"
+                            return "accept", _rec
+                    # 轴：最近点对（横向并接时退化为
+                    # 质心连线）
+                    _ax, _ay = _pa.x, _pa.y
+                    _bx, _by = _pb.x, _pb.y
+                    if math.hypot(_bx - _ax,
+                                  _by - _ay) < 0.5:
+                        _ax, _ay = (_A.centroid.x,
+                                    _A.centroid.y)
+                        _bx, _by = (_B.centroid.x,
+                                    _B.centroid.y)
+                    _alen = max(math.hypot(
+                        _bx - _ax, _by - _ay), 1e-6)
+                    _ux, _uy = (_bx - _ax) / _alen, \
+                        (_by - _ay) / _alen
+                    _cen = (_gap.centroid.x,
+                            _gap.centroid.y)
+                    # 两长边：桥域边界扣除与 A/B 共
+                    # 有的部分，按轴向叉积符号分侧
+                    try:
+                        _ch = _gap.boundary.difference(
+                            _A.boundary).difference(
+                            _B.boundary)
+                    except Exception:
+                        _ch = None
+                    _side_segs = {1: [], -1: []}
+                    if _ch is not None \
+                            and not _ch.is_empty:
+                        _lines = list(_ch.geoms) \
+                            if hasattr(_ch, "geoms") \
+                            else [_ch]
+                        for _ln in _lines:
+                            if _ln.geom_type \
+                                    != "LineString" \
+                                    or _ln.length < 0.3:
+                                continue
+                            _mx, _my = (
+                                _ln.interpolate(
+                                    0.5,
+                                    normalized=True).x,
+                                _ln.interpolate(
+                                    0.5,
+                                    normalized=True).y)
+                            _sgn = 1 if (_ux
+                                         * (_my - _ay)
+                                         - _uy
+                                         * (_mx - _ax)) \
+                                >= 0 else -1
+                            _side_segs[_sgn].append(_ln)
+                    _ratios = {}
+                    _sup_t = {1: [], -1: []}
+                    for _sgn, _lns in _side_segs.items():
+                        _tot = sum(ln.length
+                                   for ln in _lns)
+                        _sup = 0.0
+                        for _ln in _lns:
+                            _n = max(2, int(round(
+                                _ln.length / 0.5)) + 1)
+                            for _t in range(_n):
+                                _pt = _ln.interpolate(
+                                    _t / (_n - 1),
+                                    normalized=True)
+                                if _edge_ok(_pt, _cen):
+                                    _sup += _ln.length \
+                                        / (_n - 1)
+                                    _tt = ((_pt.x - _ax)
+                                           * _ux
+                                           + (_pt.y - _ay)
+                                           * _uy)
+                                    _sup_t[_sgn].append(
+                                        _tt)
+                        _ratios[_sgn] = (
+                            _sup / _tot) if _tot > 0 \
+                            else 0.0
+                    _rL = min(_ratios.get(1, 0.0), 1.0)
+                    _rR = min(_ratios.get(-1, 0.0), 1.0)
+                    _rec["ratio_left"] = round(_rL, 3)
+                    _rec["ratio_right"] = round(_rR, 3)
+                    # 遮挡子段：轴向逐站（0.5 m）两
+                    # 侧 0.75 m 内皆无支撑采样
+                    _all_t = sorted(_sup_t[1]
+                                    + _sup_t[-1])
+                    _occ_hit = False
+                    _run0 = None
+                    _stations = int(_alen / 0.5) + 1
+                    for _si in range(_stations + 1):
+                        _tt = _si * 0.5
+                        _sup_any = any(
+                            abs(_x - _tt) <= 0.75
+                            for _x in _all_t)
+                        if not _sup_any \
+                                and _tt <= _alen:
+                            if _run0 is None:
+                                _run0 = _tt
+                        else:
+                            if _run0 is not None \
+                                    and _tt - _run0 \
+                                    >= 3.0:
+                                # 子桥域：轴向该段 ×
+                                # 桥域在该段的截面
+                                _sx0 = _ax + _ux * _run0
+                                _sy0 = _ay + _uy * _run0
+                                _sx1 = _ax + _ux * _tt
+                                _sy1 = _ay + _uy * _tt
+                                _slab = Polygon([
+                                    (_sx0 - _uy * 20.0,
+                                     _sy0 + _ux * 20.0),
+                                    (_sx1 - _uy * 20.0,
+                                     _sy1 + _ux * 20.0),
+                                    (_sx1 + _uy * 20.0,
+                                     _sy1 - _ux * 20.0),
+                                    (_sx0 + _uy * 20.0,
+                                     _sy0 - _ux * 20.0)])
+                                try:
+                                    _sub = _gap.intersection(
+                                        _slab)
+                                except Exception:
+                                    _sub = None
+                                if _sub is not None \
+                                        and not _sub.is_empty:
+                                    try:
+                                        for _hf in _hard_fs:
+                                            if not _sub.intersects(
+                                                    _hf.boundary):
+                                                continue
+                                            if _sub.intersection(
+                                                    _hf).area \
+                                                    >= 1.0:
+                                                continue
+                                            _occ_hit = True
+                                            break
+                                    except Exception:
+                                        pass
+                            _run0 = None
+                        if _occ_hit:
+                            break
+                    if _occ_hit:
+                        _rec["outcome"] = "occluded_split"
+                        return "occluded_split", _rec
+                    if _rL >= _GATE_RATIO \
+                            and _rR >= _GATE_RATIO:
+                        _rec["outcome"] = "accept"
+                        return "accept", _rec
+                    _rec["outcome"] = "reject_ratio"
+                    return "reject_ratio", _rec
+
+                def _gate_group(_idxs):
+                    """组内连接门 → 接受连接的连通
+                    分量表（被拒连接两侧不再同组）。"""
+                    if len(_idxs) <= 1:
+                        return [_idxs]
+                    _edges = {i: set() for i in _idxs}
+                    for _a in range(len(_idxs)):
+                        for _b in range(_a + 1,
+                                        len(_idxs)):
+                            _i, _j = _idxs[_a], \
+                                _idxs[_b]
+                            if not buf[_i].intersects(
+                                    buf[_j]):
+                                continue
+                            _dij = cand[_i][1].distance(
+                                cand[_j][1])
+                            if _dij <= 0.05:
+                                _edges[_i].add(_j)
+                                _edges[_j].add(_i)
+                                continue
+                            _gate_cnt["links"] += 1
+                            _oc, _rec = _gate_link(
+                                _i, _j)
+                            _rec["group_size"] = \
+                                len(_idxs)
+                            _gate_log.append(_rec)
+                            _gate_cnt[_oc] = \
+                                _gate_cnt.get(_oc, 0) + 1
+                            if _oc == "accept":
+                                _edges[_i].add(_j)
+                                _edges[_j].add(_i)
+                    _seen = set()
+                    _comps = []
+                    for _i in _idxs:
+                        if _i in _seen:
+                            continue
+                        _stack = [_i]
+                        _comp = []
+                        while _stack:
+                            _u = _stack.pop()
+                            if _u in _seen:
+                                continue
+                            _seen.add(_u)
+                            _comp.append(_u)
+                            _stack.extend(
+                                _edges[_u] - _seen)
+                        _comps.append(_comp)
+                    return _comps
+
+                _new_fg = []
+                for _idxs in final_groups:
+                    _new_fg.extend(_gate_group(_idxs))
+                final_groups = _new_fg
+        except Exception:
+            _gate_cnt["error"] = 1
+        stats["gate_links"] = _gate_cnt.get("links", 0)
+        stats["gate_accept"] = _gate_cnt.get("accept", 0)
+        stats["gate_reject_ratio"] = _gate_cnt.get(
+            "reject_ratio", 0)
+        stats["gate_veto_channel"] = _gate_cnt.get(
+            "veto_channel", 0)
+        stats["gate_occluded_split"] = _gate_cnt.get(
+            "occluded_split", 0)
+        stats["gate_error"] = _gate_cnt.get("error", 0)
+        stats["gate_segments"] = _gate_log
+        if os.environ.get("ORIMAP_BELT_GATE_LOG") \
+                and _gate_log:
+            try:
+                with open(os.environ[
+                        "ORIMAP_BELT_GATE_LOG"],
+                        "w", encoding="utf-8") as _gf:
+                    json.dump({"tol_m": _GATE_TOL,
+                               "ratio": _GATE_RATIO,
+                               "counts": _gate_cnt,
+                               "segments": _gate_log},
+                              _gf, ensure_ascii=False,
+                              indent=1)
+            except Exception:
+                pass
         _graded = []
         for idxs in final_groups:
             tot = sum(cand[i][1].area for i in idxs)
@@ -4980,6 +5476,30 @@ def unify_green_belts(faces, paved_gap=4.0, join_gap=8.0,
                     float(_shield_u.area), 1)
         except Exception:
             pass
+        # 车行路廊先行扣除（r117 护栏①配套，AB
+        # 收窄 #1）：带域落定前先扣「已观测同层
+        # 通道」——调用方注入的 road_cut_u＝铺装
+        # 面∪车行道按引擎记录半宽（即成图实绘带
+        # 宽、无 +1.5 余量、无臆造缓冲）。成员面
+        # 几何本身跨线状车行道的（OSM 路是线不
+        # 是面），合并门管不到，只能在域级扣除；
+        # 步行线不入（线符号压面属正常制图，中
+        # 心线不得切假口——只登记冲突，见门日志）。
+        if road_cut_u is not None:
+            try:
+                _rc_tot = 0.0
+                _bus2 = []
+                for _bk, _bu, _mem in belt_us:
+                    if _bu is None or _bu.is_empty:
+                        _bus2.append((_bk, _bu, _mem))
+                        continue
+                    _d = _bu.difference(road_cut_u)
+                    _rc_tot += _bu.area - _d.area
+                    _bus2.append((_bk, _d, _mem))
+                belt_us = _bus2
+                stats["road_cut_m2"] = round(_rc_tot, 1)
+            except Exception:
+                pass
         if not belt_us:
             return faces, stats
         # 带域差分＋单面回填
@@ -5032,7 +5552,46 @@ def unify_green_belts(faces, paved_gap=4.0, join_gap=8.0,
                     if protect_pts and any(
                             q.contains(_pq)
                             for _pq in protect_pts):
-                        out.append((bkind, q))
+                        # 裁决点宿主片整片保护的完整
+                        # 语义（r117 补）：protect 点
+                        # 是 L4 实勘裁决（最高可信
+                        # 层），带组中位是推断——旧保
+                        # 护只挡下限/剖分，组 kind 本
+                        # 身仍可翻裁决点（护栏①分组
+                        # 变化实证：q9 组重组后中位
+                        # 408→410、与实勘冲突）。调
+                        # 用方随 protect_pts 注入裁决
+                        # 级表 protect_kinds 时，宿主
+                        # 片按裁决级落图（仅判级类↔
+                        # 判级类；身份类决定不在此
+                        # 例）。无裁决级的保护点维持
+                        # 旧行为。
+                        _usek = bkind
+                        if protect_kinds:
+                            try:
+                                _pq0 = next(
+                                    _pq for _pq
+                                    in protect_pts
+                                    if q.contains(_pq))
+                                _ek = protect_kinds.get(
+                                    (round(_pq0.x, 1),
+                                     round(_pq0.y, 1)))
+                                _GV = ("forest",
+                                       "veg_slow",
+                                       "veg_walk",
+                                       "veg_fight")
+                                if _ek in _GV \
+                                        and bkind in _GV \
+                                        and _ek != bkind:
+                                    _usek = _ek
+                                    stats[
+                                        "protect_kind_kept"
+                                    ] = stats.get(
+                                        "protect_kind_kept",
+                                        0) + 1
+                            except Exception:
+                                pass
+                        out.append((_usek, q))
                         continue
                     out.extend(_shrub_apply(
                         _deepen_part(bkind, q), q))

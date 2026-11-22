@@ -3579,6 +3579,32 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     # 先按水面裁切：冠层是栅格块拼面，不裁会在海岸线/湖岸以
     # 方块切进水里（UBC 对照图实测，v6.17）；陆侧边缘仍保留
     # v6.13 的平滑轮廓，裁口沿岸线走。
+    # 路面并集（r117 南坡扶手则，Finch×ChatGPT 2026-11-22
+    # 收敛）：407/409 条纹只许在已观测、同层的路面内部裁
+    # 断——路面几何＝铺装面 ∪ 路计划段按其地面宽缓冲（带
+    # 路取 width_m 半宽、线符号路下限 0.7 m＝0.35 mm 线宽
+    # 的地面半宽），不向路外扩净空圈；条纹表达减速，路外
+    # 留白会伪造开口。面填充不动，只裁条纹段。
+    _road_surf_u = None
+    try:
+        from shapely.geometry import LineString as _LS_rs
+        from shapely.ops import unary_union as _uu_rs
+        _rs = [p for k, p in areas
+               if k == "paved" and p is not None
+               and not p.is_empty]
+        for _pl in (road_plans or []):
+            _bw = float(_pl.get("width_m") or 3.0)
+            _half = max(_bw / 2.0, 0.7)
+            for _pc in _pl.get("pieces") or []:
+                if len(_pc) >= 2:
+                    _rs.append(_LS_rs(_pc).buffer(_half))
+        if _rs:
+            _road_surf_u = _uu_rs(_rs)
+    except Exception:
+        _road_surf_u = None
+    if _road_surf_u is None:
+        print("  渲染：⚠ 条纹路面裁断未启用（路面几何构造"
+              "失败），407/409 条纹按未裁口径绘制")
     for kind, poly in canopy:
         if _water_union is not None:
             try:
@@ -3609,7 +3635,27 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                         LineCollection as _LC
                     _scr_cc, _scr_lw = (0.84, 0.12) \
                         if kind == "under_slow" else (0.42, 0.14)
-                    _segs = _hscreen_segments(p, _scr_cc * sf * mm)
+                    # 条纹段在路面内部裁断（r117，见上方
+                    # _road_surf_u 构造注）：填充面 p 不
+                    # 动，只对线段生成面扣路面。
+                    _sp = p
+                    if _road_surf_u is not None:
+                        try:
+                            _pd = p.difference(_road_surf_u)
+                            if not _pd.is_valid:
+                                _pd = _pd.buffer(0)
+                            if not _pd.is_empty:
+                                _sp = _pd
+                        except Exception:
+                            _sp = p
+                    _segs = []
+                    _sparts = list(_sp.geoms) \
+                        if hasattr(_sp, "geoms") else [_sp]
+                    for _q in _sparts:
+                        if _q.geom_type == "Polygon" \
+                                and not _q.is_empty:
+                            _segs.extend(_hscreen_segments(
+                                _q, _scr_cc * sf * mm))
                     # 线网绿随 410 色（r106 成图实测色板转正）
                     _scr_green = "#12AA22"
                     if _segs:
@@ -11492,6 +11538,29 @@ def main():
     except Exception:
         _div_u = None
         _veh_u = None
+    # 护栏①路廊扣除域（r117）：与 _veh_u 同源但
+    # 按记录半宽恰好缓冲（成图实绘带宽、无 +1.5
+    # 余量、无 4 m 下限）——带域扣除它＝带体让出
+    # 引擎自己实绘的车行道面，不多切一寸。
+    _road_cut_u = None
+    try:
+        _rc_ps = [p for k, p in areas if k == "paved"]
+        for _pl in road_plans or []:
+            if _pl.get("hw") in (
+                    "footway", "path", "steps",
+                    "cycleway", "bridleway",
+                    "pedestrian", "corridor"):
+                continue
+            _hw117 = max((_pl.get("width_m") or 7.0)
+                         / 2.0, 0.7)
+            for _pc in _pl.get("pieces") or []:
+                if len(_pc) >= 2:
+                    _rc_ps.append(
+                        _LS102(_pc).buffer(_hw117))
+        if _rc_ps:
+            _road_cut_u = _uu102(_rc_ps)
+    except Exception:
+        _road_cut_u = None
     # 灌木场（r108）：S27（band_c3>0.28 的 27 格窗
     # 占比，口径同质地通道 _face_means_ds）供带域连
     # 通片灌木下限采样。无低带格 → shrub_fn 为 None、
@@ -11525,7 +11594,12 @@ def main():
             slope_thr=_slope_thr,
             dividers_u=_div_u, veh_u=_veh_u,
             shrub_fn=_face_shrub,
-            protect_pts=_protect_pts)
+            protect_pts=_protect_pts,
+            protect_kinds={
+                (-73.0, 48.0): "veg_fight",
+                (-246.0, 46.0): "veg_slow",
+                (-263.0, -85.0): "forest",
+                (-149.0, -145.0): "veg_walk"})
         if _belt_st.get("belts") or _belt_st.get("clusters"):
             print(f"  综合：绿化带整带认定 "
                   f"{_belt_st['belts']} 条（景观带橄榄 "
@@ -11539,6 +11613,35 @@ def main():
                   f"r100 坡度加深 "
                   f"{_belt_st.get('slope_up', 0)} 面（无采样"
                   f"跳过 {_belt_st.get('slope_skip', 0)}）")
+        if _belt_st.get("gate_error"):
+            print("  综合：⚠ 护栏①连接门自身异常，"
+                  "本轮带分组按未设门口径执行（见 "
+                  "gate_error 计数，不静默）")
+        if _belt_st.get("gate_cover_missing"):
+            print("  综合：⚠ 护栏①内部衔接豁免未启用"
+                  "（植被覆盖并集构建失败，连接门按"
+                  "无豁免口径执行，不静默）")
+        elif _belt_st.get("gate_links") is not None:
+            print(f"  综合：护栏①带连接门 判 "
+                  f"{_belt_st.get('gate_links', 0)} 条"
+                  f"新连接（接受 "
+                  f"{_belt_st.get('gate_accept', 0)}、"
+                  f"支撑不足拒 "
+                  f"{_belt_st.get('gate_reject_ratio', 0)}、"
+                  f"硬面横穿否决 "
+                  f"{_belt_st.get('gate_veto_channel', 0)}、"
+                  f"遮挡分出 "
+                  f"{_belt_st.get('gate_occluded_split', 0)}；"
+                  f"两侧长边支撑比 ≥2/3、容差 2.0 m，"
+                  f"r117）")
+        if _belt_st.get("road_cut_m2"):
+            print(f"  综合：护栏①路廊扣除 带域让出车行"
+                  f"路廊 {_belt_st['road_cut_m2']:.0f} m²"
+                  f"（铺装面∪车行道记录半宽，r117）")
+        if _belt_st.get("protect_kind_kept"):
+            print(f"  综合：裁决点宿主片按裁决级落图 "
+                  f"{_belt_st['protect_kind_kept']} 片"
+                  f"（L4 裁决高于带中位推断，r117）")
         if _belt_st.get("shrub_up"):
             print(f"  综合：带灌木下限 "
                   f"{_belt_st['shrub_up']} 片 → veg_fight"
@@ -12897,6 +13000,86 @@ def main():
                                default=str), encoding="utf-8")
         except Exception:
             pass
+
+    # 护栏①路廊末端防御（r117）：全部身份/定级工序
+    # 之后、绘图之前，植被判级面与身份地面让出车行
+    # 路廊（铺装面 ∪ 车行道按记录半宽＝成图实绘带
+    # 宽）。放在末端是为防任何单一身份工序腾空后被
+    # 后续工序再占（带域内扣除实证：床簇反手占领路
+    # 廊条）；步行线不入（线符号压面属正常制图）。
+    # env ORIMAP_R117_ROADCUT=0 关。
+    if os.environ.get("ORIMAP_R117_ROADCUT", "1") != "0":
+        try:
+            from shapely.geometry import \
+                LineString as _LS117
+            from shapely.ops import \
+                unary_union as _uu117
+            _rcut_ps = [p for k, p in areas if k == "paved"]
+            for _pl in road_plans or []:
+                if _pl.get("hw") in (
+                        "footway", "path", "steps",
+                        "cycleway", "bridleway",
+                        "pedestrian", "corridor"):
+                    continue
+                _hw117b = max((_pl.get("width_m") or 7.0)
+                              / 2.0, 0.7)
+                for _pc in _pl.get("pieces") or []:
+                    if len(_pc) >= 2:
+                        _rcut_ps.append(
+                            _LS117(_pc).buffer(_hw117b))
+            if _rcut_ps:
+                _rcut_u = _uu117(_rcut_ps)
+                _CUT_K = ("veg_slow", "veg_walk",
+                          "veg_fight", "under_slow",
+                          "under_fight", "park", "garden",
+                          "flowerbed", "bed_lav",
+                          "bed_purple", "bed_purple_base",
+                          "island")
+                _rcut_tot = 0.0
+                _rcut_n = 0
+                _new_areas = []
+                for _k, _p in areas:
+                    if _p is None or _p.is_empty \
+                            or _k not in _CUT_K:
+                        _new_areas.append((_k, _p))
+                        continue
+                    try:
+                        _d = _p.difference(_rcut_u)
+                    except Exception:
+                        _new_areas.append((_k, _p))
+                        continue
+                    _lost = _p.area - _d.area
+                    if _lost >= 1.0:
+                        _rcut_tot += _lost
+                        _rcut_n += 1
+                    for _q in (_gen._polygonal_parts(_d)
+                               if not _d.is_empty else []):
+                        if _q.area >= 5.0:
+                            _new_areas.append((_k, _q))
+                areas = _new_areas
+                _new_can = []
+                for _k, _p in canopy_draw:
+                    if _p is None or _p.is_empty \
+                            or _k not in _CUT_K:
+                        _new_can.append((_k, _p))
+                        continue
+                    try:
+                        _d = _p.difference(_rcut_u)
+                    except Exception:
+                        _new_can.append((_k, _p))
+                        continue
+                    for _q in (_gen._polygonal_parts(_d)
+                               if not _d.is_empty else []):
+                        if _q.area >= 5.0:
+                            _new_can.append((_k, _q))
+                canopy_draw = _new_can
+                if _rcut_n:
+                    print(f"  综合：护栏①路廊末端防御 "
+                          f"{_rcut_n} 面让出车行路廊 "
+                          f"{_rcut_tot:.0f} m²（身份工序"
+                          f"之后、绘图之前，r117）")
+        except Exception as _rce:
+            print(f"  综合：⚠ 路廊末端防御跳过（{_rce}）")
 
     if os.environ.get("ORIMAP_DEBUG_FACES"):
         try:
