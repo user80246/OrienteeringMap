@@ -56,6 +56,11 @@ GATE410_C3, GATE410_C3_HI = 0.06, 0.10
 GATE410_HB, GATE410_HB_HI = 0.055, 0.113
 CAND_CELL = 9.0                      # 候选检出格（m）
 CAND_MIN_CELLS = 2                   # 候选最小连通格数（≈162 m²）
+# 【T-1 登记，2026-11-20】此为检出层工序门（单格
+# 81 m² 候选多为噪声），不是图面最小面积规则（分
+# 层表见 CARTOGRAPHY-CHECKLIST「最小面积分表
+# （T-1）」）。与 R4 D13「检出全保留」的张力在
+# 案：降到 1 格须先有噪声率实测，维持待议。
 # 默认级阶梯（林分 lb_share 口径；块中位 405=0.022 / 406=0.025 /
 # 408=0.063 定标，405/406 界为名义界、证据注记里标明）
 LADDER_406 = 0.028                   # ≥ 此值出 405 区
@@ -111,6 +116,11 @@ BANK_SLOPE_MEAN = 0.15
 BANK_CANOPY_FRAC = 0.90
 # 60 m²：岸带经簇化后多碎成 60–460 m² 小簇（七稿实测），
 # 200 m² 门把整条带漏在门外；60 仍排除碎屑点。
+# 【T-1 登记，2026-11-20】此为证据可靠性工序门
+# （岸带面另有坡度/冠层双证据门把关），不是图面
+# 最小面积规则（分层表见 CARTOGRAPHY-CHECKLIST
+# 「最小面积分表（T-1）」）；与 M3 森林实务 64 m²
+# 的 4 m² 差为审计 M-4 在案项，本门维持待议。
 BANK_MIN_AREA = 60.0
 
 
@@ -168,6 +178,13 @@ def bank_mask_faces(grid):
                                rc[2][1] - rc[1][1])])
                 if sides[1] < 25.0:      # 短小团块不作岸带
                     continue
+                # 岸带须是「带」：平均宽度（面积/长边）
+                # ≤22 m。r20 复查实证：无此约束时整面
+                # 陡坡（餐厅东坡，坡面＋冠层全达标）被
+                # 生成成 408 席子（绿 28% vs 成图 6%）
+                # ——岸是线状地形，不是坡面本体。
+                if part.area / sides[1] > 22.0:
+                    continue
             except Exception:
                 continue
             sm = _smooth_poly(part)
@@ -175,6 +192,623 @@ def bank_mask_faces(grid):
                 if q.area >= 150.0:
                     out.append(grid.poly_to_xy(q))
     return out
+
+
+def cliff_foot_faces(grid):
+    """崖下带面生成（2026-11-19 Lijian 定案）：断崖/陡岸
+    下方的崖下带，植物虽不高，但属悬崖之下陡破碎地面、
+    不可能穿行，成图按深绿（≥408）表达——地形位置本身
+    即不可穿行证据，与植被高度、冠层无关。故本函数只
+    用坡度证据：坡度 ≥0.35（3 m 格）的连通带、带状门
+    （长边 ≥25 m、平均宽 ≤22 m，与岸带同门）→ 408 面
+    （图面坐标）。调用方负责与已有面求差（只补空白）。"""
+    from scipy import ndimage as _ndi
+    from shapely.geometry import box as _box
+    from shapely.ops import unary_union as _uu
+    slope = _slope3_grid(grid)
+    if slope is None:
+        return []
+    mask = slope >= 0.35
+    if not mask.any():
+        return []
+    mask = _ndi.binary_dilation(mask,
+                                structure=np.ones((3, 3)))
+    mask &= slope >= 0.30
+    lab, cnt = _ndi.label(mask, structure=np.ones((3, 3)))
+    d, st = grid.d_half, grid.d_step
+    out = []
+    for ci in range(1, cnt + 1):
+        cells = np.argwhere(lab == ci)
+        if len(cells) * st * st < 150.0:
+            continue
+        boxes = []
+        for i3, j3 in cells:
+            e_c = -d + (j3 + 0.5) * st
+            n_c = d - (i3 + 0.5) * st
+            boxes.append(_box(e_c - st / 2, n_c - st / 2,
+                              e_c + st / 2, n_c + st / 2))
+        try:
+            u = _uu(boxes)
+        except Exception:
+            continue
+        for part in LowBandGrid._polygonal_parts(u):
+            if part.area < 150.0:
+                continue
+            rect = part.minimum_rotated_rectangle
+            try:
+                rc = list(rect.exterior.coords)
+                sides = sorted([
+                    math.hypot(rc[1][0] - rc[0][0],
+                               rc[1][1] - rc[0][1]),
+                    math.hypot(rc[2][0] - rc[1][0],
+                               rc[2][1] - rc[1][1])])
+                if sides[1] < 25.0:
+                    continue
+                if part.area / sides[1] > 22.0:
+                    continue
+            except Exception:
+                continue
+            sm = _smooth_poly(part)
+            for q in LowBandGrid._polygonal_parts(sm):
+                if q.area >= 150.0:
+                    out.append(grid.poly_to_xy(q))
+    return out
+
+
+# ---- 崖下带下限·DTM 坡折通道（r102）----
+# 诊断（r102，QE 南带实测）：现有崖下 machinery 在停车场
+# 南带西段（x=−40，y −226..−248，成图深绿）三重断点——
+# ① 几何作用域：cliff_foot_faces 的掩膜是坡折本体
+#   （slope≥0.35 芯），坡脚带在坡折下缘之外：西段坡折芯
+#   在 y −216..−198（坡度峰 0.67、高差 7.2 m），白段位于
+#   其下脚 10–32 m 的缓坡裙（slope 0.10–0.20、高程续降
+#   2.3 m、slope<0.08 的平地在 −250 以南才出现）——掩膜
+#   到不了坡脚；东段（x=40）坡折芯在 −246..−234，白段
+#   正压在坡折本体上，故东成带、西独漏。
+# ② 生成通道只补空白：白段已被现有 forest 面（1,006 m²，
+#   y −264..−219）覆盖，生成面被求差消灭。
+# ③ 唯一升档通道 apply_bank_rule 要求冠层占比 ≥0.90，
+#   白段实测 0.62 被否——而崖下带则（2026-11-19 定案）
+#   明言位置证据独立于植被，冠层门与则相悖。
+# 本通道：坡折由 DTM 本身成立（不依赖已生成陡岸符号），
+# 坡脚带＝坡折芯向低处沿缓坡裙生长的连通域；对域内现有
+# 植被面设 ≥408 下限（只升不降、实勘面不动），与符号型
+# 崖下生成通道取并集（生成补空白、本通道抬已有面）。
+CF_CORE_SLOPE = 0.30      # 坡折芯：与 cliff 生成口径（0.35 芯
+                          # 膨胀至 0.30）的外缘一致；西/东段
+                          # 实测芯界 −216/−246 均在此口径下
+CF_CORE_MIN_CELLS = 9     # 芯连通域最小格数（81 m²），滤孤点
+CF_CORE_MIN_DROP = 5.0    # 芯连通域最小高程差（m）：真崖壁/
+                          # 台地边实测 8–28 m；山腹普通陡段连
+                          # 通域多 ≤4 m（r102 首版 1.0 门下
+                          # 108 面被抬、整片山腹成域——过宽）
+CF_CORE_MAX_WIDTH = 22.0  # 芯须是「带」：均宽（面积/长边）
+                          # ≤22 m，与岸带/崖下生成同门；停
+                          # 车场南崖实测 16.2 m；山顶北坡陡
+                          # 面系统 35.3 m 是坡面本体、不入
+CF_CORE_UPHILL_MAX = 0.16  # 芯上缘须有被挡的平顶：上坡侧
+                          # 12 m 环带（高程 ≥ 芯 P90−0.5 的
+                          # 格）平均坡度 ≤0.16——停车场台
+                          # 地实测 0.145；山腹陡段上坡仍陡
+                          # （0.18–0.23）被此门滤除
+CF_APRON_SLOPE_MIN = 0.08  # 坡脚裙下限：西段裙面实测 0.096–
+                          # 0.204，−250 以南降至 0.065–0.081
+                          # 且冠层消失（平地）——0.08 落带尾
+CF_APRON_MAX_CELLS = 13   # 生长距芯上限 ≈39 m（西段需 34 m）
+
+
+def cliff_foot_floor_faces(grid):
+    """DTM 坡折坡脚带多边形（图面坐标）：坡折芯（slope
+    ≥0.30 的实质连通域）＋向低处沿 ≥0.08 缓坡裙生长的坡
+    脚带。此为「下限域」——调用方对域内已有植被面设
+    ≥408 下限；空白处仍由 cliff_foot_faces 生成通道负责。
+    结果缓存于 grid 对象。"""
+    got = getattr(grid, "_cf_floor_faces", None)
+    if got is not None:
+        return got
+    from scipy import ndimage as _ndi
+    from shapely.geometry import box as _box
+    from shapely.ops import unary_union as _uu
+    slope = _slope3_grid(grid)
+    grid._cf_floor_faces = []
+    if slope is None or grid.dtm3 is None:
+        return []
+    dtm = np.where(grid.dtm3 > -900, grid.dtm3, np.nan)
+    valid = np.isfinite(dtm) & np.isfinite(slope)
+    d, st = grid.d_half, grid.d_step
+    core = (slope >= CF_CORE_SLOPE) & valid
+    if not core.any():
+        return []
+    lab, cnt = _ndi.label(core, structure=np.ones((3, 3)))
+    keep = np.zeros_like(core)
+    narrow_mask = np.zeros_like(core)   # 分段宽门切出的
+    # 窄墙段格（r110 rim 复合体身份判据的出身标记）
+    for ci in range(1, cnt + 1):
+        cells = lab == ci
+        nc = int(cells.sum())
+        if nc < CF_CORE_MIN_CELLS:
+            continue
+        ev = dtm[cells]
+        ev = ev[np.isfinite(ev)]
+        if ev.size == 0 or ev.max() - ev.min() \
+                < CF_CORE_MIN_DROP:
+            continue
+        # 带宽门：芯连通域协方差主轴长边，均宽＝面积/长边
+        ii, jj = np.where(cells)
+        _es = -d + (jj + 0.5) * st
+        _ns = d - (ii + 0.5) * st
+        _pts = np.column_stack([_es, _ns])
+        _cen = _pts - _pts.mean(0)
+        try:
+            _cov = np.cov(_cen.T)
+            _wv, _vv = np.linalg.eigh(_cov)
+            _pr = _cen @ _vv[:, ::-1]
+            _ext = _pr.max(0) - _pr.min(0)
+            _long = max(float(_ext[0]), 1.0)
+        except Exception:
+            continue
+
+        def _uphill_ok(_seg):
+            # 平顶门：上坡侧 12 m 环带（高程 ≥ 段 P90
+            # −0.5）平均坡度——被挡平顶实测 0.145，
+            # 山腹续陡 0.18+
+            _ev = dtm[_seg]
+            _ev = _ev[np.isfinite(_ev)]
+            if _ev.size == 0:
+                return False
+            _dil = _ndi.binary_dilation(
+                _seg, iterations=4)
+            _ring = _dil & ~_seg & valid
+            _p90 = np.percentile(_ev, 90)
+            _up = _ring & (dtm >= _p90 - 0.5)
+            if int(_up.sum()) >= 5:
+                if float(np.mean(slope[_up])) \
+                        > CF_CORE_UPHILL_MAX:
+                    return False
+            return True
+
+        if nc * st * st / _long > CF_CORE_MAX_WIDTH:
+            # 分段宽度门（r109，采石场实证）：连通域把
+            # 独立崖壁与整面陡坡链成一域时，整域均宽
+            # 一票否决会把真崖段连带杀掉——QE 采石场
+            # 西壁（局部宽 10–15 m、高差 7 m）与山顶
+            # 北坡陡面系统（均宽 35.3 m）同属一芯
+            # （13,527 m²），整域门下采石场崖下带整段
+            # 缺失。改按局部宽度分段：形态学开运算
+            # （半径 ≈11 m 盘）留下的部分＝局部宽
+            # ≥~22 m 的坡面本体（仍排除，与 r102
+            # 「坡面本体不入」原意一致）；开运算吃掉
+            # 的窄部逐段过格数/高差/平顶三门后入芯。
+            _dk = np.zeros((9, 9), dtype=bool)
+            for _a in range(9):
+                for _b in range(9):
+                    if (_a - 4) ** 2 + (_b - 4) ** 2 <= 16:
+                        _dk[_a, _b] = True
+            try:
+                _opened = _ndi.binary_opening(
+                    cells, structure=_dk)
+            except Exception:
+                continue
+            _narrow = cells & ~_opened
+            if not _narrow.any():
+                continue
+            _lab2, _cnt2 = _ndi.label(
+                _narrow, structure=np.ones((3, 3)))
+            for _si in range(1, _cnt2 + 1):
+                _seg = _lab2 == _si
+                _ns_c = int(_seg.sum())
+                if _ns_c < CF_CORE_MIN_CELLS:
+                    continue
+                _sev = dtm[_seg]
+                _sev = _sev[np.isfinite(_sev)]
+                if _sev.size == 0 or _sev.max() \
+                        - _sev.min() < CF_CORE_MIN_DROP:
+                    continue
+                if not _uphill_ok(_seg):
+                    continue
+                keep |= _seg
+                narrow_mask |= _seg
+                grid._cf_seg_diag = getattr(
+                    grid, "_cf_seg_diag", [])
+                grid._cf_seg_diag.append(
+                    ("narrow-seg", _ns_c * st * st,
+                     float(_sev.max() - _sev.min())))
+            continue
+        if not _uphill_ok(cells):
+            continue
+        keep |= cells
+    if not keep.any():
+        return []
+    # 密灌芯段（r109）：keep 芯逐连通段算 S27（band_c3
+    # >0.28 的 27 格窗占比，1 m 格采样）——崖下位置＋
+    # 密灌双证据同在的芯段（如采石场 rim），其坡脚域
+    # 在 apply 侧合成 410 下限；整域均值会被合并大域
+    # 稀释，故按芯段本体判定、apply 侧以芯段 15 m 缓
+    # 冲∩下限域定位。
+    grid._cf_core_dense = []
+    grid._cf_complex = []
+    try:
+        if grid.band_c3 is not None:
+            _sh1 = _ndi.uniform_filter(
+                (np.asarray(grid.band_c3, dtype=float)
+                 > 0.28).astype(float), size=27,
+                mode="nearest")
+            _gh1 = grid.g_half
+            _klab, _kcnt = _ndi.label(
+                keep, structure=np.ones((3, 3)))
+            for _ki in range(1, _kcnt + 1):
+                _kcells = np.argwhere(_klab == _ki)
+                if len(_kcells) < CF_CORE_MIN_CELLS:
+                    continue
+                _vals = []
+                for _i3, _j3 in _kcells:
+                    _ex = -d + (_j3 + 0.5) * st
+                    _ny = d - (_i3 + 0.5) * st
+                    _j1 = int(_ex + _gh1)
+                    _i1 = int(_gh1 - _ny)
+                    if 0 <= _i1 < _sh1.shape[0] \
+                            and 0 <= _j1 < _sh1.shape[1]:
+                        _vals.append(_sh1[_i1, _j1])
+                if not _vals or float(np.mean(_vals)) \
+                        < 0.20:
+                    continue
+                _kboxes = []
+                for _i3, _j3 in _kcells:
+                    _ec = -d + (_j3 + 0.5) * st
+                    _nc = d - (_i3 + 0.5) * st
+                    _kboxes.append(_box(
+                        _ec - st / 2, _nc - st / 2,
+                        _ec + st / 2, _nc + st / 2))
+                try:
+                    _ku = _uu(_kboxes)
+                except Exception:
+                    continue
+                for _kp in LowBandGrid._polygonal_parts(
+                        _ku):
+                    if _kp.area >= 81.0:
+                        grid._cf_core_dense.append(
+                            grid.poly_to_xy(_kp))
+                # rim 复合体（r110）：墙段出身（分段
+                # 宽门自宽分量切出的窄墙段，narrow_
+                # mask 占本分量 ≥50%）且密灌的芯段，
+                # 是离散地貌单元（崖壁/采石场 rim）：
+                # 其自带裙（自本段按原生长规则生长
+                # 的坡脚裙）与芯同属一个复合体，
+                # apply 侧 410 域以复合体为准。普通
+                # 坡链芯（整分量窄带）不入——其裙是
+                # 坡面续延、非单元边界，410 域仍以
+                # 芯＋15 m 为限（QE 实证：采石场段
+                # 复合体盖 fin 块 0.91、buf15 仅
+                # 0.71；坡链段整裙入 410 域会把坡
+                # 面 405 误升）。
+                try:
+                    _kmask = _klab == _ki
+                    _nshare = float(
+                        narrow_mask[_kmask].sum()) \
+                        / float(_kmask.sum())
+                    if _nshare >= 0.5:
+                        from collections import deque \
+                            as _dq_c
+                        _dist = np.where(
+                            _kmask, 0, -1).astype(
+                                np.int32)
+                        _qq = _dq_c(map(
+                            tuple, np.argwhere(_kmask)))
+                        _HH, _WW = slope.shape
+                        while _qq:
+                            _i, _j = _qq.popleft()
+                            _dc = _dist[_i, _j]
+                            if _dc >= CF_APRON_MAX_CELLS:
+                                continue
+                            for _di in (-1, 0, 1):
+                                for _dj in (-1, 0, 1):
+                                    if _di == 0 \
+                                            and _dj == 0:
+                                        continue
+                                    _ii = _i + _di
+                                    _jj = _j + _dj
+                                    if not (0 <= _ii < _HH
+                                            and 0 <= _jj
+                                            < _WW):
+                                        continue
+                                    if _dist[_ii, _jj] >= 0 \
+                                            or not valid[
+                                                _ii, _jj]:
+                                        continue
+                                    _s = slope[_ii, _jj]
+                                    if _s < \
+                                            CF_APRON_SLOPE_MIN \
+                                            or _s >= \
+                                            CF_CORE_SLOPE:
+                                        continue
+                                    if dtm[_ii, _jj] \
+                                            > dtm[_i, _j] \
+                                            + 0.3:
+                                        continue
+                                    _dist[_ii, _jj] = \
+                                        _dc + 1
+                                    _qq.append((_ii, _jj))
+                        _rboxes = []
+                        for _i3, _j3 in np.argwhere(
+                                _dist >= 0):
+                            _ec = -d + (_j3 + 0.5) * st
+                            _nc = d - (_i3 + 0.5) * st
+                            _rboxes.append(_box(
+                                _ec - st / 2,
+                                _nc - st / 2,
+                                _ec + st / 2,
+                                _nc + st / 2))
+                        if _rboxes:
+                            _ru = _uu(_rboxes)
+                            for _rp in \
+                                    LowBandGrid \
+                                    ._polygonal_parts(_ru):
+                                if _rp.area >= 100.0:
+                                    grid._cf_complex \
+                                        .append(
+                                            grid.poly_to_xy(
+                                                _rp))
+                except Exception:
+                    pass
+    except Exception:
+        grid._cf_core_dense = []
+    # 向低处生长：8 邻域 BFS，每步高程 ≤ 前沿格高程＋0.3 m
+    # （格噪声容差），坡度须仍在裙面区间 [0.08, 0.30)。
+    from collections import deque
+    dist = np.where(keep, 0, -1).astype(np.int32)
+    dq = deque(map(tuple, np.argwhere(keep)))
+    H, W = slope.shape
+    while dq:
+        i, j = dq.popleft()
+        dc = dist[i, j]
+        if dc >= CF_APRON_MAX_CELLS:
+            continue
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                if di == 0 and dj == 0:
+                    continue
+                ii, jj = i + di, j + dj
+                if not (0 <= ii < H and 0 <= jj < W):
+                    continue
+                if dist[ii, jj] >= 0 or not valid[ii, jj]:
+                    continue
+                s = slope[ii, jj]
+                if s < CF_APRON_SLOPE_MIN or s >= CF_CORE_SLOPE:
+                    continue
+                if dtm[ii, jj] > dtm[i, j] + 0.3:
+                    continue
+                dist[ii, jj] = dc + 1
+                dq.append((ii, jj))
+    foot = dist >= 0
+    lab2, cnt2 = _ndi.label(foot, structure=np.ones((3, 3)))
+    d, st = grid.d_half, grid.d_step
+    out = []
+    for ci in range(1, cnt2 + 1):
+        cells = np.argwhere(lab2 == ci)
+        if len(cells) * st * st < 100.0:
+            continue
+        boxes = []
+        for i3, j3 in cells:
+            e_c = -d + (j3 + 0.5) * st
+            n_c = d - (i3 + 0.5) * st
+            boxes.append(_box(e_c - st / 2, n_c - st / 2,
+                              e_c + st / 2, n_c + st / 2))
+        try:
+            u = _uu(boxes)
+        except Exception:
+            continue
+        for part in LowBandGrid._polygonal_parts(u):
+            if part.area < 100.0:
+                continue
+            sm = _smooth_poly(part)
+            for q in LowBandGrid._polygonal_parts(sm):
+                if q.area >= 100.0:
+                    out.append(grid.poly_to_xy(q))
+    grid._cf_floor_faces = out
+    grid._cf_floor_faces = out
+    return out
+
+
+def apply_cliff_foot_floor(records, floor_polys,
+                           protect=None, dense_polys=None,
+                           complex_polys=None):
+    """崖下带下限（r102）：与坡脚带域相交 ≥60 m² 的现有
+    植被面（≤406、非实勘定级）——相交占面 ≥85% 者整面
+    升 408，否则切分：带内部分另立 408 记录、带外余部
+    保留原 kind。就地改 records 并返回 (新增记录, 统计)。
+    只升不降；下限与既有判级取合成（max），不重复计。
+    protect：保护多边形列表（实勘裁决盘＋探针点缓冲）——
+    与之相交的面整面跳过：位置推断（L2/L3）不得改动 L4
+    裁决面与校准面（r102 首版无此护栏，切碎 q7 的 406
+    校准面，探针破防——教训入册）。
+    灌木合成（r109）：dense_polys 给出密灌芯段
+    （cliff_foot_floor_faces 按芯段 S27≥0.20 判定）
+    时，先行一遍 410 合成——域＝密灌芯段 15 m 缓冲
+    ∩下限域（崖下位置＋密灌双证据，成图采石场 rim
+    复合体读 410；目标 410 时 ≤408 的面可升，under
+    家族无 410 档自动保持），其余域再行 408 遍
+    （≤406）。dense_polys 缺失时行为与 r102 版逐字
+    一致。
+    rim 复合体（r110）：complex_polys 给出墙段出身
+    密灌芯段的自带裙复合体（cliff_foot_floor_faces
+    构造）时，410 域并入复合体∩下限域——rim＋内坡
+    ＋崖下带是一个地貌单元、整读 410（fin 采石场
+    块实证）；复合体由坡脚裙生长规则围成、止于裙
+    面坡度下限，不溢出到洼地平底（沉床花园）。"""
+    stats = {"converted": 0, "split": 0, "area": 0.0,
+             "hits": []}
+    if not floor_polys:
+        return [], stats
+    from shapely.ops import unary_union as _uu
+    try:
+        dom = _uu(floor_polys)
+    except Exception:
+        return [], stats
+    prot = None
+    if protect:
+        try:
+            prot = _uu(protect)
+        except Exception:
+            prot = None
+
+    def _apply(_records, _dom, _target, _max_cur, _note):
+        _added = []
+        _st = {"converted": 0, "split": 0, "area": 0.0,
+               "hits": []}
+        for r in _records:
+            cur = _RUNG.get(r.get("kind"))
+            if cur is None or cur > _max_cur:
+                continue
+            if r.get("field_override"):
+                continue
+            poly = r.get("poly")
+            if poly is None or poly.is_empty:
+                continue
+            _old = r["kind"]
+            if prot is not None:
+                try:
+                    if poly.intersection(prot).area > 1.0:
+                        continue
+                except Exception:
+                    pass
+            try:
+                inter = poly.intersection(_dom)
+            except Exception:
+                continue
+            if inter is None or inter.area < 60.0:
+                continue
+            if inter.area >= 0.85 * poly.area:
+                r["kind"] = _kind_for(r["kind"], _target)
+                r["evidence"] = (r.get("evidence") or "") \
+                    + _note
+                _st["converted"] += 1
+                _st["area"] += poly.area
+                _c = poly.centroid
+                _st["hits"].append((_c.x, _c.y, _old,
+                                    poly.area, poly.area))
+                continue
+            try:
+                rest = poly.difference(_dom)
+            except Exception:
+                continue
+            in_parts = [q for q in
+                        LowBandGrid._polygonal_parts(inter)
+                        if q.area >= 60.0]
+            rest_parts = [q for q in
+                          LowBandGrid._polygonal_parts(rest)
+                          if q.area >= 25.0]
+            if not in_parts:
+                continue
+            if not rest_parts:
+                r["kind"] = _kind_for(r["kind"], _target)
+                r["evidence"] = (r.get("evidence") or "") \
+                    + _note
+                _st["converted"] += 1
+                _st["area"] += poly.area
+                _c = poly.centroid
+                _st["hits"].append((_c.x, _c.y, _old,
+                                    poly.area, poly.area))
+                continue
+            r["poly"] = _uu(rest_parts)
+            _fa = 0.0
+            for q in in_parts:
+                nr = dict(r)
+                nr["kind"] = _kind_for(r["kind"], _target)
+                nr["poly"] = q
+                nr["evidence"] = (r.get("evidence") \
+                                  or "") + _note
+                _added.append(nr)
+                _fa += q.area
+            _st["split"] += 1
+            _st["area"] += _fa
+            _c = poly.centroid
+            _st["hits"].append((_c.x, _c.y, _old,
+                                poly.area, _fa))
+        return _added, _st
+
+    _pool = list(records)
+    if dense_polys:
+        try:
+            _dom_d = _uu([p.buffer(15.0)
+                          for p in dense_polys])
+            _dom_d = _dom_d.intersection(dom)
+            if complex_polys:
+                _cx = _uu(complex_polys).intersection(
+                    dom)
+                if _cx is not None \
+                        and not _cx.is_empty:
+                    _dom_d = _uu([_dom_d, _cx])
+                    stats["complex"] = round(
+                        float(_cx.area), 1)
+        except Exception:
+            _dom_d = None
+        if _dom_d is not None and not _dom_d.is_empty:
+                _a1, _s1 = _apply(
+                    _pool, _dom_d, 410, 408,
+                    "；崖下带下限＋密灌合成（DTM 坡折坡"
+                    "脚＋S27 密灌，r109）")
+                _pool = _pool + _a1
+                for _k in ("converted", "split", "area"):
+                    stats[_k] += _s1[_k]
+                stats["hits"] += _s1["hits"]
+                stats["dense410"] = _s1["converted"] \
+                    + _s1["split"]
+    _a2, _s2 = _apply(
+        _pool, dom, 408, 406,
+        "；崖下带下限（DTM 坡折坡脚位置判 ≥408，r102）")
+    for _k in ("converted", "split", "area"):
+        stats[_k] += _s2[_k]
+    stats["hits"] += _s2["hits"]
+    # 新增记录 = 两遍 added 中不属于原 records 的对象
+    _orig_ids = {id(r) for r in records}
+    added = [r for r in _pool if id(r) not in _orig_ids]
+    return added, stats
+
+
+def apply_cliff_foot_floor_all(records, areas, org_meta,
+                               grid, protect=None):
+    """崖下带下限全应用（r102）：canopy 记录＋areas 植被
+    面两路。就地改 records、返回 (areas, 合并统计)。已
+    ≥408 的面被下限函数自动跳过，故可在多个工序时点重
+    复调用（还原/场重判等晚出工序新生的 405 面靠晚时点
+    调用兜住）。protect 透传（裁决/探针保护）。"""
+    stats = {"converted": 0, "split": 0, "area": 0.0,
+             "hits": []}
+    faces = cliff_foot_floor_faces(grid)
+    if not faces:
+        return areas, stats
+    _dense = getattr(grid, "_cf_core_dense", None)
+    _cplx = getattr(grid, "_cf_complex", None)
+    added, st = apply_cliff_foot_floor(records, faces,
+                                       protect,
+                                       dense_polys=_dense,
+                                       complex_polys=_cplx)
+    if added:
+        records.extend(added)
+    veg = ("forest", "veg_slow", "veg_walk", "veg_fight",
+           "under_slow", "under_fight")
+    rec = [{"kind": _k, "poly": _p, "evidence": ""}
+           for _k, _p in areas if _k in veg]
+    add2, st2 = apply_cliff_foot_floor(rec, faces, protect,
+                                       dense_polys=_dense,
+                                       complex_polys=_cplx)
+    if st2["converted"] or st2["split"]:
+        kept = [(_k, _p) for _k, _p in areas
+                if _k not in veg]
+        areas = kept + [(_r["kind"], _r["poly"])
+                        for _r in rec] + \
+            [(_r["kind"], _r["poly"]) for _r in add2]
+        if org_meta is not None:
+            for _r in add2:
+                org_meta["area_meta"].append({
+                    "evidence": "崖下带下限切分（DTM 坡折"
+                                "坡脚，r102）",
+                    "confidence": "high",
+                    "key": "cliff_foot_floor"})
+    for _k in ("converted", "split", "area"):
+        stats[_k] += st[_k] + st2[_k]
+    stats["hits"] = st["hits"] + st2["hits"]
+    return areas, stats
 
 
 def apply_bank_rule(records, grid):
@@ -253,12 +887,19 @@ class LowBandGrid:
 
     def __init__(self, lat0, lon0, kx, ky, cos_d, sin_d,
                  band, tot, gnd, band_c3, maxh3, dtm3,
-                 g_half, d_half, d_step, has_c3, source_note):
+                 g_half, d_half, d_step, has_c3, source_note,
+                 mid=None):
         self.lat0, self.lon0 = lat0, lon0
         self.kx, self.ky = kx, ky
         self._cos, self._sin = cos_d, sin_d
         self.band, self.tot, self.gnd = band, tot, gnd
         self.band_c3 = band_c3
+        # 中带（2–6 m）计数格（r114-B 派生，T-7 生产化）：
+        # 与 band 同格（1 m、keep 且 cls!=2、2<=h<6）；旧 npz
+        # 无此数组时为 None，深级证据门据此静默（并在统计
+        # 里声明），不许拿低带单带冒充低+中带证据。
+        self.mid = mid
+        self.has_mid = mid is not None
         self.maxh3, self.dtm3 = maxh3, dtm3
         self.g_half = float(g_half)
         self.d_half, self.d_step = float(d_half), float(d_step)
@@ -367,6 +1008,47 @@ class LowBandGrid:
             feats["lb_dens_c3"] = float(bc3.sum()) / ncells
         return feats
 
+    def face_band_stats(self, poly_en):
+        """面内逐带计数汇总（r114-B 深级证据门用）：与
+        unit_feats 同栅格化口径，返回 {band, mid, tot,
+        gnd, cells} 原始计数（mid 无数据时为 None）；
+        面在格外/无有效格返回 None。"""
+        from PIL import Image, ImageDraw
+        if poly_en is None or poly_en.is_empty:
+            return None
+        minx, miny, maxx, maxy = poly_en.bounds
+        iy0, iy1, ix0, ix1 = self._win1(minx, maxx, miny, maxy)
+        if iy1 <= iy0 or ix1 <= ix0:
+            return None
+        w, h = ix1 - ix0, iy1 - iy0
+        img = Image.new("1", (w, h), 0)
+        dr = ImageDraw.Draw(img)
+        g = self.g_half
+
+        def px(e, n):
+            return (e + g - ix0, (g - n) - iy0)
+
+        from shapely.geometry import Polygon, MultiPolygon
+        parts = (list(poly_en.geoms)
+                 if isinstance(poly_en, MultiPolygon)
+                 else [poly_en])
+        for p in parts:
+            if isinstance(p, Polygon) and not p.is_empty:
+                dr.polygon([px(e, n)
+                            for e, n in p.exterior.coords],
+                           fill=1)
+        mask = np.asarray(img, dtype=bool)
+        if not mask.any():
+            return None
+        out = {"cells": int(mask.sum())}
+        for name, arr in (("band", self.band), ("tot", self.tot),
+                          ("gnd", self.gnd), ("mid", self.mid)):
+            if arr is None:
+                out[name] = None
+            else:
+                out[name] = float(arr[iy0:iy1, ix0:ix1][mask].sum())
+        return out
+
     def _agg_grid(self, k):
         """1 m 计数格按 k×k 聚合：返回 (share, tot, has_c3)。
         口径与特征协议一致（c3 优先、高度带代行）。"""
@@ -430,6 +1112,8 @@ def _grid_from_npz(path, proj):
     gnd = z["gnd"].astype(np.float64)
     band_c3 = (z["band_c3"].astype(np.float64)
                if "band_c3" in z.files else None)
+    mid = (z["mid"].astype(np.float64)
+           if "mid" in z.files else None)
     maxh3 = z["maxh"] if "maxh" in z.files else None
     dtm3 = z["dtm"] if "dtm" in z.files else None
     # 锚点对齐（v6.51）：边车带建格中心 lat0/lon0 时，若与本次
@@ -447,6 +1131,8 @@ def _grid_from_npz(path, proj):
             gnd = _shift_fill(gnd, *r1, 0.0)
             if band_c3 is not None:
                 band_c3 = _shift_fill(band_c3, *r1, 0.0)
+            if mid is not None:
+                mid = _shift_fill(mid, *r1, 0.0)
             st = float(meta.get("d_step", 3.0))
             r3 = (int(round(dn / st)), int(round(-de / st)))
             if maxh3 is not None:
@@ -469,7 +1155,8 @@ def _grid_from_npz(path, proj):
         d_half=meta.get("d_half", 645.0),
         d_step=meta.get("d_step", 3.0),
         has_c3=("band_c3" in z.files),
-        source_note=f"预计算点云特征格（{Path(path).name}）")
+        source_note=f"预计算点云特征格（{Path(path).name}）",
+        mid=mid)
 
 
 # ------------------------------------------------------------------
@@ -552,6 +1239,7 @@ def _grid_from_las(dirpath, proj, half_w, half_h):
     band = np.zeros((H, W))
     tot = np.zeros((H, W))
     gnd = np.zeros((H, W))
+    mid = np.zeros((H, W))
     bc3 = np.zeros((H, W))
     band3 = np.zeros((H3, W3))
     maxh = np.full((H3, W3), -np.inf)
@@ -574,6 +1262,8 @@ def _grid_from_las(dirpath, proj, half_w, half_h):
                 np.add.at(tot, (iy[ok], ix[ok]), 1.0)
                 inb = ok & (h >= BAND_LO) & (h <= BAND_HI)
                 np.add.at(band, (iy[inb], ix[inb]), 1.0)
+                inm = ok & (h >= 2.0) & (h < 6.0)
+                np.add.at(mid, (iy[inm], ix[inm]), 1.0)
                 gm = ok & (pts.classification == 2)
                 np.add.at(gnd, (iy[gm], ix[gm]), 1.0)
                 cm = ok & (pts.classification == 3)
@@ -596,7 +1286,8 @@ def _grid_from_las(dirpath, proj, half_w, half_h):
         d_step=step3, has_c3=has_c3,
         source_note=(f"LAS 现算（{len(sel)} 瓦片，DTM 地面填充 "
                      f"{fill:.0%}，class 3 "
-                     f"{'有' if has_c3 else '无'})"))
+                     f"{'有' if has_c3 else '无'})"),
+        mid=mid)
 
 
 def load_grid(proj, half_w, half_h):
@@ -1407,6 +2098,461 @@ def carve_clumps(records, grid, path_lines_xy, wildland=False):
     return stats, footprints
 
 
+def erode_open_parts(records, grid, min_part=120.0):
+    """公园口径回切（v6.54 临摹三轮，Lijian 2026-11-19
+    红圈）：冠层源绿面（405/406/408）按 9 m 格实测份额
+    回切——份额 ≤ DECISIVE_405（决定性开阔）的格从面内
+    切除，只留有灌木信号的斑块。成图口径：开阔坡地是
+    开阔地底色＋离散斑块＋点树，不是连片绿席子；树冠
+    相连≠地面相连，份额实测开阔处必须露底。无数据格
+    （tot=0，NaN）按未知保留、不切。切后各部过
+    _smooth_poly 去栅格锯齿（未被切的面也一并平滑边
+    缘）。就地替换 records（子面替母面），返回
+    (stats, removed_xy)：removed_xy 是被切除的足迹
+    （图面坐标），调用方须据此挖除 areas 层旧植被面，
+    否则空隙透出旧层。"""
+    from shapely.geometry import box as _box
+    from shapely.ops import unary_union as _uu
+    stats = {"cut": 0, "dropped": 0, "removed_m2": 0.0}
+    removed = []
+    share9, _has, k, (e0, n1) = grid.share_grid9()
+    open_union = getattr(grid, "_open_union", None)
+    if open_union is None:
+        open_mask = (~np.isnan(share9)) & \
+            (share9 <= DECISIVE_405)
+        if not open_mask.any():
+            grid._open_union = False
+            return stats, removed
+        ii, jj = np.where(open_mask)
+        boxes = []
+        for i, j in zip(ii, jj):
+            e_lo = e0 + j * k
+            n_hi = n1 - i * k
+            boxes.append(_box(e_lo, n_hi - k, e_lo + k, n_hi))
+        open_union = _uu(boxes)
+        grid._open_union = open_union
+    if open_union is False:
+        return stats, removed
+    ri = 0
+    while ri < len(records):
+        r = records[ri]
+        ri += 1
+        if r.get("source") != "canopy" \
+                or r.get("lb_status") != "ok":
+            continue
+        if r["kind"] not in ("forest", "veg_slow",
+                             "veg_walk"):
+            continue
+        try:
+            pen = grid.poly_to_en(r["poly"])
+            if not pen.intersects(open_union):
+                sm = _smooth_poly(r["poly"])
+                if sm is not None and not sm.is_empty:
+                    r["poly"] = sm
+                continue
+            cut_en = pen.intersection(open_union)
+            rest = pen.difference(open_union)
+            parts = [grid.poly_to_xy(p)
+                     for p in LowBandGrid._polygonal_parts(rest)
+                     if p.area >= min_part]
+            stats["removed_m2"] += cut_en.area
+            removed.append(r["poly"])
+            if not parts:
+                del records[ri - 1]
+                ri -= 1
+                stats["dropped"] += 1
+                continue
+            subs = []
+            for p in parts:
+                nr = dict(r)
+                nr["poly"] = _smooth_poly(p)
+                nr["evidence"] = (r.get("evidence") or "") + \
+                    "；实测开阔回切（v6.54）：份额≤0.020 的" \
+                    "格切除、只留信号斑块"
+                subs.append(nr)
+            records[ri - 1:ri] = subs
+            ri += len(subs) - 1
+            stats["cut"] += 1
+        except Exception:
+            continue
+    return stats, removed
+
+
+def split_by_canopy(records, grid, min_part=120.0,
+                    dens_keep=0.30):
+    """公园口径冠层分斑（临摹三轮，2026-11-19，Lijian 红
+    圈 C1/C2/花园南）：冠层源绿面按树群切分。成图的斑块
+    边界跟树群走（每块 = 一组树 + 其下灌木裙），我方冠
+    层面源头是 9 m 格 + 30 m 窗 + σ≈9 m 平滑的结构场，
+    树群间 4–10 m 的间隙在源头就被桥接成整片绿席。
+    本pass 用点云 maxh3（3 m 格最大高度）定冠层域：
+    冠层格（≥2.5 m）外扩 3 m 收冠裙、并上 9 m 窗密
+    度 ≥0.75 的连续低冠区，面与保留域求交得树群斑
+    块；落在间隙里的部分若
+    低带份额仍有信号（> DECISIVE_405）自成斑块保留
+    （信号优先于几何），无信号才切除并记足迹（调用方
+    据此挖 areas 旧层）。无 maxh3 数据时整段跳过。
+    就地替换 records，返回 (stats, removed_xy)。"""
+    from shapely.geometry import box as _box
+    from shapely.geometry import Point as _Pt
+    from shapely.ops import unary_union as _uu
+    stats = {"split": 0, "dropped": 0, "removed_m2": 0.0,
+             "gap_kept": 0}
+    removed = []
+    maxh3 = getattr(grid, "maxh3", None)
+    if maxh3 is None:
+        return stats, removed
+    keep_union = getattr(grid, "_canopy_keep_union", None)
+    if keep_union is None:
+        from scipy import ndimage as _ndi
+        dh = float(grid.d_half)
+        st = float(grid.d_step)
+        # 冠层格 = maxh3 ≥ 2.5 m（3 m 格）。保留域 =
+        # 冠层格外扩 1 格（3 m，收冠裙）∪ 9 m 窗密度
+        # ≥ 0.75 的连续低冠区（防灌木林分在 3 m 格上
+        # 斑驳碎裂）；两者皆无的格是间隙（鞍部），约
+        # ≥6 m 宽的草坪/空地带能切开。曾试 1 m 格
+        # tot−gnd−band 推冠层：gnd 并非全部地面回波、
+        # 差值在铺装面上都 ≥1（实测停车场 73% 格命
+        # 中），不可用——冠层只认 maxh。
+        valid = maxh3 > -900
+        crown = valid & (maxh3 >= 2.5)
+        cnt = _ndi.uniform_filter(valid.astype(float), size=3,
+                                  mode="nearest") * 9.0
+        crn = _ndi.uniform_filter(crown.astype(float), size=3,
+                                  mode="nearest") * 9.0
+        with np.errstate(invalid="ignore", divide="ignore"):
+            dens = np.where(cnt >= 8.5,
+                            crn / np.maximum(cnt, 1.0), np.nan)
+        keep = _ndi.binary_dilation(crown, iterations=1) \
+            | ((~np.isnan(dens)) & (dens >= 0.75))
+        keep &= _ndi.binary_dilation(valid, iterations=1)
+        if not keep.any():
+            grid._canopy_keep_union = False
+            return stats, removed
+        # 行程条带化（同行相邻保留格并成一条 3 m 高长条），
+        # 把框数压掉一个量级再求并集
+        boxes = []
+        for i in range(keep.shape[0]):
+            row = keep[i]
+            if not row.any():
+                continue
+            n_hi = dh - i * st
+            j = 0
+            while j < keep.shape[1]:
+                if row[j]:
+                    j0 = j
+                    while j < keep.shape[1] and row[j]:
+                        j += 1
+                    boxes.append(_box(-dh + j0 * st, n_hi - st,
+                                      -dh + j * st, n_hi))
+                else:
+                    j += 1
+        keep_union = _uu(boxes)
+        grid._canopy_keep_union = keep_union
+    if keep_union is False:
+        return stats, removed
+    share9, _has, k9, (e0, n1) = grid.share_grid9()
+
+    def _mean_share(pen):
+        minx, miny, maxx, maxy = pen.bounds
+        j0 = max(0, int(math.floor((minx - e0) / k9)))
+        j1 = min(share9.shape[1],
+                 int(math.ceil((maxx - e0) / k9)))
+        i0 = max(0, int(math.floor((n1 - maxy) / k9)))
+        i1 = min(share9.shape[0],
+                 int(math.ceil((n1 - miny) / k9)))
+        vals = []
+        for a in range(i0, i1):
+            for b in range(j0, j1):
+                v = share9[a, b]
+                if np.isnan(v):
+                    continue
+                if pen.contains(_Pt(e0 + (b + 0.5) * k9,
+                                     n1 - (a + 0.5) * k9)):
+                    vals.append(float(v))
+        return (sum(vals) / len(vals)) if vals else None
+
+    ri = 0
+    while ri < len(records):
+        r = records[ri]
+        ri += 1
+        if r.get("source") != "canopy" \
+                or r.get("lb_status") != "ok":
+            continue
+        if r["kind"] not in ("forest", "veg_slow",
+                             "veg_walk"):
+            continue
+        if r["poly"].area < 600.0:
+            continue
+        try:
+            pen = grid.poly_to_en(r["poly"])
+            if not pen.intersects(keep_union):
+                continue
+            kept_all = LowBandGrid._polygonal_parts(
+                pen.intersection(keep_union))
+            kept = [grid.poly_to_xy(p) for p in kept_all
+                    if p.area >= min_part]
+            gap_en = pen.difference(keep_union)
+            gap_kept = []
+            removed_m2 = sum(p.area for p in kept_all
+                             if p.area < min_part)
+            for p in LowBandGrid._polygonal_parts(gap_en):
+                if p.area < min_part:
+                    removed_m2 += p.area
+                    continue
+                ms = _mean_share(p)
+                if ms is None or ms > DECISIVE_405:
+                    gap_kept.append(grid.poly_to_xy(p))
+                else:
+                    removed_m2 += p.area
+            n_sub = len(kept) + len(gap_kept)
+            if n_sub <= 1 and removed_m2 <= 0:
+                continue
+            if removed_m2 > 0:
+                stats["removed_m2"] += removed_m2
+            removed.append(r["poly"])
+            subs = []
+            for p in kept + gap_kept:
+                nr = dict(r)
+                nr["poly"] = _smooth_poly(p)
+                nr["evidence"] = (r.get("evidence") or "") + \
+                    "；冠层密度分斑（临摹三轮）：按 9 m 窗" \
+                    "冠层密度鞍部切分树群斑块，间隙无信号" \
+                    "处露底、有信号处自成斑块"
+                subs.append(nr)
+            if not subs:
+                del records[ri - 1]
+                ri -= 1
+                stats["dropped"] += 1
+                continue
+            records[ri - 1:ri] = subs
+            ri += len(subs) - 1
+            stats["split"] += 1
+            stats["gap_kept"] += len(gap_kept)
+        except Exception:
+            continue
+    return stats, removed
+
+
+def canopy_fraction(grid, poly_xy):
+    """面内冠层格占比（maxh3 ≥ CANOPY_MIN_H，有效格为
+    分母）；无数据返回 None。修复批 5 地面层判据。"""
+    mh = grid.maxh3
+    if mh is None:
+        return None
+    try:
+        from PIL import Image, ImageDraw
+        pen = grid.poly_to_en(poly_xy)
+        d, st = grid.d_half, grid.d_step
+        minx, miny, maxx, maxy = pen.bounds
+        j0 = max(0, int(math.floor((minx + d) / st)))
+        j1 = min(mh.shape[1],
+                 int(math.ceil((maxx + d) / st)))
+        i0 = max(0, int(math.floor((d - maxy) / st)))
+        i1 = min(mh.shape[0],
+                 int(math.ceil((d - miny) / st)))
+        if j1 <= j0 or i1 <= i0:
+            return None
+        img = Image.new("1", (j1 - j0, i1 - i0), 0)
+        dr = ImageDraw.Draw(img)
+
+        def px(e, n):
+            return ((e + d) / st - j0, (d - n) / st - i0)
+
+        for p in LowBandGrid._polygonal_parts(pen):
+            dr.polygon([px(e, n) for e, n
+                        in p.exterior.coords], fill=1)
+        mask = np.asarray(img, dtype=bool)
+        if not mask.any():
+            return None
+        win = mh[i0:i1, j0:j1]
+        valid = (win > -900) & mask
+        if not valid.any():
+            return None
+        return float(((win >= CANOPY_MIN_H)
+                      & valid).sum() / valid.sum())
+    except Exception:
+        return None
+
+
+def slope_mean(grid, poly_xy):
+    """面内 dtm3 坡度均值；无数据返回 None。陡岸守卫用
+    （与证据文本无关的几何判据，canopy/areas 两路通用）。"""
+    sl = _slope3_grid(grid)
+    if sl is None:
+        return None
+    try:
+        from PIL import Image, ImageDraw
+        pen = grid.poly_to_en(poly_xy)
+        d, st = grid.d_half, grid.d_step
+        minx, miny, maxx, maxy = pen.bounds
+        j0 = max(0, int(math.floor((minx + d) / st)))
+        j1 = min(sl.shape[1],
+                 int(math.ceil((maxx + d) / st)))
+        i0 = max(0, int(math.floor((d - maxy) / st)))
+        i1 = min(sl.shape[0],
+                 int(math.ceil((d - miny) / st)))
+        if j1 <= j0 or i1 <= i0:
+            return None
+        img = Image.new("1", (j1 - j0, i1 - i0), 0)
+        dr = ImageDraw.Draw(img)
+
+        def px(e, n):
+            return ((e + d) / st - j0, (d - n) / st - i0)
+
+        for p in LowBandGrid._polygonal_parts(pen):
+            dr.polygon([px(e, n) for e, n
+                        in p.exterior.coords], fill=1)
+        mask = np.asarray(img, dtype=bool)
+        if not mask.any():
+            return None
+        vals = sl[i0:i1, j0:j1][mask]
+        vals = vals[np.isfinite(vals)]
+        if vals.size == 0:
+            return None
+        return float(vals.mean())
+    except Exception:
+        return None
+
+
+def signal_coverage(grid, poly_xy, thr):
+    """面被低带信号格（9 m 份额 ≥ thr）覆盖的面积占比。
+    树/草地面判定的地面证据：信号稀疏 = 地面不是灌木
+    层（草皮/维护地面），与冠层覆盖无关（Lijian 树/草
+    规则：先判地面、冠层不决定）。无数据返回 None。"""
+    share, has_c3, cell, (gx0, gy1) = grid.share_grid9()
+    if not has_c3:
+        return None
+    pen = grid.poly_to_en(poly_xy)
+    if pen is None or pen.is_empty or pen.area <= 0:
+        return None
+    minx, miny, maxx, maxy = pen.bounds
+    j0 = int(max(0, (minx - gx0) // cell))
+    j1 = int(min(share.shape[1],
+                 np.ceil((maxx - gx0) / cell)))
+    i0 = int(max(0, (gy1 - maxy) // cell))
+    i1 = int(min(share.shape[0],
+                 np.ceil((gy1 - miny) / cell)))
+    if j1 <= j0 or i1 <= i0:
+        return None
+    from shapely.geometry import box as _box
+    boxes = []
+    sub = share[i0:i1, j0:j1]
+    ii, jj = np.where(sub >= thr)
+    for a, b in zip(ii, jj):
+        gx = gx0 + (j0 + b) * cell
+        gy = gy1 - (i0 + a) * cell
+        boxes.append(_box(gx, gy - cell, gx + cell, gy))
+    if not boxes:
+        return 0.0
+    from shapely.ops import unary_union as _uu
+    u = _uu(boxes)
+    u = u.buffer(0) if not u.is_valid else u
+    try:
+        inter = pen.intersection(u)
+        return float(inter.area / pen.area)
+    except Exception:
+        return None
+
+
+def shrink_to_grade_signal(records, grid, min_part=120.0):
+    """树/草地面层·退绿（修复批 5a，2026-11-19，Lijian
+    「植物覆盖要区别树木和草皮」）：先判地面再定绿——
+    开阔冠层（<0.5）之下的绿级面（406/408/410），若足
+    迹大半没有本级灌木信号，地面本体是草皮：绿只留在
+    信号斑块（≥本级 ladder 份额、膨胀 1 格连通）上，
+    其余露底，底色由下层草地/开阔地决定，树另以点/
+    斑表达。闭合冠层（≥0.5）不动——那是林床，低带看
+    不透（遮蔽律）；陡岸升档面不动（岸则已 claim）。
+    就地替换 records，返回 (stats, removed_xy)，口径
+    同 erode_open_parts（调用方挖 areas 旧层）。"""
+    from shapely.geometry import box as _box
+    from shapely.ops import unary_union as _uu
+    stats = {"shrunk": 0, "dropped": 0, "removed_m2": 0.0}
+    removed = []
+    share9, _has, k, (e0, n1) = grid.share_grid9()
+    thr = {"veg_slow": LADDER_406, "veg_walk": LADDER_408,
+           "veg_fight": DECISIVE_408}
+    unions = {}
+    for kind, t in thr.items():
+        m = (~np.isnan(share9)) & (share9 >= t)
+        if not m.any():
+            unions[kind] = None
+            continue
+        boxes = []
+        ii, jj = np.where(m)
+        for i, j in zip(ii, jj):
+            e_lo = e0 + j * k
+            n_hi = n1 - i * k
+            boxes.append(_box(e_lo - k, n_hi - 2 * k,
+                              e_lo + 2 * k, n_hi + k))
+        unions[kind] = _uu(boxes)
+    ri = 0
+    while ri < len(records):
+        r = records[ri]
+        ri += 1
+        if r.get("source") != "canopy" \
+                or r.get("lb_status") != "ok":
+            continue
+        if r["kind"] not in thr:
+            continue
+        if "陡岸" in (r.get("evidence") or ""):
+            continue
+        u = unions[r["kind"]]
+        if u is None:
+            continue
+        try:
+            # 地面优先（r19 复查定案）：不再以冠层占比
+            # 豁免——E 坡冠占 0.93 的面恰是「密冠草皮
+            # 坡」本体，豁免等于规则自废。公园帧低带
+            # 定存在（v6.44 口径）：信号不在即地面非
+            # 灌木，绿只留信号斑块。无低带覆盖（cf
+            # 为 None）仍跳过（无据不判）。
+            if canopy_fraction(grid, r["poly"]) is None:
+                continue
+            pen = grid.poly_to_en(r["poly"])
+            if not pen.intersects(u):
+                removed.append(r["poly"])
+                stats["removed_m2"] += r["poly"].area
+                del records[ri - 1]
+                ri -= 1
+                stats["dropped"] += 1
+                continue
+            rest = pen.intersection(u)
+            parts = [grid.poly_to_xy(p)
+                     for p in LowBandGrid._polygonal_parts(rest)
+                     if p.area >= min_part]
+            if not parts:
+                removed.append(r["poly"])
+                stats["removed_m2"] += r["poly"].area
+                del records[ri - 1]
+                ri -= 1
+                stats["dropped"] += 1
+                continue
+            kept = _uu(parts)
+            if kept.area >= 0.85 * r["poly"].area:
+                continue
+            removed.append(
+                r["poly"].difference(kept))
+            stats["removed_m2"] += \
+                r["poly"].area - kept.area
+            subs = []
+            for p in parts:
+                nr = dict(r)
+                nr["poly"] = _smooth_poly(p)
+                nr["evidence"] = (r.get("evidence") or "") + \
+                    "；树/草地面层（修复批5）：开阔冠层下" \
+                    "绿面只留本级信号斑块、余部露草皮底"
+                subs.append(nr)
+            records[ri - 1:ri] = subs
+            ri += len(subs) - 1
+            stats["shrunk"] += 1
+        except Exception:
+            continue
+    return stats, removed
+
+
 def candidate_items(candidates, proj):
     """410 候选 → 实勘清单预建项（口径同 build_survey_items 项）。"""
     items = []
@@ -1489,8 +2635,8 @@ def write_diag_maps(base, grid, records, candidates, decl_deg):
 
     # ---- 图二：预测通行性及置信度 ----
     from shapely.geometry import MultiPolygon
-    grade_col = {405: "#ffffff", 406: "#C2FFBA", 407: "#C2FFBA",
-                 408: "#8AFF73", 409: "#8AFF73", 410: "#3DFF17"}
+    grade_col = {405: "#ffffff", 406: "#CDFABE", 407: "#CDFABE",
+                 408: "#60CD40", 409: "#60CD40", 410: "#12AA22"}
     fig, ax = plt.subplots(figsize=(8.2, 7.6))
     ax.set_facecolor("#f4f1e8")
 

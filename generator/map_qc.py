@@ -238,22 +238,22 @@ def _render_precheck(ctx):
         return None
 
 
-# PNG 像素锚点（与审计脚本同表，v6.40 色板）：name, rgb, 组
+# PNG 像素锚点（与审计脚本同表，r106 成图实测色板）：name, rgb, 组
 _RENDER_ANCH = [
     ("white", (255, 255, 255), "W"),
-    ("pale", (194, 255, 186), "P"),
-    ("mid", (138, 255, 115), "M"),
-    ("deep", (61, 255, 23), "D"),
-    ("yel", (255, 187, 54), "Y"),
-    ("water", (0, 255, 255), "water"),
-    ("paved", (242, 201, 170), "paved"),
+    ("pale", (205, 250, 190), "P"),
+    ("mid", (96, 205, 64), "M"),
+    ("deep", (18, 170, 34), "D"),
+    ("yel", (250, 184, 52), "Y"),
+    ("water", (4, 250, 252), "water"),
+    ("paved", (233, 168, 119), "paved"),
     ("sand", (234, 210, 126), "sand"),
     ("track", (217, 185, 138), "track"),
-    ("olive", (158, 186, 0), "olive"),
+    ("olive", (155, 185, 6), "olive"),
     ("bldg", (127, 127, 127), "bldg"),
-    ("flower", (166, 89, 192), "purple"),
+    ("flower", (168, 92, 196), "purple"),
     ("course", (180, 0, 180), "purple"),
-    ("contour", (192, 138, 72), "contour"),
+    ("contour", (172, 116, 58), "contour"),
     ("roadfill", (232, 167, 116), "paved"),
     ("northblue", (0, 158, 224), "water"),
     ("black", (0, 0, 0), "black"),

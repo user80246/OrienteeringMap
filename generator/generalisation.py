@@ -24,6 +24,7 @@ medium（OSM 显式标注）；遥感推断一律 low。
 
 import json
 import math
+import os
 import re
 import time
 from pathlib import Path
@@ -675,23 +676,36 @@ def build_survey_items(canopy_records, landform_pts,
                       "向、坎高，确认后再在编辑器按 104 补绘",
         })
     # 台面/台地候选（v6.47，QE 复刻对照）：DTM 推断的贴坎
-    # 平坦带——人工台地系统的骨架，图面不落图（同进同出
-    # 口径）、只立项；实勘确认台面范围与坎线走向后在编辑
-    # 器补绘。
+    # 平坦带——人工台地系统的骨架。2026-11-19 起口径改
+    # 为落图＋核实（Lijian 裁定：影像/DTM 判读出的特征
+    # 先生成、再由他实勘核实，不是不生成等他补绘）——
+    # 调用方已把候选落图（铺装台面落面、地形台面落边
+    # 线），本项语义为核实修边。
     for cand in bench_candidates:
         c = cand["poly"].centroid
         lat, lon = proj.inverse(c.x, c.y)
+        if cand.get("drawn"):
+            _grade = "台面已按 DTM 推断落图，请实勘核实"
+            _reason = ("由 HRDEM DTM 推断的贴坎平坦带（人工"
+                       "台地/梯田面），已在图上绘制（铺装者"
+                       "落面、余者落边线）；请实勘核实台面"
+                       "范围、坎线走向与台阶位置，属实则修"
+                       "边定稿，误报则在编辑器删除")
+        else:
+            _grade = "台面候选（未落图：不在建成系统内或与" \
+                     "铺装面重叠过高）"
+            _reason = ("由 HRDEM DTM 推断的贴坎平坦带；按取"
+                       "舍口径未落图（开阔地孤立平坦斑在奔跑"
+                       "中不可辨，或已属既有平面内部）；如实"
+                       "勘认为构成可辨台地，请在编辑器补绘")
         items.append({
-            "type": "台面候选（DTM 推断）",
+            "type": "台面（DTM 推断）",
             "lat": round(lat, 5), "lon": round(lon, 5),
-            "grade": "候选台面（未绘制，仅列入核勘清单待实勘确认）",
+            "grade": _grade,
             "area_m2": round(cand["area"]),
             "confidence": "low", "priority": "普通",
             "evidence": cand["evidence"],
-            "reason": "由 HRDEM DTM 推断的贴坎平坦带（人工"
-                      "台地/梯田面候选），未在图上绘制；请"
-                      "实勘确认台面范围、坎线走向与台阶位"
-                      "置，确认后在编辑器补绘台面与台阶",
+            "reason": _reason,
         })
     # 大面存疑自动立项（v6.39 §十＋§五/§六衔接）：阈值过
     # 滤在调用方（orienteering_map 接线），本函数只管立
@@ -1019,8 +1033,10 @@ def _classify_one_road(meta, style):
         "symbol": None, "legacy_level": None,
         "predicted": None, "confidence": "low",
         "predict_basis": None, "render": None,
+        "upgraded": False, "corridor_line": False,
         "bridge_tag": meta.get("bridge") in ("yes", "viaduct"),
         "name": meta.get("name"),
+        "oneway": meta.get("oneway"),
     }
     # 语境标记透传（v6.39 §十对账用）：orienteering_map 在
     # 定级前给 road_meta 打的 woodland_ctx / campus_ctx /
@@ -1029,6 +1045,8 @@ def _classify_one_road(meta, style):
     rec["woodland_ctx"] = bool(meta.get("woodland_ctx"))
     rec["campus_ctx"] = bool(meta.get("campus_ctx"))
     rec["near_building"] = bool(meta.get("near_building"))
+    rec["park_land"] = bool(meta.get("park_land"))
+    rec["seg_len_m"] = meta.get("seg_len_m")
     if hw == "steps":
         rec.update(symbol="532", vehicle="none",
                    distinctness="distinct",
@@ -1104,6 +1122,9 @@ def _classify_one_road(meta, style):
             rec["distinctness_src"] = \
                 "短距离铺装/近建筑/建成开敞语境（校园标准步道先验）"
     # ---- 符号 ----
+    _notes = []   # r101：附加注记（末尾统一并入 predict_basis；
+                  # 旧写法在升级块直接 append，随后被预判三元组
+                  # 的重建覆盖，注记恒丢失——实测教训）
     if style == "forest":
         if is_vehicle_hw:
             if rec["vehicle"] == "all_weather" \
@@ -1124,6 +1145,14 @@ def _classify_one_road(meta, style):
             else:
                 rec["symbol"] = "505"
     else:  # sprint（ISSprOM，另一套符号）
+        # r101（Lijian 2026-11-20 16:05 裁定「步道升级」）：
+        # 步行来源（footway/path）段以线符号落图、不作车
+        # 行带套边——升的是等级，不是画成带（r99 查实餐厅
+        # 北之字步道 footway 41406088 被画成双黑边带、与
+        # 成图线状读法不符）。车行来源段与带符号不动；
+        # highway=pedestrian（步行街/广场，面状）仍走下方
+        # 车辆支的 501，不在此列。
+        _ped_src = hw in ("footway", "path")
         if is_vehicle_hw or hw == "pedestrian":
             # 全天候车行道/步行街 → 501 铺装面；慢行/维护差的
             # 未铺装车道（含 track）→ 505 黑棕带
@@ -1145,7 +1174,15 @@ def _classify_one_road(meta, style):
                 # 1.0–1.3 mm），0.35 mm 黑线在成图上不存
                 # 在。R6 当时据的是另一张成图的线状步道，
                 # 本轮以 QE 成图＋用户标注为准。
-                rec["symbol"] = "501"
+                # r101 收窄：步行来源段不走此带——按上方裁
+                # 定改判 505 线符号（render=line 在下方赋
+                # 值）；非步行来源（cycleway 等）维持 501。
+                if _ped_src:
+                    rec["symbol"] = "505"
+                    _notes.append("步道线符号（r101 裁定："
+                                  "步行来源不成带）")
+                else:
+                    rec["symbol"] = "501"
             elif (w_tag is not None and w_tag < NARROW_PATH_MAX_M) \
                     or meta.get("sac_scale") in _ROUGH_SAC:
                 rec["symbol"] = "506"
@@ -1153,8 +1190,23 @@ def _classify_one_road(meta, style):
                 # 未铺装主步道同样成带（505 黑棕带，成图
                 # 口径）；只有 indistinct 小径走 507 线。
                 rec["symbol"] = "505"
+        # 黑线普升一级（r78，Lijian 2026-11-19 全图
+        # 裁决「所有黑线都提高一个等级」）：线符号小
+        # 径在图上普遍比成图弱一档——507 不明显小径
+        # →506 小径、506 小径→505 步道（未铺装者随
+        # 下方口径走 505 线符号）。带符号（501/505
+        # 带）与车行道不在此列；仅 sprint 口径（森
+        # 林图符号梯度不同，不动）。
+        if style != "forest" and rec["symbol"] == "507":
+            rec["symbol"] = "506"
+            rec["upgraded"] = True
+            _notes.append("黑线普升一级")
+        elif style != "forest" and rec["symbol"] == "506":
+            rec["symbol"] = "505"
+            rec["upgraded"] = True
+            _notes.append("黑线普升一级")
         if rec["symbol"] == "505" and not is_vehicle_hw \
-                and scls == "unpaved":
+                and (scls == "unpaved" or _ped_src):
             # v6.53（QE 临摹二轮，Lijian 2026-11-19「道
             # 路的细节一点没改」）：未铺装步道（dirt/
             # gravel/compacted 等）按 ISSprOM 505 **线符
@@ -1164,7 +1216,49 @@ def _classify_one_road(meta, style):
             # 装主步道改成带，公园土路与铺装路在图上再
             # 无区别。铺装步道仍走 501 带、车行慢行道
             # （track 等）仍成带，不动。
+            # r101 扩展：步行来源（footway/path）的 505
+            # 不论表面类别一律线绘——含普升自 506 者（旧
+            # 口径仅 unpaved 线绘，无表面标签的升级段被成
+            # 带）与 v6.49 支改判者（铺装步道）。车行慢行
+            # 道（track 等车辆来源）仍成带，不动。
             rec["render"] = "line"
+        if rec["symbol"] == "505" and not is_vehicle_hw \
+                and scls == "unpaved":
+            # r101 解耦：植被路径走廊半宽的「线型」谓词
+            # 冻结在 v6.53 旧口径（未铺装线绘小径）——走
+            # 廊建模的是路径的物理 tread 空隙，与显示符
+            # 号无关；显示改线（上方 render 扩展）不得改
+            # 变植被切割几何（r101 首渲实测：走廊随显示
+            # 变窄 → 切簇级联翻掉 q7/q9 探针面）。
+            rec["corridor_line"] = True
+        if style != "forest" and _ped_src \
+                and rec["symbol"] == "505" \
+                and rec.get("render") == "line" \
+                and not rec.get("bridge_tag") \
+                and meta.get("park_land") \
+                and (meta.get("seg_len_m") or 0) >= 200.0:
+            # 公园主路升级带（r108 追加 B，Lijian
+            # 2026-11-21 裁定：线/带待裁按「升级」落）：
+            # 成图把公园主路画成浅色带（东坡下行路、山
+            # 顶环路主段），r101 一律线绘把主路与小径
+            # 压成同一读法。判据＝步行来源 ∧ 公园陆域
+            # 内（park_land 旗标：陆域面并集 8 m 缓冲
+            # 内长度占比 ≥0.6）∧ 段长 ≥200 m（主路是
+            # 贯通长路，QE 候选实测 247–659 m）。升
+            # 501 带，带宽按成图量级 4.5 m（真 width
+            # 标签优先）；走廊物理不动（corridor_line
+            # 已按 505 口径定案于上方、_corr_half 不
+            # 读 501/505 之别，r101 解耦保持）；步道/
+            # 小径（短段、域外段）保持 r104 实线成果
+            # （0.35 mm 实线、等级不回退）。桥段不升
+            # （栏杆带另有画法）。
+            rec["symbol"] = "501"
+            rec["render"] = None
+            if rec["width_src"] != "tag":
+                rec["width_m"] = 4.5
+                rec["width_src"] = "main_road"
+            _notes.append("公园主路升级带（r108 B 裁定："
+                          "505 线→501 带，成图量级宽）")
         if rec["symbol"] in ("501", "505") \
                 and rec["width_m"] is None:
             rec["width_m"] = _PATH_DEFAULT_W.get(hw, 2.0)
@@ -1185,6 +1279,8 @@ def _classify_one_road(meta, style):
         _ev.append(rec["distinctness_src"])
     rec["predict_basis"] = "；".join(_ev) if _ev else \
         "仅 highway 类别与几何（薄证据）"
+    if _notes:
+        rec["predict_basis"] += "；" + "；".join(_notes)
     rec["confidence"] = "medium" if _ev else "low"
     rec["legacy_level"] = _legacy_level(rec, style)
     return rec
@@ -1419,6 +1515,26 @@ def _consolidate_plazas(roads, road_meta, areas):
                   if q.area >= PLAZA_MIN_AREA * 0.5]
     if not plazas:
         return roads, road_meta, 0, 0, 0
+    # r90 自查（Lijian 红圈「两条路消失」）：微段网密
+    # 集不等于广场——花园园路网的缓冲并集同样成
+    # 「面」，旧版照删网内段、再任植被面盖住，整园
+    # 路网连同穿越步道一起消失（QE 花园西口、东台
+    # 地实证）。判据：候选面 ≥50% 压在非铺装地面
+    # （花园/林地/草地/水面）上者不是广场、是绿地
+    # 里的路网——整面驳回、段全保留。真广场的底是
+    # 铺装，压盖率低。
+    _ground = [p for k, p in areas
+               if k in ("garden", "flowerbed", "forest",
+                        "veg_slow", "veg_walk", "veg_fight",
+                        "under_slow", "under_fight", "park",
+                        "open", "water", "pitch_grass")]
+    if _ground:
+        _gu = unary_union(_ground)
+        plazas = [_pg for _pg in plazas
+                  if _pg.intersection(_gu).area
+                  < 0.5 * _pg.area]
+        if not plazas:
+            return roads, road_meta, 0, 0, 0
     pu = unary_union(plazas)
     drop, clip = set(), {}
     for i in cand:
@@ -1687,6 +1803,7 @@ def analyse_road_network(records, roads, waters_line, bridges,
                 "width_m": rec["width_m"],
                 "hw": roads[i][0],
                 "as_line": rec.get("render") == "line",
+                "corridor_line": bool(rec.get("corridor_line")),
                 "break_half_m": max(0.4, 0.3 * _mm)}
         if sym in ROAD_BAND_EDGE[style] and not plan["as_line"]:
             _gw = rec["width_m"] or 3.0
@@ -2356,6 +2473,59 @@ def generalise_contours(elev, interval, scale, break_lines,
 
     out_lines = []
     dev_samples = []
+
+    def _loop_relief(seg, level):
+        """闭合环内包高差（r103，乙组 7）：环内网格极值
+        相对环高程的超出量。浅丘/浅洼（高差 < 半个等高
+        距）在成图上不成环——(−35,255) 处实测：真浅丘
+        隆起 ≈0.9 m < 2 m 等高距，成图不画，我方 DTM
+        采样却跨过 86 m 线成小环。环面积 ≥2,500 m²
+        的大地形不走此判（留给面积/周长门）。返回
+        None 表示无法判读（保守保留）。"""
+        try:
+            _pg = Polygon(seg)
+            if not _pg.is_valid or _pg.area <= 0 \
+                    or _pg.area >= 2500.0:
+                return None
+            _fx = np.asarray(fxs, dtype=float)
+            _fy = np.asarray(fys, dtype=float)
+            _fG = np.asarray(fG, dtype=float)
+            if _fx[0] > _fx[-1]:
+                _fx = _fx[::-1]
+                _fG = _fG[:, ::-1]
+            if _fy[0] > _fy[-1]:
+                _fy = _fy[::-1]
+                _fG = _fG[::-1, :]
+            _minx, _miny, _maxx, _maxy = _pg.bounds
+            _ix = np.searchsorted(_fx, [_minx, _maxx])
+            _iy = np.searchsorted(_fy, [_miny, _maxy])
+            _xs = _fx[max(0, _ix[0]):_ix[1] + 1]
+            _ys = _fy[max(0, _iy[0]):_iy[1] + 1]
+            if _xs.size == 0 or _ys.size == 0:
+                return None
+            from shapely.geometry import Point as _Pt
+            _vals = []
+            _sub = _fG[max(0, _iy[0]):_iy[1] + 1,
+                       max(0, _ix[0]):_ix[1] + 1]
+            for _r in range(len(_ys)):
+                for _c in range(len(_xs)):
+                    _v = _sub[_r, _c]
+                    if np.isfinite(_v) and _pg.contains(
+                            _Pt(float(_xs[_c]),
+                                float(_ys[_r]))):
+                        _vals.append(float(_v))
+            if len(_vals) < 3:
+                return None
+            _ctr = _pg.centroid
+            _icx = int(np.argmin(np.abs(_fx - _ctr.x)))
+            _icy = int(np.argmin(np.abs(_fy - _ctr.y)))
+            _cv = float(_fG[_icy, _icx])
+            if _cv >= level:
+                return max(_vals) - level
+            return level - min(_vals)
+        except Exception:
+            return None
+
     for lv in levels:
         lv = float(lv)
         bsegs = base.get(lv, [])
@@ -2395,6 +2565,13 @@ def generalise_contours(elev, interval, scale, break_lines,
                 if a < _min_loop_area \
                         or L0 < _min_loop_perim:
                     stats["dropped_loops"] += 1
+                    continue
+                _rel = _loop_relief(seg, lv)
+                if _rel is not None \
+                        and _rel < 0.5 * interval:
+                    stats["dropped_loops_relief"] = \
+                        stats.get("dropped_loops_relief",
+                                  0) + 1
                     continue
             elif L0 < _min_seg_len:
                 stats["dropped_frags"] += 1
@@ -2495,8 +2672,9 @@ def generalise_contours(elev, interval, scale, break_lines,
     # 原始网格的图面间距场筛——间距 ≥ 阈值的段才保留（陡
     # 处整线已密、加半线纯属添乱）；闭合小圈（不足一个等
     # 高距的小丘/浅洼，整线根本画不出）整圈保留。总长设
-    # 上限（≤ 成品整线总长的 35%），超了就抬高间距阈值
-    # 再筛，避免缓坡区虚线泛滥。提取用成品平滑网格，几何
+    # 上限（≤ 成品整线总长的 35%），超限按形状价值排序
+    # 取舍（修复批 6 代全局抬阈值），避免缓坡区虚线泛滥
+    # 又不饿死补形段。提取用成品平滑网格，几何
     # 与整线同源；抽稀容差同整线。
     form_lines = []
     try:
@@ -2518,6 +2696,20 @@ def generalise_contours(elev, interval, scale, break_lines,
                         _seg[0], _seg[-1]) < 1e-6
                     _sp = [spacing_at(x, y) for x, y in _seg]
                     if _closed:
+                        # 浅丘不冠顶（r103 乙组 7 二轮）：
+                        # 闭合辅助环同样过高差判——环内
+                        # 隆起 < 半个等高距者，辅助线不
+                        # 得凭空给浅丘戴冠（主线环已滤
+                        # 后 (−80,275) 残留的正是 87 m
+                        # 辅助环，丘顶仅高出零点几米）。
+                        _relf = _loop_relief(_seg, _lv)
+                        if _relf is not None and \
+                                _relf < 0.5 * interval:
+                            stats["form_dropped_relief"] = \
+                                stats.get(
+                                    "form_dropped_relief",
+                                    0) + 1
+                            continue
                         if _line_len(_seg) / mm >= 2.0 and \
                                 sum(1 for s in _sp if s >= thr_mm) \
                                 >= 0.6 * len(_sp):
@@ -2558,10 +2750,48 @@ def generalise_contours(elev, interval, scale, break_lines,
             _share_cap = 0.12
         stats["form_share_cap"] = _share_cap
         _picked = _select(_thr)
-        while sum(_line_len(s) for s in _picked) \
-                > _share_cap * _full_len and _thr < 6.0:
-            _thr += 0.5
-            _picked = _select(_thr)
+        # 形状价值排序（修复批 6，2026-11-19）：旧法超
+        # 上限就全局抬间距阈值（QE 实测 2.6→5.6 mm），
+        # 把缓坡上真正补形的线和陡坡边的噪声线一并饿
+        # 死——成图的辅助线密度恰集中在形状读不出处
+        # （C3 缓坡实证）。改法：基础阈值下全收，按
+        # 转角密度（rad/m，形状信息量；闭合小圈另加
+        # 权——小丘/浅洼整线画不出、全靠它）排序，贪
+        # 心留到总长上限为止，低价值段整段让位。
+        _tot0 = sum(_line_len(s) for s in _picked)
+        if _tot0 > _share_cap * _full_len:
+            def _shape_score(_seg):
+                if len(_seg) < 3:
+                    return 0.0
+                _tot = 0.0
+                for _a, _b, _c in zip(_seg, _seg[1:],
+                                      _seg[2:]):
+                    _v1 = (_b[0] - _a[0], _b[1] - _a[1])
+                    _v2 = (_c[0] - _b[0], _c[1] - _b[1])
+                    _n1 = math.hypot(*_v1)
+                    _n2 = math.hypot(*_v2)
+                    if _n1 < 1e-9 or _n2 < 1e-9:
+                        continue
+                    _cos = max(-1.0, min(1.0, (
+                        _v1[0] * _v2[0] + _v1[1] * _v2[1])
+                        / (_n1 * _n2)))
+                    _tot += math.acos(_cos)
+                _closed = len(_seg) >= 4 and math.dist(
+                    _seg[0], _seg[-1]) < 1e-6
+                return _tot / max(_line_len(_seg), 1.0) \
+                    + (0.05 if _closed else 0.0)
+
+            _picked.sort(key=_shape_score, reverse=True)
+            _cap_len = _share_cap * _full_len
+            _kept_s, _acc_len = [], 0.0
+            for _seg in _picked:
+                _L = _line_len(_seg)
+                if _acc_len + _L <= _cap_len or not _kept_s:
+                    _kept_s.append(_seg)
+                    _acc_len += _L
+            stats["form_dropped_shape"] = \
+                len(_picked) - len(_kept_s)
+            _picked = _kept_s
         # 平坦区抑制（v6.40，Camosun 复拆 §8）：bog 等平坦
         # 区辅助线总长反超等高线本体（实测 23.4 km vs
         # 19.4 km）——局部高差（段中点 ±50 m 窗口）不足 1
@@ -3405,6 +3635,3678 @@ def smooth_canopy_faces(records, mm, step_m=9.0):
         except Exception:
             continue
     return {"faces": changed}
+
+
+def _right_angle_share(p):
+    """边界顶点中近直角转角的占比。栅格提取的多边形满
+    是直角（台阶边），矢量/手绘面很少——以此识别哪些
+    面是栅格来源、需要自然化平滑，与坐标系朝向无关。"""
+    import math as _m
+    try:
+        coords = list(p.exterior.coords)
+    except Exception:
+        return 0.0
+    if len(coords) < 5:
+        return 0.0
+    n = 0
+    tot = 0
+    for i in range(1, len(coords) - 1):
+        ax = coords[i][0] - coords[i - 1][0]
+        ay = coords[i][1] - coords[i - 1][1]
+        bx = coords[i + 1][0] - coords[i][0]
+        by = coords[i + 1][1] - coords[i][1]
+        la = _m.hypot(ax, ay)
+        lb = _m.hypot(bx, by)
+        if la < 1e-9 or lb < 1e-9:
+            continue
+        tot += 1
+        if abs((ax * bx + ay * by) / (la * lb)) < 0.09:
+            n += 1
+    return n / tot if tot else 0.0
+
+
+def _tiered_smooth_poly(q, step_m=9.0):
+    """分档平滑单个多边形（与 smooth_canopy_faces 同口
+    径的抽稀＋Chaikin 链，档位按 areas 面收紧：强档容
+    差 1.2×step 压 30 m 窗口尺度的成块、漂移上限
+    0.8×step；中档 0.8/0.6；柔档 0.4/0.4。小面
+    （<400 m²）只走柔档，防被大容差抽稀吃掉。每档都
+    过面积/漂移校验，不过自动降档，再不过保原面。"""
+    tiers = ((1.2 * step_m, 0.8 * step_m, 0.08, 3),
+             (0.8 * step_m, 0.6 * step_m, 0.06, 2),
+             (0.4 * step_m, 0.4 * step_m, 0.05, 2))
+    if q.area < 400.0:
+        tiers = tiers[2:]
+    for _tol, _cap, _atol, _rounds in tiers:
+        _g = _smooth_one_poly(q, _tol, _cap,
+                              area_tol=_atol, rounds=_rounds)
+        if not _g.equals(q):
+            return _g
+    return q
+
+
+def _mean_turn_deg(p):
+    """边界顶点的平均绝对转角（度）。缓冲弧/圆盘类合
+    成面的转角小而均匀（完美弧线），天然边界转角分
+    布杂——以此识别「不正常半圆」类合成边界。"""
+    import math as _m
+    try:
+        coords = list(p.exterior.coords)
+    except Exception:
+        return 99.0
+    if len(coords) < 6:
+        return 99.0
+    tot = 0.0
+    n = 0
+    for i in range(1, len(coords) - 1):
+        ax = coords[i][0] - coords[i - 1][0]
+        ay = coords[i][1] - coords[i - 1][1]
+        bx = coords[i + 1][0] - coords[i][0]
+        by = coords[i + 1][1] - coords[i][1]
+        la = _m.hypot(ax, ay)
+        lb = _m.hypot(bx, by)
+        if la < 1e-9 or lb < 1e-9:
+            continue
+        c = max(-1.0, min(1.0, (ax * bx + ay * by) / (la * lb)))
+        tot += _m.degrees(_m.acos(c))
+        n += 1
+    return tot / n if n else 99.0
+
+
+def _jitter_poly(q, amp=0.7):
+    """给合成弧面加确定性的微扰（种子取面心，同图同
+    结果）：顶点沿随机方向偏移 ≤amp 米，打破完美圆
+    弧/正圆，再交分档平滑成自然曲线。无效则修补，
+    修不好返回原面。"""
+    import random as _rnd
+    try:
+        c = q.centroid
+        rng = _rnd.Random(int(c.x * 7) * 1000003
+                          + int(c.y * 7))
+        ext = [(x + rng.uniform(-amp, amp),
+                y + rng.uniform(-amp, amp))
+               for x, y in q.exterior.coords[:-1]]
+        if len(ext) < 3:
+            return q
+        g = Polygon(ext, [list(r.coords)
+                          for r in q.interiors])
+        if not g.is_valid:
+            g = g.buffer(0)
+        if g.is_empty or g.geom_type != "Polygon":
+            return q
+        if abs(g.area - q.area) > 0.12 * q.area:
+            return q
+        return g
+    except Exception:
+        return q
+
+
+def smooth_raster_veg_faces(faces, step_m=9.0,
+                            kinds=("forest", "veg_slow",
+                                   "veg_walk", "veg_fight",
+                                   "under_slow",
+                                   "under_fight")):
+    """植被面自然化（2026-11-19 Lijian 定案：植被边界
+    不要锐角、不要小矩形台阶、平滑过渡）：对 (kind,
+    poly) 列表中栅格来源的植被面做分档平滑；矢量来
+    源的面（OSM 手绘边界、真直角地物）不碰。返回
+    (新列表, 改动面数)。
+    r78 加强（黄圈裁决：边缘棱角＋不正常半圆）：
+    识别门由直角占比 ≥0.30 放宽到 ≥0.18（半平滑过
+    的台阶面此前漏网）；另加合成弧门——顶点 ≥25 且
+    平均转角 ≤14° 的光滑合成曲线（缓冲半圆/圆盘
+    边）先微扰破弧再平滑。"""
+    out = []
+    changed = 0
+    for k, p in faces:
+        if k not in kinds or p is None or p.is_empty:
+            out.append((k, p))
+            continue
+        try:
+            parts = list(p.geoms) \
+                if p.geom_type == "MultiPolygon" else [p]
+            new_parts = []
+            ch = False
+            for q in parts:
+                if q.is_empty:
+                    continue
+                _nv = len(list(q.exterior.coords))
+                if _right_angle_share(q) >= 0.18:
+                    g = _tiered_smooth_poly(q, step_m)
+                    if not g.equals(q):
+                        ch = True
+                    new_parts.append(g)
+                elif _nv >= 25 and _mean_turn_deg(q) <= 14.0:
+                    g = _tiered_smooth_poly(_jitter_poly(q),
+                                            step_m)
+                    if not g.equals(q):
+                        ch = True
+                    new_parts.append(g)
+                else:
+                    new_parts.append(q)
+            if not new_parts:
+                out.append((k, p))
+                continue
+            newp = unary_union(new_parts) \
+                if len(new_parts) > 1 else new_parts[0]
+            if ch and not newp.is_empty:
+                out.append((k, newp))
+                changed += 1
+            else:
+                out.append((k, p))
+        except Exception:
+            out.append((k, p))
+    return out, changed
+
+
+def median_shape(poly, min_len=12.0, min_aspect=3.0):
+    """隔离带形判据（2026-11-20 Lijian 定案：隔离带
+    绿化不能按尺寸忽略——长条种植带面积小但属人工
+    地物表达）：最小外接旋转矩形的长边 ≥min_len m
+    且长宽比 ≥min_aspect 者判为带状（隔离带/分车
+    带种植），各忽略/选画工序须豁免。"""
+    try:
+        if poly is None or poly.is_empty:
+            return False
+        rr = poly.minimum_rotated_rectangle
+        cs = list(rr.exterior.coords)
+        if len(cs) < 4:
+            return False
+        import math as _m
+        sides = []
+        for a, b in zip(cs, cs[1:]):
+            sides.append(_m.hypot(b[0] - a[0],
+                                  b[1] - a[1]))
+        sides = [s for s in sides if s > 0.01]
+        if len(sides) < 2:
+            return False
+        lo, sh = max(sides), min(sides)
+        return lo >= min_len and lo / max(sh, 0.01) \
+            >= min_aspect
+    except Exception:
+        return False
+
+
+def _median_identity(u, paved_u, dividers_u, veh_u):
+    """隔离带身份判据（r102，Lijian 2026-11-20 18:26
+    裁定：「隔离带的绿植是不能跨越的」——分隔带栽植
+    是密植屏障灌木，整带 410 下限，不走面积中位）：
+    ① 带域 ≥50% 落在停车场分隔带域（organize 预扫的
+       relation 内环，org_meta parking_dividers）内；或
+    ② 带域长轴法向两侧都邻接车行面（铺装面∪车行道
+       带）：外扩 6 m 环带与车行面的接触域按长轴分
+       左右，两侧接触面积各 ≥max(带面积 10%, 20 m²)
+       ——道路中央分隔带形态（两侧都是车行道）。
+    只有一侧邻车行面的是路缘绿化带、不是隔离带。
+    ②另有形状门：旋转矩形长 ≥40 m、均宽（面积/
+    长）≤18 m、长宽比 ≥2.5——两条街之间的整块
+    公园/林地（宽数十米）两侧也邻车行面，但那是
+    街区、不是隔离带（r102 首渲实测：4,392 m² 林
+    块与 4,543 m² 花园床簇被②误纳，加门排除；
+    真分隔带宽数米至十余米、沿路延展）。均宽而
+    非矩形短边：分隔带域常是分段链/L 形，矩形短
+    边会把链宽误算成数十米（Cambie 主带 1,512 m²
+    曾被短边口径误杀，二渲修正）。"""
+    if u is None or u.is_empty:
+        return False
+    if dividers_u is not None:
+        try:
+            if u.intersection(dividers_u).area \
+                    >= 0.5 * u.area:
+                return True
+        except Exception:
+            pass
+    if veh_u is None:
+        return False
+    try:
+        _rr0 = u.minimum_rotated_rectangle
+        _cs0 = list(_rr0.exterior.coords)
+        _sd = [math.hypot(b[0] - a[0], b[1] - a[1])
+               for a, b in zip(_cs0, _cs0[1:])]
+        _sd = [s for s in _sd if s > 0.01]
+        if len(_sd) < 2:
+            return False
+        _L0 = max(_sd)
+        _W0 = u.area / max(_L0, 0.01)
+        if _L0 < 40.0 or _W0 > 18.0 \
+                or _L0 / max(_W0, 0.01) < 2.5:
+            return False
+    except Exception:
+        return False
+    try:
+        ring = u.buffer(6.0).difference(u)
+        contact = ring.intersection(veh_u)
+        if contact is None or contact.is_empty:
+            return False
+        rr = u.minimum_rotated_rectangle
+        cs = list(rr.exterior.coords)
+        edges = []
+        for a, b in zip(cs, cs[1:]):
+            edges.append((math.hypot(b[0] - a[0],
+                                     b[1] - a[1]), a, b))
+        if not edges:
+            return False
+        edges.sort(reverse=True)
+        _, _a, _b = edges[0]
+        _ax = (_b[0] - _a[0], _b[1] - _a[1])
+        _L = math.hypot(*_ax) or 1.0
+        _ax = (_ax[0] / _L, _ax[1] / _L)
+        _c0 = u.centroid
+        _left = _right = 0.0
+        for part in _polygonal_parts(contact):
+            _cc = part.centroid
+            _s = _ax[0] * (_cc.y - _c0.y) \
+                - _ax[1] * (_cc.x - _c0.x)
+            if _s >= 0:
+                _left += part.area
+            else:
+                _right += part.area
+        _need = max(0.10 * u.area, 20.0)
+        return _left >= _need and _right >= _need
+    except Exception:
+        return False
+
+
+def unify_green_belts(faces, paved_gap=4.0, join_gap=8.0,
+                      min_group_area=250.0, slope_fn=None,
+                      slope_thr=None, dividers_u=None,
+                      veh_u=None, shrub_fn=None,
+                      shrub_thr=0.20, protect_pts=None):
+    """绿化带整带认定（r97 定性层第一步；r98 第二步，
+    2026-11-20 Lijian 定性总纲：「制图员整带按深绿
+    判，是因为他先认出这是绿化带」——身份在先、定
+    级在后）。在全部判级工序之后、收官修饰之前运
+    行：把贴着铺装平面边缘的植被认成「一条带」整
+    带定级成形，不许信号把整带切成条纹/白缝：
+    ① 景观栽植带（带内景观面面积占多数）→ 整带
+       橄榄（park）；
+    ② 植被带 → 整带一色，级由带核心定（r98 改：
+       被包围的接缝小面与缘带条不计入序数中位——
+       r97 实证整带中位被 405/406 缝面拖浅一档）；
+    ③ 建成综合体语境（r98 新增）：综合体包络（建
+       筑＋铺装并集外扩 30 m、填洞）内、贴铺装边、
+       成弧/成带的景观面与小碎植被面，按位置认景
+       观带身份——组面积 ≥70% 落包络内且成员皆非
+       林地大面者，整带橄榄（QE 山顶上圆：圆顶北
+       弧带与餐厅床面在 r97 均未成带——弧带碎片不
+       过带状门、床面类别不在候选内，身份只能由位
+       置给出）；
+    ④ 大面缘带条（r98 新增）：≥900 m² 的植被大
+       面贴铺装边时，其 14 m 缘带条可作带成员（带
+       身份由位置与贴边形态给出）——r97 实证停车
+       场南带西段不是碎片而是大片林面的南缘，严
+       格带状门整段落空。缘带条只入带域、不参与
+       定级（其母面级是林内判读，不是缘的判读）。
+    床带簇不在本函数内（r100 十诊改架构）：簇通
+       道前置时消费面会整体搅乱带分组（九轮诊断
+       实证），改由 unify_bed_clusters 在整带认定
+       之后独立运行、只改色不改形。
+    坡度加深（r100 B）：带域连通片按片形＋片均
+       坡度加深一级（slope_fn/slope_thr 注入；作
+       用域论证见 _deepen_part 注）。
+    候选门（严格路）：带状（median_shape：长
+    ≥12 m、长宽比 ≥3）、旋转矩形短边 2.5–26 m、
+    距铺装面 ≤paved_gap m。带域只由候选面并集构
+    成（不外扩、不闭合——闭合只许用于扣减掩膜，
+    r74 通则）；带域从全部植被/景观面中差分后以
+    单面回填。返回 (新列表, 统计 dict)。
+    ORIMAP_BELT_DEBUG=1 时逐组打印诊断。"""
+    _veg = ("forest", "veg_slow", "veg_walk",
+            "veg_fight", "under_slow", "under_fight")
+    _land = ("park", "island", "garden", "flowerbed")
+    _ord = {"forest": 0, "veg_slow": 1, "under_slow": 1,
+            "veg_walk": 2, "veg_fight": 3,
+            "under_fight": 3}
+    _kind_by_ord = {0: "forest", 1: "veg_slow",
+                    2: "veg_walk", 3: "veg_fight"}
+    stats = {"belts": 0, "olive": 0, "graded": 0,
+             "faces_in": 0, "strips": 0, "context": 0,
+             "olive_pos": 0, "slope_up": 0,
+             "slope_skip": 0, "median": 0,
+             "median_list": [], "shrub_up": 0,
+             "shrub_skip": 0}
+    _dbg = bool(os.environ.get("ORIMAP_BELT_DEBUG"))
+    try:
+        paved = [p for k, p in faces if k == "paved"
+                 and p is not None and not p.is_empty]
+        if not paved:
+            return faces, stats
+        paved_u = unary_union(paved)
+
+        def _sides(p):
+            rr = p.minimum_rotated_rectangle
+            cs = list(rr.exterior.coords)
+            ss = []
+            for a, b in zip(cs, cs[1:]):
+                ss.append(math.hypot(b[0] - a[0],
+                                     b[1] - a[1]))
+            return [s for s in ss if s > 0.01]
+
+        # 建成综合体包络（r98 ③ 的包络构造前置，r100
+        # 床带簇通道也要用）：建筑（roof）＋铺装并集
+        # 外扩 30 m、逐片填洞。
+        _env = None
+        try:
+            _hard = [p for k, p in faces
+                     if k in ("paved", "roof")
+                     and p is not None and not p.is_empty]
+            if _hard:
+                _hb = unary_union(_hard).buffer(30.0)
+                _parts = list(_hb.geoms) \
+                    if hasattr(_hb, "geoms") else [_hb]
+                _env = unary_union(
+                    [Polygon(g.exterior) for g in _parts
+                     if not g.is_empty])
+        except Exception:
+            _env = None
+        # 住宅语境域（r103 橄榄审计）：住宅块内的花园
+        # 条带不是景观带——成图按住宅地（白）读，位
+        # 置/景观认橄榄在住宅语境一律不火（QE 帧西
+        # 侧住宅区 8 条误认实证）。
+        _res_u = None
+        try:
+            _res = [p for k, p in faces
+                    if k == "residential"
+                    and p is not None and not p.is_empty]
+            if _res:
+                _res_u = unary_union(_res)
+        except Exception:
+            _res_u = None
+        _used = set()
+        # 定点插桩（r110，env ORIMAP_BELT_WATCH=<pkl
+        # 路径>，内容 [(name, poly), ...]）：逐工序
+        # dump 观察多边形内的 kind 覆盖与相交面清单，
+        # 定位带阶重差分切散背书面/芯面的确切工序。
+        # 无 env 时零开销、行为不变。
+        _watch = []
+        if os.environ.get("ORIMAP_BELT_WATCH"):
+            try:
+                import pickle as _pk_w
+                with open(os.environ[
+                        "ORIMAP_BELT_WATCH"], "rb") as _f:
+                    _watch = _pk_w.load(_f)
+            except Exception as _we:
+                print(f"    [带插桩] 观察多边形加载失败"
+                      f"（{_we}）")
+                _watch = []
+
+        def _watch_dump(_stage, _flist):
+            if not _watch:
+                return
+            for _wn, _wp in _watch:
+                _cov = {}
+                _big = []
+                for _k, _p in _flist:
+                    if _p is None or _p.is_empty:
+                        continue
+                    try:
+                        _ia = _p.intersection(_wp).area
+                    except Exception:
+                        continue
+                    if _ia < 1.0:
+                        continue
+                    _cov[_k] = _cov.get(_k, 0.0) + _ia
+                    if _ia >= 50.0:
+                        _big.append((_k, round(_p.area),
+                                     round(_ia)))
+                print(f"    [带插桩·{_stage}] {_wn} "
+                      f"覆盖 "
+                      + " ".join(
+                          f"{_k}:{_v:.0f}"
+                          for _k, _v in sorted(
+                              _cov.items(),
+                              key=lambda kv: -kv[1]))
+                      + f" | 大面 {_big}")
+        _watch_dump("in", faces)
+
+        def _slope_grade(_bk, _u):
+            """组坡度采样（仅供带诊断打印，不再改
+            级）：组级整域加深已废——r100 首渲实证
+            误伤 q9（其实勘定值面是南带巨组的一个
+            宽面连通片，整域加深把它一并推深）。
+            现行加深作用域见回填处 _deepen_part。"""
+            if slope_fn is None or slope_thr is None:
+                return _bk, None
+            try:
+                return _bk, slope_fn(_u)
+            except Exception:
+                return _bk, None
+
+        def _deepen_part(_bk, _q):
+            """带域连通片坡度加深（r100 B，Lijian
+            2026-11-20 15:15 裁定：通过性＝植被×坡
+            度合成；作用域经三轮标定收定）：
+            标定事实（DTM 实测）——① 普遍阈值不存
+            在：q7/q9 林内裁决面坡度 0.26/0.29 比
+            南带西段带面（0.16）还陡；② 组级加深
+            误伤 q9：其面（均坡 0.178）是南带巨组
+            （域坡 0.27）的一个宽面连通片；③ 能同
+            时拟合的区分是「片的形态×片的坡度」：
+            成图画深的是带形陡片（弧带片 0.31、南
+            带东段条片 0.26），宽面坡面（q9 片
+            0.178、73×120 m）保持植被裁决级。故：
+            片须带形（median_shape 长 ≥12 m、长宽
+            比 ≥3，引擎自有带形判据）且片均坡度
+            ≥slope_thr（0.22）→ 加深一级（封顶
+            410）。南带西段条片坡度 0.16 不达门—
+            —其成图深色是崖下位置效应（崖下带则
+            的领域），不在坡度量级加深内，如实记
+            账。成员面片级加深亦试过：带域碎成小
+            片后床带簇通道把 q9 点上小片改成橄榄
+            （三渲实证）——细粒度与簇通道相冲，废；
+            本作用域在 QE 只命中整片带形陡片（弧
+            带已封顶、南带域片是合并系统不过带形
+            门），效应有限但口径干净、探针零误伤，
+            三轮作用域的取舍与数据表见台账 r100。
+            橄榄不加深；无采样跳过并计数。"""
+            if _bk == "park" or _bk not in _ord \
+                    or slope_fn is None \
+                    or slope_thr is None:
+                return _bk
+            if _ord[_bk] >= 3:
+                return _bk
+            try:
+                if not median_shape(_q, min_len=12.0,
+                                    min_aspect=3.0):
+                    return _bk
+                _s = slope_fn(_q)
+            except Exception:
+                return _bk
+            if _s is None:
+                stats["slope_skip"] += 1
+                return _bk
+            if _s >= slope_thr:
+                stats["slope_up"] += 1
+                return _kind_by_ord[_ord[_bk] + 1]
+            return _bk
+
+        def _segment_floor(_bk, _q):
+            """带片沿轴分段下限（r111 F4，B-05：带按
+            25–30 m 分段定级）。整片均值两头误判：密
+            段被稀释（D-V6 带内 410 碎裂、成图整读）
+            与疏段被误抬（D-V7 南带东段整片 410、成
+            图镶嵌）。r108 两版片内剖分净负的教训在
+            作用域——无门剖分切碎 q9 宽面宿主；本版
+            只剖已过带形门的片（宽面永不入），宿主
+            片另由调用方 protect_pts 整片排除在先。
+            切法：旋转矩形长轴按 27 m 切片，段均
+            S27 ≥ shrub_thr → 该段下限（段命中隔离
+            判据 → 橄榄）；段 <60 m² 随前段；下限
+            碎片 <25 m² 归原级防 speck。采用条件：
+            下限面积 ≥60 m² 且 ≤92% 片面积（全密/
+            全疏回落整片逻辑）。"""
+            try:
+                _rr = _q.minimum_rotated_rectangle
+                _rc = list(_rr.exterior.coords)
+                if len(_rc) < 5:
+                    return None
+                _edges = []
+                for _a, _b in zip(_rc, _rc[1:]):
+                    _edges.append((math.hypot(
+                        _b[0] - _a[0], _b[1] - _a[1]),
+                        _a, _b))
+                _edges.sort(key=lambda e: -e[0])
+                _L, _a0, _a1 = _edges[0]
+                if _L < 40.0:
+                    return None
+                _ux, _uy = ((_a1[0] - _a0[0]) / _L,
+                            (_a1[1] - _a0[1]) / _L)
+                _vx = _vy = None
+                _W = 0.0
+                for _len2, _b0, _b1 in _edges[1:]:
+                    if _len2 <= 0.01 \
+                            or _len2 >= _L - 1e-6:
+                        continue
+                    if math.hypot(_b0[0] - _a0[0],
+                                  _b0[1] - _a0[1]) \
+                            < 1e-6:
+                        _vx, _vy = (
+                            (_b1[0] - _b0[0]) / _len2,
+                            (_b1[1] - _b0[1]) / _len2)
+                        _W = _len2
+                        break
+                    if math.hypot(_b1[0] - _a0[0],
+                                  _b1[1] - _a0[1]) \
+                            < 1e-6:
+                        _vx, _vy = (
+                            (_b0[0] - _b1[0]) / _len2,
+                            (_b0[1] - _b1[1]) / _len2)
+                        _W = _len2
+                        break
+                if _vx is None:
+                    return None
+                _n = max(1, int(round(_L / 27.0)))
+                _step = _L / _n
+                _slices = []
+                for _i in range(_n):
+                    _t0 = _i * _step \
+                        - (2.0 if _i == 0 else 0.0)
+                    _t1 = (_i + 1) * _step \
+                        + (2.0 if _i == _n - 1
+                           else 0.0)
+                    _corn = []
+                    for _t, _w in ((_t0, -2.0),
+                                   (_t1, -2.0),
+                                   (_t1, _W + 2.0),
+                                   (_t0, _W + 2.0)):
+                        _corn.append((
+                            _a0[0] + _ux * _t
+                            + _vx * _w,
+                            _a0[1] + _uy * _t
+                            + _vy * _w))
+                    _inter = _q.intersection(
+                        Polygon(_corn))
+                    if _inter is None \
+                            or _inter.is_empty:
+                        _slices.append(None)
+                    else:
+                        _slices.append(_inter)
+                _dec = []
+                _prev = False
+                for _poly in _slices:
+                    if _poly is None \
+                            or _poly.area < 60.0:
+                        _dec.append(_prev)
+                        continue
+                    _sv = shrub_fn(_poly)
+                    _fl = (_sv is not None
+                           and _sv >= shrub_thr)
+                    _dec.append(_fl)
+                    _prev = _fl
+                _floor_parts, _base_parts = [], []
+                for _poly, _fl in zip(_slices, _dec):
+                    if _poly is None:
+                        continue
+                    for _part in _polygonal_parts(
+                            _poly):
+                        if _fl and _part.area >= 25.0:
+                            _floor_parts.append(_part)
+                        else:
+                            _base_parts.append(_part)
+                _fa = sum(p.area for p in _floor_parts)
+                if _fa < 60.0 or _fa > 0.92 * _q.area:
+                    _why = "low" if _fa < 60.0 \
+                        else "full"
+                    stats["seg_none_" + _why] = \
+                        stats.get(
+                            "seg_none_" + _why, 0) + 1
+                    return None
+                _res = []
+                if _floor_parts:
+                    _fu = unary_union(_floor_parts)
+                    for _part in _polygonal_parts(_fu):
+                        if _part.area < 10.0:
+                            continue
+                        if _median_identity(
+                                _part, paved_u,
+                                dividers_u, veh_u):
+                            stats["iso_piece"] = \
+                                stats.get(
+                                    "iso_piece", 0) + 1
+                            _res.append(
+                                ("garden", _part))
+                        else:
+                            _res.append(
+                                ("veg_fight", _part))
+                if _base_parts:
+                    _bu = unary_union(_base_parts)
+                    for _part in _polygonal_parts(_bu):
+                        if _part.area >= 10.0:
+                            _res.append((_bk, _part))
+                if not _res:
+                    return None
+                stats["seg_floor"] = stats.get(
+                    "seg_floor", 0) + 1
+                stats.setdefault(
+                    "seg_list", []).append(
+                    (round(_q.centroid.x),
+                     round(_q.centroid.y),
+                     round(_q.area), round(_fa)))
+                return _res
+            except Exception:
+                return None
+
+        def _shrub_apply(_bk, _q):
+            """带域连通片灌木下限（r108，逐块误差台
+            账＋证据采样实证：南带 fin 410 区 S27 均
+            值 0.278、北带 0.499，fin 408 区仅
+            0.086——密灌栽植带深绿与 r102 隔离带裁
+            定同源）。返回 [(kind, poly), ...]：整片
+            达标且带形 → 整片 veg_fight，否则原样。
+            片内剖分两版实证净负已撤（见函数内注）；
+            探针/裁决点宿主片由 refill 的
+            protect_pts 整片保护。橄榄不抬；无采样
+            跳过并计数。"""
+            if _bk == "park" or _bk not in _ord \
+                    or shrub_fn is None or _ord[_bk] >= 3:
+                return [(_bk, _q)]
+            try:
+                _s = shrub_fn(_q)
+            except Exception:
+                return [(_bk, _q)]
+            if _s is None:
+                stats["shrub_skip"] += 1
+                return [(_bk, _q)]
+            _shape_ok = median_shape(
+                _q, min_len=12.0, min_aspect=3.0)
+            if not _shape_ok:
+                # 缘林带形兜底（r109，南带主面实证）：
+                # 弧形宽带片的旋转矩形被弧垂撑宽、长
+                # 宽比过不了 3.0——带形改按「沿边长＋
+                # 均宽＋贴边」判：长边 ≥60 m、均宽
+                # （面积/长边）≤48 m、≥65% 面积在铺
+                # 装 24 m 内。主面南带片即此形态。
+                try:
+                    _rr = _q.minimum_rotated_rectangle
+                    _rc = list(_rr.exterior.coords)
+                    _sd = [math.hypot(
+                        b[0] - a[0], b[1] - a[1])
+                        for a, b in zip(_rc, _rc[1:])]
+                    _sd = [x for x in _sd if x > 0.01]
+                    if len(_sd) >= 2:
+                        _lo = max(_sd)
+                        _shape_ok = (
+                            _lo >= 60.0
+                            and _q.area / _lo <= 48.0
+                            and _q.intersection(
+                                paved_u.buffer(24.0)).area
+                            >= 0.65 * _q.area)
+                except Exception:
+                    _shape_ok = False
+            if _shape_ok and _q.area >= 400.0 \
+                    and os.environ.get(
+                        "ORIMAP_R111_F4", "1") != "0":
+                stats["seg_try"] = stats.get(
+                    "seg_try", 0) + 1
+                _seg = _segment_floor(_bk, _q)
+                if _seg is not None:
+                    return _seg
+            if _s >= shrub_thr and _shape_ok:
+                # 隔离身份翻橄榄（2026-11-21 裁定：
+                # 认定隔离带就是橄榄绿）——片本身过
+                # 隔离判据（分隔带域内/两侧车行夹持）
+                # 者，表达改 ISSprOM 520 橄榄（kind
+                # garden），不再实填 410；不可跨越的
+                # 通过性语义不变。
+                if _median_identity(_q, paved_u,
+                                    dividers_u, veh_u):
+                    stats["iso_piece"] = stats.get(
+                        "iso_piece", 0) + 1
+                    stats.setdefault(
+                        "iso_list", []).append(
+                        (round(_q.centroid.x),
+                         round(_q.centroid.y),
+                         round(_q.area), _bk))
+                    return [("garden", _q)]
+                stats["shrub_up"] += 1
+                return [("veg_fight", _q)]
+            # 片内剖分两版实证净负、定版不采用：无门
+            # 剖分切碎 q9 宿主宽面（2,760.8→159.6
+            # m²）；rim 区剖分仍使 q9 宿主面 −121.6
+            # m²（下游差分连动）且 410→408 对不降
+            # 反升。南带主面（6,633 m² veg_walk）四
+            # 版均未翻——它不是带域连通片而是林分
+            # 面，够不着是身份归属问题，记残差归林
+            # 分/身份层。整片下限只管真带形片。
+            return [(_bk, _q)]
+
+        # cand 条目：(kind, poly, role)
+        # role: frag 严格碎片 / strip 大面缘带条 /
+        #       context 综合体语境面
+        cand = []
+        for k, p in faces:
+            if p is None or p.is_empty:
+                continue
+            if k in _veg or k in ("park", "island"):
+                if k == "park" and p.area > 4000.0:
+                    continue
+                if not median_shape(p, min_len=12.0,
+                                    min_aspect=3.0):
+                    continue
+                sides = _sides(p)
+                if len(sides) < 2:
+                    continue
+                if not (2.5 <= min(sides) <= 26.0):
+                    continue
+                if p.distance(paved_u) > paved_gap:
+                    continue
+                cand.append((k, p, "frag"))
+                _used.add(id(p))
+        # ④ 大面缘带条：≥700 m² 植被大面贴铺装边 →
+        # 取其 16 m 缘带条作带成员（只入域、不定级）。
+        # 距离门 8 m 而非 paved_gap：带与铺装面之间
+        # 常隔一条环路（线、非面）——QE 停车场南带
+        # 西段 r98 首渲实证：母面距铺装面 ~6 m、4 m
+        # 门整段落空。带条仍只取母面内 ≤16 m 的部
+        # 分，带域纪律不变。
+        try:
+            _edge_u = paved_u.buffer(16.0)
+            for k, p in faces:
+                if p is None or p.is_empty \
+                        or id(p) in _used:
+                    continue
+                if k not in _veg or p.area < 700.0:
+                    continue
+                if p.distance(paved_u) > 8.0:
+                    continue
+                strip = p.intersection(_edge_u)
+                if strip is None or strip.is_empty:
+                    continue
+                _parts = []
+                for q in _polygonal_parts(strip):
+                    if q.area < 120.0 \
+                            or q.area > 0.5 * p.area:
+                        continue
+                    if not median_shape(
+                            q, min_len=12.0,
+                            min_aspect=2.5):
+                        continue
+                    _parts.append(q)
+                # ⑤ 缘林面身份（r109，南带主面实证）：
+                # 大面本身就是带体时，只切缘带条入域
+                # 等于身份只认到一条边——主面（带阶
+                # forest 8,580 m²）四版未翻的根源。证
+                # 据链：面 ≥1,500 m²（林分尺度）＋缘
+                # 带条占面 ≥45%（带体构成而非林缘擦
+                # 边；首渲 18% 门把山顶西 stand（占
+                # 0.36）也认了进来，其带域重差分把邻
+                # 面 fin#114 山顶北缘 410 灌带 1,672
+                # m² 吞回公园底——裁决背书区回归，
+                # 三渲实证后收紧至南带主面实测值
+                # 0.50 之下）＋沿边长 ≥60 m＋均宽
+                # （面积/沿边长）≤48 m（带体而非林
+                # 块）＋60 m 内锚得上 ≥1,000 m² 大铺
+                # 装面（公园缘/广场缘的栽植带，非街
+                # 侧野林）。过链者整面以 role=stand
+                # 入组（带域仍由 30 m 限宽裁定，域外
+                # 部分保留林分判读）；stand 与 strip
+                # 同例不入核心中位（其林分级不是带
+                # 级证据）。
+                _is_stand = False
+                if _parts and p.area >= 1500.0:
+                    _strip_tot = sum(q.area
+                                     for q in _parts)
+                    _edge_len = 0.0
+                    for q in _parts:
+                        _sd = _sides(q)
+                        if len(_sd) >= 2:
+                            _edge_len = max(
+                                _edge_len, max(_sd))
+                    _anchored = False
+                    try:
+                        _maj = [g for g in
+                                (list(paved_u.geoms)
+                                 if hasattr(paved_u,
+                                            "geoms")
+                                 else [paved_u])
+                                if g.area >= 1000.0]
+                        _anchored = any(
+                            p.centroid.distance(g)
+                            <= 60.0 for g in _maj)
+                    except Exception:
+                        _anchored = False
+                    if _strip_tot >= 0.45 * p.area \
+                            and _edge_len >= 60.0 \
+                            and p.area / max(
+                                _edge_len, 1.0) <= 48.0 \
+                            and _anchored:
+                        _is_stand = True
+                        cand.append((k, p, "stand"))
+                        stats["stands"] = stats.get(
+                            "stands", 0) + 1
+                        stats.setdefault(
+                            "stand_list", []).append(
+                            (round(p.centroid.x),
+                             round(p.centroid.y),
+                             round(p.area),
+                             round(_strip_tot
+                                   / p.area, 2),
+                             round(p.area
+                                   / max(_edge_len,
+                                         1.0), 1)))
+                        _used.add(id(p))
+                if not _is_stand:
+                    for q in _parts:
+                        cand.append((k, q, "strip"))
+                        stats["strips"] += 1
+                    # 只在真切出带条时才占位：一条没
+                    # 切出带条的母面仍可走语境路
+                    # （r98 三渲实证：964 m² 母面被空
+                    # 占位堵死）。
+                    if _parts:
+                        _used.add(id(p))
+        except Exception:
+            pass
+        # ③ 建成综合体包络：建筑（roof）＋铺装并集
+        # 外扩 30 m、逐片填洞——围合区内的景观面按
+        # 位置认身份（形状门放宽：长宽比 ≥1.6、短
+        # 边 ≤30 m、距铺装 ≤14 m；景观小面 ≤300 m²
+        # 免形状门）。
+        # （包络 _env 已在函数前部构造，r100 前置。）
+        if _env is not None:
+            for k, p in faces:
+                if p is None or p.is_empty \
+                        or id(p) in _used:
+                    continue
+                if k not in _veg and k not in _land:
+                    continue
+                if k == "park" and p.area > 4000.0:
+                    continue
+                if p.area > 1600.0:
+                    continue
+                if k in _veg and p.area > 900.0:
+                    continue
+                if not _env.contains(p.centroid):
+                    continue
+                if p.distance(paved_u) > 12.0:
+                    continue
+                sides = _sides(p)
+                if len(sides) < 2 or min(sides) > 30.0:
+                    continue
+                if not (k in _land and p.area <= 300.0):
+                    if max(sides) / max(min(sides), 0.01) \
+                            < 1.35:
+                        continue
+                cand.append((k, p, "context"))
+                stats["context"] += 1
+                _used.add(id(p))
+        if _dbg and os.environ.get("ORIMAP_BELT_BOX"):
+            # 框选诊断：ORIMAP_BELT_BOX=x0,x1,y0,y1
+            # ——框内候选与未入选面逐一列出，定位断环。
+            _bb = [float(v) for v in
+                   os.environ["ORIMAP_BELT_BOX"].split(",")]
+            _in = lambda p: _bb[0] <= p.centroid.x <= _bb[1] \
+                and _bb[2] <= p.centroid.y <= _bb[3]
+            _cand_ids = {id(p) for _, p, _ in cand}
+            for k, p in faces:
+                if p is None or p.is_empty or not _in(p):
+                    continue
+                _tag = "候选" if id(p) in _cand_ids \
+                    else "未入选"
+                print(f"    [带诊断·框] {_tag} {k} "
+                      f"{p.area:.0f} m² 质心 "
+                      f"{p.centroid.x:.0f},{p.centroid.y:.0f}")
+            for k, p, role in cand:
+                if _in(p) and id(p) not in {
+                        id(q) for _, q in faces if q}:
+                    print(f"    [带诊断·框] 候选({role}) "
+                          f"{k} {p.area:.0f} m² 质心 "
+                          f"{p.centroid.x:.0f},"
+                          f"{p.centroid.y:.0f}")
+        if not cand:
+            return faces, stats
+        # 间距分组（缓冲后连通者同组；语境面连接
+        # 半径放宽到 6 m——弧带链节间距实测可达
+        # 10 m 级）
+        n = len(cand)
+        parent = list(range(n))
+
+        def _find(a):
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+
+        buf = [p.buffer(6.0 if role == "context"
+                        else join_gap / 2.0)
+               for _, p, role in cand]
+        for i in range(n):
+            for j in range(i + 1, n):
+                if buf[i].intersects(buf[j]):
+                    ri, rj = _find(i), _find(j)
+                    if ri != rj:
+                        parent[ri] = rj
+        groups = {}
+        for i in range(n):
+            groups.setdefault(_find(i), []).append(i)
+        # 巨组拆分（r98 首渲实证：语境面＋缘带条的
+        # 缓冲连通把停车场南带与南坡林地链成
+        # 53,024 m² 一组——带是「一条边」的现象，
+        # 链穿多条边就不再是一条带）：总面积
+        # >8,000 m² 或包围盒对角 >300 m 的组，组
+        # 内以小缓冲（1.5 m）就近再聚类——贴边成
+        # 员多彼此相接、沿边成链，跨隙的远链在小
+        # 缓冲下自然断开；再聚类后 ≤8,000 的子组
+        # 成带，仍超限者放弃。（二版教训：按锚平
+        # 面拆分行不通——无锚成员全帧同桶、贴边
+        # 链按质心锚定会把整条带判给一个平面又整
+        # 组超限，r98 四渲 9 个锚组被弃、南带正在
+        # 其中。锚只保留给位置橄榄门与等级继承。）
+        _major = [p for p in paved if p.area >= 1000.0]
+
+        def _anchor(i):
+            if not _major:
+                return -1
+            c = cand[i][1].centroid
+            _bd, _bi = 60.0, -1
+            for _mi, _mp in enumerate(_major):
+                _d = c.distance(_mp)
+                if _d < _bd:
+                    _bd, _bi = _d, _mi
+            return _bi
+
+        def _recluster(idxs, radius=1.5):
+            _par = {i: i for i in idxs}
+
+            def _f(a):
+                while _par[a] != a:
+                    _par[a] = _par[_par[a]]
+                    a = _par[a]
+                return a
+
+            _bf = {i: cand[i][1].buffer(radius)
+                   for i in idxs}
+            for _a in range(len(idxs)):
+                for _b in range(_a + 1, len(idxs)):
+                    _i, _j = idxs[_a], idxs[_b]
+                    if _bf[_i].intersects(_bf[_j]):
+                        _ri, _rj = _f(_i), _f(_j)
+                        if _ri != _rj:
+                            _par[_ri] = _rj
+            _out = {}
+            for i in idxs:
+                _out.setdefault(_f(i), []).append(i)
+            return list(_out.values())
+
+        final_groups = []
+        for idxs in groups.values():
+            tot0 = sum(cand[i][1].area for i in idxs)
+            _gu = unary_union([cand[i][1] for i in idxs])
+            _diag = math.hypot(
+                _gu.bounds[2] - _gu.bounds[0],
+                _gu.bounds[3] - _gu.bounds[1])
+            if tot0 <= 8000.0 and _diag <= 300.0:
+                final_groups.append(idxs)
+                continue
+            # 先按锚平面分边（一条带只贴一个平面
+            # 的边——r98 六渲实证：停车场南带与山
+            # 顶南坡、东西两场边缘链成 25,777 m²
+            # 一组，整组核心中位 forest，南带被判
+            # 白等于没成带），每边内仍超限者再就近
+            # 聚类；子组一律成带不放弃（带域另有
+            # 30 m 限宽兜底，画到图上仍是贴边带）。
+            _by_anchor = {}
+            for i in idxs:
+                _by_anchor.setdefault(_anchor(i),
+                                      []).append(i)
+            for _bucket in _by_anchor.values():
+                _btot = sum(cand[i][1].area
+                            for i in _bucket)
+                if _btot <= 8000.0:
+                    final_groups.append(_bucket)
+                    continue
+                for _sub in _recluster(_bucket):
+                    final_groups.append(_sub)
+                    _stot = sum(cand[i][1].area
+                                for i in _sub)
+                    if _stot > 8000.0 and _dbg:
+                        print(f"    [带诊断] 分边子组 "
+                              f"{_stot:.0f} m² 超限，"
+                              f"仍成带（域限宽兜底）")
+        _graded = []
+        for idxs in final_groups:
+            tot = sum(cand[i][1].area for i in idxs)
+            if tot < min_group_area:
+                continue
+            belt_u = unary_union([cand[i][1] for i in idxs])
+            # 带域限宽：带是贴边现象，成员几何伸到
+            # 距铺装 30 m 外的部分不入带域（只裁不
+            # 扩，仍守带域⊆候选并集）。
+            try:
+                belt_u = belt_u.intersection(
+                    paved_u.buffer(30.0))
+            except Exception:
+                pass
+            if belt_u is None or belt_u.is_empty:
+                continue
+            land_a = sum(cand[i][1].area for i in idxs
+                         if cand[i][0] in _land)
+            _env_frac = 0.0
+            if _env is not None:
+                try:
+                    _env_frac = belt_u.intersection(
+                        _env).area / max(belt_u.area, 1.0)
+                except Exception:
+                    _env_frac = 0.0
+            _res_frac = 0.0
+            if _res_u is not None:
+                try:
+                    _res_frac = belt_u.intersection(
+                        _res_u).area / max(belt_u.area, 1.0)
+                except Exception:
+                    _res_frac = 0.0
+            if _res_frac >= 0.25:
+                # 住宅语境：整组不认（成员保持原判，
+                # 不追加带面）——r103 橄榄审计门。
+                # 门槛 0.25：住宅条带半在路缘（不在
+                # 住宅面内），0.5 门实测漏过；公园内
+                # 带组住宅占比恒 0、不受影响。曾试
+                # 「30 m 内 ≥2 ha 公园基底」语境门：
+                # 基底早被差分切碎，带 99→31 误杀
+                # 全园，废。
+                stats["res_skip"] = stats.get(
+                    "res_skip", 0) + 1
+                continue
+            _pos_slope_ok = True
+            if slope_fn is not None:
+                try:
+                    _bs = slope_fn(belt_u)
+                except Exception:
+                    _bs = None
+                if _bs is not None and _bs >= 0.22:
+                    _pos_slope_ok = False
+            # 灌木证据门（r110，fin#114 定点）：位置认
+            # 橄榄的组域若整域 S27 达密灌线，读法是天
+            # 然密灌带而非栽植床镶嵌——位置推断让位于
+            # 灌木证据、落回核心定级（与坡度门同
+            # doctrine：成图读绿不读橄榄的自然镶嵌不
+            # 进位置橄榄）。r109 实证：山顶北缘组坡度
+            # 门未拦（带均坡 <0.22），整域密灌的 L4
+            # 背书灌带被位置橄榄整片吞掉（块内 410
+            # cov 0.373→0.17）。
+            _pos_shrub_ok = True
+            if shrub_fn is not None:
+                try:
+                    _bsh = shrub_fn(belt_u)
+                except Exception:
+                    _bsh = None
+                if _bsh is not None \
+                        and _bsh >= shrub_thr:
+                    _pos_shrub_ok = False
+            _has_ctx = any(cand[i][2] == "context"
+                           for i in idxs)
+            _max_member = max(
+                (cand[i][1].area for i in idxs
+                 if cand[i][2] != "strip"),
+                default=0.0)
+            _level = 0
+            # 组锚：最大成员的锚平面（位置认橄榄须
+            # 锚得上大平面——r98 首渲实证：包络盖
+            # 住大半个公园帧时，框边住区碎片也「在
+            # 综合体内」，位置规则全图乱火；锚不上
+            # 大平面的组只是普通贴边碎片）。
+            _big_i = max(idxs,
+                         key=lambda i: cand[i][1].area)
+            _grp_anchor = _anchor(_big_i) if _major \
+                else -1
+            if land_a >= 0.5 * tot:
+                bkind = "park"
+                stats["olive"] += 1
+                stats.setdefault("olive_list", []).append(
+                    (round(belt_u.centroid.x),
+                     round(belt_u.centroid.y),
+                     round(tot),
+                     round(land_a / max(tot, 1.0), 2),
+                     "landscape"))
+            elif _has_ctx and _env_frac >= 0.7 \
+                    and _max_member < 1200.0 \
+                    and tot <= 5000.0 \
+                    and _grp_anchor >= 0 \
+                    and _pos_slope_ok \
+                    and _pos_shrub_ok:
+                # 位置认身份：综合体围合区内的景观
+                # 镶嵌（成弧/成带、无林地大面）整带
+                # 按景观带画橄榄。坡度门（r103 橄榄
+                # 审计）：栽植床坐落在平缓地面上；
+                # 带均坡 ≥0.22 的是坡面自然镶嵌
+                # （山顶北缘带/餐厅东坡实证：成图
+                # 读绿不读橄榄），落回核心定级。
+                # 灌木门（r110）：整域 S27 达密灌
+                # 线者同理落回核心定级（见组定级
+                # 前 _pos_shrub_ok 构造注）。
+                bkind = "park"
+                stats["olive"] += 1
+                stats["olive_pos"] += 1
+                stats.setdefault("olive_list", []).append(
+                    (round(belt_u.centroid.x),
+                     round(belt_u.centroid.y),
+                     round(tot),
+                     round(land_a / max(tot, 1.0), 2),
+                     "position"))
+            else:
+                # 按带核心定级：核心＝非缘带条且面积
+                # ≥ max(80, 组面积 8%) 的成员；接缝小
+                # 面与缘带条不计入中位。
+                _core_min = max(80.0, 0.08 * tot)
+                core = [i for i in idxs
+                        if cand[i][2] not in (
+                            "strip", "stand")
+                        and cand[i][1].area >= _core_min
+                        and cand[i][0] in _ord]
+                if not core:
+                    core = [i for i in idxs
+                            if cand[i][2] not in (
+                                "strip", "stand")
+                            and cand[i][0] in _ord]
+                    _level = 1
+                if not core:
+                    core = [i for i in idxs
+                            if cand[i][0] in _ord]
+                    _level = 2
+                if not core:
+                    continue
+                pairs = sorted(
+                    (_ord[cand[i][0]], cand[i][1].area)
+                    for i in core)
+                va = sum(a for _, a in pairs)
+                if va <= 0:
+                    continue
+                acc, med = 0.0, pairs[-1][0]
+                for o, a in pairs:
+                    acc += a
+                    if acc >= 0.5 * va:
+                        med = o
+                        break
+                bkind = _kind_by_ord[med]
+                stats["graded"] += 1
+            _bsl = None
+            if bkind != "park":
+                bkind, _bsl = _slope_grade(bkind, belt_u)
+            if _dbg:
+                _bc = belt_u.centroid
+                print(f"    [带诊断] 组 {len(idxs)} 面 "
+                      f"总 {tot:.0f} m² → {bkind}"
+                      f"（景观占 {land_a / max(tot, 1):.2f}、"
+                      f"包络内 {_env_frac:.2f}、坡度 "
+                      f"{_bsl if _bsl is not None else -1:.2f}"
+                      f"、质心 "
+                      f"{_bc.x:.0f},{_bc.y:.0f}）")
+            _graded.append({"kind": bkind, "u": belt_u,
+                            "level": _level,
+                            "anchor": _grp_anchor,
+                            "mem": [cand[i][1] for i in idxs],
+                            "c": belt_u.centroid})
+            stats["belts"] += 1
+            stats["faces_in"] += len(idxs)
+        # 同边连续性（r98 七渲定位）：同一平面的
+        # 一条边是一条带、一个性格——制图员不会因
+        # 为带后林地判读不同就在同一条边上中途变
+        # 色。同锚平面（anchor ≥0）、带域相距
+        # ≤12 m 的植被带组之间，低级组向高级组看
+        # 齐（QE 停车场南带：东段信号 408、西段被
+        # 林内 405 母面拖白——带是栽植屏障带，整
+        # 边一色）。橄榄组不参与。
+        for _g in _graded:
+            # 只救「被拖白」的组：看齐的病理只有一
+            # 种——带被林内 405 母面拖成白色（forest
+            # 组）。已有绿级的组不许再向上看齐：
+            # r98 八渲实证无约束看齐把 q7 的 406 面
+            # 整片抬成 410（11,546 m² 带面），「向高
+            # 级看齐」会系统性抬级。组域 ≤6,000 m²
+            # 才许看齐（大组自有性格、不靠邻带）。
+            if _g["kind"] != "forest" \
+                    or _g["anchor"] < 0 \
+                    or _g["u"].area > 6000.0:
+                continue
+            _go = _ord.get(_g["kind"], 0)
+            for _h in _graded:
+                if _h is _g or _h["kind"] == "park" \
+                        or _h["anchor"] != _g["anchor"]:
+                    continue
+                if _ord.get(_h["kind"], 0) <= _go:
+                    continue
+                if _g["u"].distance(_h["u"]) > 12.0:
+                    continue
+                if _dbg:
+                    print(f"    [带诊断] 同边看齐 "
+                          f"({_g['c'].x:.0f},{_g['c'].y:.0f})"
+                          f" {_g['kind']}→{_h['kind']}"
+                          f"（同锚邻带）")
+                _g["kind"] = _h["kind"]
+                _go = _ord[_g["kind"]]
+                stats["aligned"] = \
+                    stats.get("aligned", 0) + 1
+        # 条带组等级继承（r98 二渲实证）：纯缘带条
+        # 组（level 2，组内无任何判级面）按母面级
+        # 落档等于把林内判读搬到林缘——QE 停车场
+        # 南带西段正是此例（母面 405、带应随东段
+        # 408）。同锚（或 150 m 内）有核心定级的
+        # 植被带组时，整带继承其级；橄榄组不继承、
+        # 不被继承。
+        for _g in _graded:
+            if _g["level"] < 2 or _g["kind"] == "park":
+                continue
+            _best, _bd = None, 150.0
+            for _h in _graded:
+                if _h is _g or _h["level"] >= 2 \
+                        or _h["kind"] == "park":
+                    continue
+                if _h["anchor"] != _g["anchor"] \
+                        and _g["c"].distance(_h["c"]) \
+                        > 150.0:
+                    continue
+                _d = _g["c"].distance(_h["c"])
+                if _d < _bd:
+                    _best, _bd = _h, _d
+            if _best is not None:
+                if _dbg:
+                    print(f"    [带诊断] 条带组 "
+                          f"({_g['c'].x:.0f},{_g['c'].y:.0f})"
+                          f" 继承 {_best['kind']}"
+                          f"（同锚邻带核心定级）")
+                _g["kind"] = _best["kind"]
+                stats["inherited"] = \
+                    stats.get("inherited", 0) + 1
+        # 隔离带覆盖（r102，2026-11-20 18:26 裁
+        # 定）：身份认出是隔离带（分隔带域内/两侧
+        # 邻车行面）的组，整带直接给 410 下限——
+        # 密植屏障灌木不可跨越，不走中位、不被浅
+        # 级成员稀释；橄榄身份亦改判（栽植床读法
+        # 对隔离带不适用）。在看齐/继承之后、回填
+        # 之前执行，优先于一切带定级口径。
+        for _g in _graded:
+            if _median_identity(_g["u"], paved_u,
+                                dividers_u, veh_u):
+                _old_k = _g["kind"]
+                # 2026-11-21 裁定：「认定隔离带就是
+                # 橄榄绿」——隔离身份的表达改 ISSprOM
+                # 520 橄榄（kind garden 绘 #9BB906），
+                # 取代 r102 的 410 实填；不可跨越的通
+                # 过性语义不变（橄榄即禁入表达）。
+                _g["kind"] = "garden"
+                stats["median"] += 1
+                stats["median_list"].append(
+                    (_g["c"].x, _g["c"].y,
+                     _g["u"].area, _old_k))
+                if _dbg:
+                    print(f"    [带诊断·隔离带] "
+                          f"({_g['c'].x:.0f},"
+                          f"{_g['c'].y:.0f}) "
+                          f"{_g['u'].area:.0f} m² "
+                          f"{_old_k}→garden"
+                          "（隔离带橄榄，2026-11-21"
+                          " 裁定）")
+        belt_us = [(_g["kind"], _g["u"], _g.get("mem", []))
+                   for _g in _graded]
+        if _watch:
+            for _wn, _wp in _watch:
+                for _bk, _bu, _mem in belt_us:
+                    try:
+                        _ia = _bu.intersection(_wp).area
+                    except Exception:
+                        continue
+                    if _ia >= 20.0:
+                        _memin = sum(
+                            1 for _mp in _mem
+                            if _mp.intersection(
+                                _wp).area >= 50.0)
+                        print(f"    [带插桩·组] {_wn} "
+                              f"组 kind={_bk} 域交 "
+                              f"{_ia:.0f} m² 成员 "
+                              f"{len(_mem)}（交观察区"
+                              f"≥50 m² 者 {_memin}）")
+        # 芯面保形（r110，fin#114 定点）：410 族面
+        # （veg_fight/under_fight）是强证据链产物
+        # （L4 裁决盘、崖下密灌合成、伴生推定），
+        # 非任何带组成员者，带域重差分不得切散、
+        # 回填不得改色——带域先扣除芯面（protect_
+        # pts 点保护的面级推广：受保护的不只是探
+        # 针点，还有承载判级的芯面本体）。r109 实
+        # 证：位置认橄榄组带域把背书灌带的
+        # under_fight 386→100 m²、veg_fight
+        # 145→0 m²。成员面不入盾（组的核心中位对
+        # 其有管辖权）；带条是母面的切分、母面本
+        # 身不算成员对象——盾扣的正是母面足迹，
+        # 与带条足迹一致、无冲突。成员盾曾试扩
+        # （组自判 410 时成员面入盾，r110b 实
+        # 测）：保形面转身被镶嵌拆分按 SH15 重
+        # 判、且带域几何扰动令橄榄缺失 +1,073
+        # m²——fin114 cov 0.343→0.306、总缺失
+        # 30,180→31,485，实测回退，已撤销。
+        try:
+            _mem_ids = {id(_mp) for _, _, _mem in belt_us
+                        for _mp in _mem}
+            _shield_ps = [
+                p for k, p in faces
+                if k in ("veg_fight", "under_fight")
+                and p is not None and not p.is_empty
+                and p.area >= 150.0
+                and id(p) not in _mem_ids]
+            if _shield_ps:
+                _shield_u = unary_union(_shield_ps)
+
+                def _carve(_bu):
+                    if _bu is None or _bu.is_empty:
+                        return _bu
+                    try:
+                        return _bu.difference(_shield_u)
+                    except Exception:
+                        return _bu
+
+                belt_us = [(_bk, _carve(_bu), _mem)
+                           for _bk, _bu, _mem in belt_us]
+                stats["shield"] = len(_shield_ps)
+                stats["shield_area"] = round(
+                    float(_shield_u.area), 1)
+        except Exception:
+            pass
+        if not belt_us:
+            return faces, stats
+        # 带域差分＋单面回填
+        all_belt_u = unary_union([u for _, u, _ in belt_us])
+        # 身份域回传（r102 终局拆簇豁免用：景观身份
+        # 面不拆，只拆自然林地）。
+        stats["domain"] = all_belt_u
+        # 身份本体成员集回传（r112 ⑯包络口径拆分）：
+        # 带组员面原集——与 domain（组并集经崖下盾刻
+        # 减/铺装裁切的冻结形）分开，供质地通道只豁
+        # 免真成员、不豁免包络内非成员面。
+        try:
+            _mem_ps = [_mp for _, _, _mem in belt_us
+                       for _mp in _mem
+                       if _mp is not None
+                       and not _mp.is_empty]
+            if _mem_ps:
+                stats["member_u"] = unary_union(_mem_ps)
+        except Exception:
+            pass
+        out = []
+        for k, p in faces:
+            if p is None or p.is_empty:
+                out.append((k, p))
+                continue
+            if k in _veg or k in _land:
+                try:
+                    d = p.difference(all_belt_u)
+                except Exception:
+                    d = p
+                for q in _polygonal_parts(d):
+                    if q.area >= 30.0:
+                        out.append((k, q))
+            else:
+                out.append((k, p))
+        _watch_dump("diff", out)
+        for bkind, belt_u, mem in belt_us:
+            # 域片级回填（连通片整片落图）。坡度加
+            # 深只在域片级触发（_deepen_part 的带形
+            # ＋坡度双门）：成员片级回填试过——带域
+            # 碎成小片后喂给床带簇通道、q9 点上小片
+            # 被簇改色（r100 三渲实证），粒度细化与
+            # 系统稳定性相冲，废。
+            for q in _polygonal_parts(belt_u):
+                if q.area >= 60.0:
+                    # 探针/裁决点宿主片整片不碰：重剖分
+                    # 改宿主面面积（r108 首版剖分把 q9
+                    # 宿主面 2,760.8 切成 159.6 m²，探
+                    # 针逐字守门破）。
+                    if protect_pts and any(
+                            q.contains(_pq)
+                            for _pq in protect_pts):
+                        out.append((bkind, q))
+                        continue
+                    out.extend(_shrub_apply(
+                        _deepen_part(bkind, q), q))
+        _watch_dump("out", out)
+        return out, stats
+    except Exception:
+        return faces, stats
+
+
+def unify_bed_clusters(faces, slope_fn=None,
+                       slope_thr=None, dividers_u=None,
+                       veh_u=None, share_fn=None,
+                       gate_slope_fn=None):
+    """床带簇统合（r100 A，定性层语境通道；十诊定
+    版架构）。r99 诊断：餐厅东坡＋南侧碎花是床带
+    尺度的相邻镶嵌——逐面判级把同一片栽植床切成
+    白/黄/绿棋盘，身份从未被认。本通道在整带认定
+    （unify_green_belts）之后独立运行：
+    架构（九轮诊断的教训）：① 簇通道前置消费面
+    会整体搅乱带分组（带组构成逐轮漂移、q8/q9
+    先后被带/簇域吞切）——必须后置、与带互不喂
+    料；② 只改色不改形：成员面几何一律不动、只
+    把 kind 统一为簇 kind——不差分、不回填、不
+    切割任何邻面，探针面与裁决面天然安全；相邻
+    同色面在图上即成片，床内真空隙（路/坪）保
+    持原表达。
+    成员：包络（建筑＋铺装外扩 30 m 填洞）内/
+    紧邻（≤15 m）的植被/景观面，面积 25–
+    1,200 m²（床带尺度；大面不改色）。连通：
+    间隙 ≤12 m 直连（床内碎片间距实测多在
+    6–12 m）＋同踩一张地板板面（forest
+    1,200–15,000 m²）桥接；超限组（>6,000 m²
+    或质心对角 >200 m）按质心递归中位分裂。
+    身份：景观占 ≥50% → 橄榄；位置认橄榄（包
+    络内 ≥70%、锚得上 ≥5,000 m² 铺装、景观占
+    ≥15%）→ 橄榄；否则核心定级（面积加权序数
+    中位、只计大成员），且定级簇须有床带证据
+    ——≥2 个 ≤600 m² 的景观成员（栽植床的构成
+    件；西林分裂片靠此出局：其景观占比来自整
+    张大 park 面、无小景观件），并须锚得上大
+    铺装或景观占 ≥25%。定级簇不做坡度加深
+    （r100 B 作用域标定：加深只作用于带——两
+    圆标定对象皆带；床带簇的级是栽植床综合读
+    数、坡已含在身份里，main 恒传 slope_fn=
+    None；函数保留形参以备作用域再裁）。
+    返回 (新列表, 统计 dict)。"""
+    _veg = ("forest", "veg_slow", "veg_walk",
+            "veg_fight", "under_slow", "under_fight")
+    _land = ("park", "island", "garden", "flowerbed")
+    _ord = {"forest": 0, "veg_slow": 1, "under_slow": 1,
+            "veg_walk": 2, "veg_fight": 3,
+            "under_fight": 3}
+    _kind_by_ord = {0: "forest", 1: "veg_slow",
+                    2: "veg_walk", 3: "veg_fight"}
+    stats = {"clusters": 0, "olive": 0, "graded": 0,
+             "faces_in": 0, "recoloured": 0,
+             "slope_up": 0, "slope_skip": 0,
+             "median": 0, "median_list": []}
+    _dom_parts = []
+    _mem_parts = []
+    _dbg = bool(os.environ.get("ORIMAP_BELT_DEBUG"))
+    try:
+        paved = [p for k, p in faces if k == "paved"
+                 and p is not None and not p.is_empty]
+        if not paved:
+            return faces, stats
+        _major = [p for p in paved if p.area >= 5000.0]
+        _env = None
+        try:
+            _hard = [p for k, p in faces
+                     if k in ("paved", "roof")
+                     and p is not None and not p.is_empty]
+            if _hard:
+                _hb = unary_union(_hard).buffer(30.0)
+                _parts = list(_hb.geoms) \
+                    if hasattr(_hb, "geoms") else [_hb]
+                _env = unary_union(
+                    [Polygon(g.exterior) for g in _parts
+                     if not g.is_empty])
+        except Exception:
+            _env = None
+        if _env is None:
+            return faces, stats
+        # 住宅语境域（r103 橄榄审计，同带通道口径）。
+        _res_u = None
+        try:
+            _res = [p for k, p in faces
+                    if k == "residential"
+                    and p is not None and not p.is_empty]
+            if _res:
+                _res_u = unary_union(_res)
+        except Exception:
+            _res_u = None
+        _mem = []
+        for _i, (k, p) in enumerate(faces):
+            if p is None or p.is_empty:
+                continue
+            if k not in _veg and k not in _land:
+                continue
+            if p.area > 1200.0 or p.area < 25.0:
+                continue
+            _c = p.centroid
+            if not _env.contains(_c) \
+                    and p.distance(_env) > 15.0:
+                continue
+            _mem.append((_i, k, p))
+        if len(_mem) < 3:
+            return faces, stats
+
+        def _conn(_items, _gap):
+            _nn = len(_items)
+            _par = list(range(_nn))
+
+            def _fnd(a):
+                while _par[a] != a:
+                    _par[a] = _par[_par[a]]
+                    a = _par[a]
+                return a
+
+            _bf = [p.buffer(_gap) for _, _, p in _items]
+            for _i in range(_nn):
+                for _j in range(_i + 1, _nn):
+                    if _bf[_i].intersects(_bf[_j]):
+                        _ri, _rj = _fnd(_i), _fnd(_j)
+                        if _ri != _rj:
+                            _par[_ri] = _rj
+            _gg = {}
+            for _i in range(_nn):
+                _gg.setdefault(_fnd(_i), []).append(_i)
+            return [[_items[i] for i in idxs]
+                    for idxs in _gg.values()
+                    if len(idxs) >= 3]
+
+        _groups = _conn(_mem, 6.0)
+        _box = os.environ.get("ORIMAP_BELT_BOX")
+        if _box:
+            _bx = [float(v) for v in _box.split(",")]
+
+            def _inb(_p):
+                return _bx[0] <= _p.centroid.x <= _bx[1] \
+                    and _bx[2] <= _p.centroid.y <= _bx[3]
+
+            print(f"    [簇盒诊断] 成员（盒内）: "
+                  f"{[(k, round(p.area), round(p.centroid.x), round(p.centroid.y)) for _, k, p in _mem if _inb(p)]}")
+            for _gi, _g in enumerate(_groups):
+                if any(_inb(p) for _, _, p in _g):
+                    print(f"    [簇盒诊断] 组{_gi}: "
+                          f"{len(_g)} 面 "
+                          f"{[(k, round(p.area), round(p.centroid.x), round(p.centroid.y)) for _, k, p in _g]}")
+        # 地板桥：同踩一张地板板面的组并组（床带
+        # 斑块散铺同地板，见 unify 头注同理）。
+        _plates = [p for k, p in faces
+                   if k == "forest"
+                   and 1200.0 < p.area <= 15000.0
+                   and _env.contains(p.centroid)]
+        if _plates and len(_groups) > 1:
+            _gp = list(range(len(_groups)))
+
+            def _gf(a):
+                while _gp[a] != a:
+                    _gp[a] = _gp[_gp[a]]
+                    a = _gp[a]
+                return a
+
+            for _pl in _plates:
+                _plb = _pl.buffer(1.0)
+                _hit = [gi for gi, g in enumerate(_groups)
+                        if any(_plb.intersects(p)
+                               for _, _, p in g)]
+                for _h in _hit[1:]:
+                    _ra, _rb = _gf(_hit[0]), _gf(_h)
+                    if _ra != _rb:
+                        _gp[_ra] = _rb
+            _merged = {}
+            for gi, g in enumerate(_groups):
+                _merged.setdefault(_gf(gi), []).extend(g)
+            _groups = [g for g in _merged.values()
+                       if len(g) >= 3]
+
+        def _split_fit(_items):
+            _t0 = sum(p.area for _, _, p in _items)
+            _xs = [p.centroid.x for _, _, p in _items]
+            _ys = [p.centroid.y for _, _, p in _items]
+            _dg0 = math.hypot(max(_xs) - min(_xs),
+                              max(_ys) - min(_ys))
+            if _t0 <= 6000.0 and _dg0 <= 200.0:
+                return [_items]
+            if len(_items) <= 1:
+                return [_items]
+            if max(_xs) - min(_xs) >= max(_ys) - min(_ys):
+                _mid = sorted(_xs)[len(_xs) // 2]
+                _a = [it for it in _items
+                      if it[2].centroid.x <= _mid]
+                _b = [it for it in _items
+                      if it[2].centroid.x > _mid]
+            else:
+                _mid = sorted(_ys)[len(_ys) // 2]
+                _a = [it for it in _items
+                      if it[2].centroid.y <= _mid]
+                _b = [it for it in _items
+                      if it[2].centroid.y > _mid]
+            if not _a or not _b:
+                return [_items]
+            return _split_fit(_a) + _split_fit(_b)
+
+        _newkind = {}
+
+        def _emit(_items):
+            _tot = sum(p.area for _, _, p in _items)
+            if _tot < 250.0 or _tot > 6000.0:
+                return False
+            _n_small = sum(1 for _, _, p in _items
+                           if p.area < 150.0)
+            _n_land = sum(1 for _, k, p in _items
+                          if k in _land)
+            if _n_small < 3 and _n_land < 2:
+                # 碎花门：簇须确是镶嵌（小面成群）或
+                # 含景观构成件；带后核心面多为中面回
+                # 填、碎花不在计数里，故景观件数并列
+                # 为据（dg12 盒诊断定版）。
+                if _dbg and any(
+                        -20 <= p.centroid.x <= 240
+                        and -90 <= p.centroid.y <= 90
+                        for _, _, p in _items):
+                    print(f"    [簇诊断·弃] 碎花不足 "
+                          f"{len(_items)} 面 总 {_tot:.0f} m²"
+                          f"（质心 "
+                          f"{_items[0][2].centroid.x:.0f},"
+                          f"{_items[0][2].centroid.y:.0f}）")
+                return False
+            _u = unary_union([p for _, _, p in _items])
+            if _u is None or _u.is_empty:
+                return False
+            try:
+                _env_f = _u.intersection(_env).area \
+                    / max(_u.area, 1.0)
+            except Exception:
+                _env_f = 0.0
+            if _env_f < 0.5:
+                return False
+            if _res_u is not None:
+                try:
+                    if _u.intersection(_res_u).area \
+                            >= 0.25 * _u.area:
+                        # 住宅语境不认簇（r103 橄榄审计
+                        # 门，门槛 0.25 同带通道）。
+                        return False
+                except Exception:
+                    pass
+            _pos_slope_ok = True
+            if gate_slope_fn is not None:
+                try:
+                    _gs = gate_slope_fn(_u)
+                except Exception:
+                    _gs = None
+                if _gs is not None and _gs >= 0.22:
+                    _pos_slope_ok = False
+            _land_a = sum(p.area for _, k, p in _items
+                          if k in _land)
+            _small_land = sum(
+                1 for _, k, p in _items
+                if k in _land and p.area <= 600.0)
+            # 身份分流（2026-11-21 裁定）：床簇按身
+            # 份分流——花坛（flowerbed 成员占景观面
+            # 积过半）保持紫格不动：整簇不改色（紫
+            # 格由 flowerbed 面与 restore_beds 通道
+            # 承载，簇改色会把紫格面染绿/染橄榄）；
+            # 栽植床/隔离性质 → 橄榄（下文各分支的
+            # 橄榄目标 kind 统一为 garden＝ISSprOM
+            # 520 实色 #9BB906；旧目标 park 实绘
+            # 401 黄，与身份名实不符，r109 据裁定
+            # 正名）。
+            _fb_a = sum(p.area for _, k, p in _items
+                        if k == "flowerbed")
+            if _land_a > 0.0 and _fb_a >= 0.5 * _land_a:
+                stats["flower_kept"] = stats.get(
+                    "flower_kept", 0) + 1
+                stats.setdefault(
+                    "flower_list", []).append(
+                    (round(_u.centroid.x),
+                     round(_u.centroid.y),
+                     round(_tot),
+                     round(_fb_a / max(_land_a, 1.0),
+                           2)))
+                _dom_parts.append(_u)
+                stats["clusters"] += 1
+                return True
+            _cc = _u.centroid
+            _ad = min((_cc.distance(_mp)
+                       for _mp in _major), default=1e9)
+            _anch = _ad <= 60.0
+            _sl = None
+            if _land_a >= 0.5 * _tot:
+                _bk = "garden"
+                stats["olive"] += 1
+                stats.setdefault("olive_list", []).append(
+                    (round(_cc.x), round(_cc.y),
+                     round(_tot),
+                     round(_land_a / max(_tot, 1.0), 2),
+                     "landscape"))
+            elif _env_f >= 0.7 and _tot <= 5000.0 \
+                    and _anch and _land_a >= 0.15 * _tot \
+                    and _pos_slope_ok:
+                # 坡度门同带通道（r103）：坡面镶嵌不
+                # 认栽植床，落回核心定级＋低带封顶。
+                _bk = "garden"
+                stats["olive"] += 1
+                stats.setdefault("olive_list", []).append(
+                    (round(_cc.x), round(_cc.y),
+                     round(_tot),
+                     round(_land_a / max(_tot, 1.0), 2),
+                     "position"))
+            else:
+                if _small_land < 2:
+                    if _dbg:
+                        print(f"    [簇诊断·弃] 床带证据不足"
+                              f"（小景观件 {_small_land}）"
+                              f" {len(_items)} 面 "
+                              f"总 {_tot:.0f} m² 质心 "
+                              f"{_cc.x:.0f},{_cc.y:.0f}")
+                    return False
+                if not _anch and _land_a < 0.25 * _tot:
+                    if _dbg:
+                        print(f"    [簇诊断·弃] 无锚且景观弱"
+                              f" {len(_items)} 面 "
+                              f"总 {_tot:.0f} m² 质心 "
+                              f"{_cc.x:.0f},{_cc.y:.0f}")
+                    return False
+                _core_min = max(80.0, 0.08 * _tot)
+                _core = [(k, p) for _, k, p in _items
+                         if p.area >= _core_min
+                         and k in _ord]
+                if not _core:
+                    _core = [(k, p) for _, k, p in _items
+                             if k in _ord]
+                if not _core:
+                    return False
+                _pairs = sorted((_ord[k], p.area)
+                                for k, p in _core)
+                _va = sum(a for _, a in _pairs)
+                if _va <= 0:
+                    return False
+                _acc, _med = 0.0, _pairs[-1][0]
+                for _o, _a in _pairs:
+                    _acc += _a
+                    if _acc >= 0.5 * _va:
+                        _med = _o
+                        break
+                _bk = _kind_by_ord[_med]
+                stats["graded"] += 1
+                # 低带证据封顶（r103，乙组 8）：簇域
+                # 浓点占比 <0.05（地面几乎无灌木实
+                # 测）时，核心中位再深也封顶 406——
+                # 餐厅东坡核心簇实测 S≈0.02 却被邻
+                # 面拖成 408，成图该坡为浅绿（调色
+                # 板差与定级差分开：此处只管定级）。
+                if share_fn is not None \
+                        and _bk in ("veg_walk",
+                                    "veg_fight"):
+                    try:
+                        _sh = share_fn(_u)
+                    except Exception:
+                        _sh = None
+                    stats.setdefault("share_seen", []).append(
+                        (round(_cc.x), round(_cc.y), _bk,
+                         None if _sh is None
+                         else round(_sh, 3)))
+                    if _sh is not None and _sh < 0.05:
+                        stats.setdefault(
+                            "share_cap_list", []).append(
+                            (round(_cc.x), round(_cc.y),
+                             _bk, round(_sh, 3)))
+                        _bk = "veg_slow"
+                        stats["share_cap"] = stats.get(
+                            "share_cap", 0) + 1
+                if slope_fn is not None \
+                        and slope_thr is not None:
+                    try:
+                        _s = slope_fn(_u)
+                    except Exception:
+                        _s = None
+                    if _s is None:
+                        stats["slope_skip"] += 1
+                    else:
+                        _sl = _s
+                        if _s >= slope_thr \
+                                and _ord[_bk] < 3:
+                            _bk = _kind_by_ord[_ord[_bk] + 1]
+                            stats["slope_up"] += 1
+            # 栽植身份橄榄（2026-11-21 裁定）：走核
+            # 心定级到此的簇，其身份已经床带证据认
+            # 定（≥2 小景观件＝栽植床构成件）——按
+            # 裁定栽植床 → 橄榄，不再绿级实填。唯
+            # 低带封顶者例外：share_fn 实测簇域浓点
+            # 占比 <0.05（地面几乎无灌木）时身份是
+            # 疏植地被、成图读浅绿，保留封顶级
+            # （r103 乙组 8 证据优先于身份通则）。
+            _capped = any(
+                abs(_sx - round(_cc.x)) <= 1
+                and abs(_sy - round(_cc.y)) <= 1
+                for _sx, _sy, _, _ in stats.get(
+                    "share_cap_list", []))
+            # 构成门（r109 首渲实证）：定级分支的床带
+            # 证据（≥2 小景观件）是为「整簇绿级统
+            # 一」标定的弱身份，不足以支撑 520 禁入
+            # 橄榄的强主张——公园 SW 缘林镶嵌簇
+            # （3,985 m²、核心 forest、锚距 102 m、
+            # 景观占 0.26）被误翻成橄榄（南区 olive
+            # 过深 +4,004 几乎全出于此）。翻橄榄须
+            # 床体构成达标：景观占 ≥25%（床是簇的
+            # 构成而非点缀）＋锚得上大铺装（≤60 m，
+            # 建成综合体栽植床贴硬地）＋总量
+            # ≤3,000 m²（床带尺度）。不达标者保持
+            # 核心定级（身份只支持绿级统一）。
+            _plant_ok = _land_a >= 0.25 * _tot \
+                and _anch and _tot <= 3000.0
+            if not _capped and _plant_ok:
+                stats.setdefault(
+                    "planting_list", []).append(
+                    (round(_cc.x), round(_cc.y),
+                     round(_tot), _bk))
+                _bk = "garden"
+                stats["olive"] += 1
+            # 隔离带覆盖（2026-11-21 裁定更新 r102
+            # 表达）：簇域被认作隔离带（分隔带域内/
+            # 两侧邻车行面）时整簇橄榄，优先于一切
+            # 簇内定级（密植屏障不可跨越的语义由橄
+            # 榄禁入表达承载）。
+            if _median_identity(_u, None, dividers_u,
+                                veh_u):
+                if _bk != "garden":
+                    stats["median_list"].append(
+                        (_cc.x, _cc.y, _tot, _bk))
+                _bk = "garden"
+                stats["median"] += 1
+                if _dbg:
+                    print(f"    [簇诊断·隔离带] "
+                          f"({_cc.x:.0f},{_cc.y:.0f}) "
+                          f"{_tot:.0f} m² →garden"
+                          "（隔离带橄榄，2026-11-21"
+                          " 裁定）")
+            _dom_parts.append(_u)
+            # 身份本体成员集（r112 ⑯）：簇判作植被/
+            # 床身份（非开敞地 park）时，其成员面是身
+            # 份本体；判作 park 的景观成员只是包络填
+            # 充，不入成员集。
+            if _bk != "park":
+                for _fi, _k0, _p0 in _items:
+                    if _p0 is not None \
+                            and not _p0.is_empty:
+                        _mem_parts.append(_p0)
+            for _fi, _k0, _p0 in _items:
+                _newkind[_fi] = _bk
+                stats["faces_in"] += 1
+                if _bk != _k0:
+                    stats["recoloured"] += 1
+            stats["clusters"] += 1
+            if _dbg:
+                print(f"    [簇诊断] {len(_items)} 面 "
+                      f"总 {_tot:.0f} m² → {_bk}"
+                      f"（景观占 "
+                      f"{_land_a / max(_tot, 1):.2f}、"
+                      f"小景观件 {_small_land}、"
+                      f"包络内 {_env_f:.2f}、锚距 "
+                      f"{_ad:.0f}、坡度 "
+                      f"{_sl if _sl is not None else -1:.2f}"
+                      f"、质心 {_cc.x:.0f},{_cc.y:.0f}）")
+            return True
+
+        for _g in _groups:
+            for _sub in _split_fit(_g):
+                _emit(_sub)
+        if _dom_parts:
+            # 身份域回传（r102 终局拆簇豁免用）。
+            stats["domain"] = unary_union(_dom_parts)
+        if _mem_parts:
+            # 身份本体成员集回传（r112 ⑯包络拆分用）。
+            stats["member_u"] = unary_union(_mem_parts)
+        if not _newkind:
+            return faces, stats
+        out = [(_newkind.get(_i, k), p)
+               for _i, (k, p) in enumerate(faces)]
+        return out, stats
+    except Exception:
+        return faces, stats
+
+
+def final_sheet_split(faces, field_poly, exempt_u=None,
+                      protect_u=None, min_area=900.0):
+    """终局拆簇（r102，Lijian 2026-11-20 18:27 点名：
+    「你的植被还是连成片」）。连片判据（2026-11-18
+    定：植被永不画成连续整片、可穿行处必拆簇）此前
+    只在管线中段（大面拆簇）执行一次，其成果被下游
+    的统合/回填工序重新糊成整片——本工序在**最终
+    植被几何**上再执行一遍（同 r74 基底重差分的教
+    训：判定必须作用在最终几何上）。
+
+    作用域**仅自然林地**：forest/veg_* 林分体面；
+    景观身份（绿化带/床簇/隔离带——本轮 unify 已认
+    身份者，exempt_u 覆盖 ≥50% 的面）豁免；含裁决/
+    探针点（protect_u 相交）的面不拆（护栏）。
+
+    切分口径与中段鞍部分割逐项一致：浓点占比场
+    （field_poly(thr) 给出 >thr 域）鞍部切分；高场
+    域须 ≥面 40% 才触发；高部 ≥120 m² 保级、低部
+    ≥120 m² 降一级，低部大块（≥400 m²，源自
+    veg_walk/veg_slow）直回 forest（405 林床）；
+    <120 m² 的碎部保留原级（终局阶段其下没有 405
+    垫底，丢弃会露纸白——与中段口径的唯一差异，
+    差异原因在此注明）。断口沿低 share 走廊（鞍
+    部），不造假路：切分只改 kind 归属、不动几何
+    边界之外的任何元素。返回 (faces, stats)。"""
+    stats = {"split": 0, "faces_out": 0, "exempt": 0,
+             "protected": 0, "list": []}
+    _SADDLE = {"veg_fight": (0.22, "veg_walk"),
+               "veg_walk": (0.10, "veg_slow"),
+               "veg_slow": (0.12, "forest")}
+    if field_poly is None:
+        return faces, stats
+    out = []
+    for _k, _p in faces:
+        if _k not in _SADDLE or _p is None \
+                or _p.is_empty or _p.area < min_area:
+            out.append((_k, _p))
+            continue
+        if exempt_u is not None:
+            try:
+                if _p.intersection(exempt_u).area \
+                        >= 0.5 * _p.area:
+                    stats["exempt"] += 1
+                    out.append((_k, _p))
+                    continue
+            except Exception:
+                pass
+        if protect_u is not None:
+            try:
+                if _p.intersection(protect_u).area > 1.0:
+                    stats["protected"] += 1
+                    out.append((_k, _p))
+                    continue
+            except Exception:
+                pass
+        _thr, _low = _SADDLE[_k]
+        try:
+            _hi = field_poly(_thr)
+            _hip = _p.intersection(_hi) \
+                if _hi is not None else None
+        except Exception:
+            _hip = None
+        if _hip is None or _hip.is_empty \
+                or _hip.area < 0.40 * _p.area:
+            out.append((_k, _p))
+            continue
+        _lop = _p.difference(_hi)
+        _emitted = []
+        for _q in _polygonal_parts(_hip):
+            if _q.area >= 120.0:
+                _emitted.append((_k, _q))
+        for _q in _polygonal_parts(_lop):
+            if _q.area >= 400.0 and _k in (
+                    "veg_walk", "veg_slow"):
+                _emitted.append(("forest", _q))
+            elif _q.area >= 120.0:
+                _emitted.append((_low, _q))
+            else:
+                _emitted.append((_k, _q))
+        if not _emitted:
+            out.append((_k, _p))
+            continue
+        stats["split"] += 1
+        stats["faces_out"] += len(_emitted)
+        _cc = _p.centroid
+        stats["list"].append(
+            (_cc.x, _cc.y, _p.area, _k, len(_emitted)))
+        out.extend(_emitted)
+    return out, stats
+
+
+def stand_mosaic_split(faces, field_poly, exempt_u=None,
+                       protect_u=None, min_area=700.0,
+                       slope_at=None):
+    """林分内镶嵌分裂（r109，Lijian 2026-11-21 点名：
+    「植被细化不能忽略。茂盛植被区细化不能忽略」＋
+    细化则：内部差异化是强制的、粒度跟特征自然尺度
+    走）。西坡实证（逐块台账＋场量测）：整片林分面被
+    判 408/410 实填（过深 ~5k m²），而成图在同一林分
+    内是镶嵌——密灌芯、浅级斑、林床空地按各自尺度
+    分开画；既有工序只有整面判级（park_open_ground
+    的 R3 灌木证据整面保留、终局拆簇的单场鞍部分
+    割），没有「面内按证据场分带落级」的通道。本工
+    序在最终几何上对自然林地大面（veg_walk/
+    veg_fight ≥700 m²、非身份域、非探针/裁决面）按
+    SH15 场（band_c3>0.28 的 15 m 窗占比，细于判级
+    用的 27 m 场，配镶嵌粒度）分带：
+      ≥0.45 密灌芯 → 保原级；0.28–0.45 → 至深
+      veg_walk；0.15–0.28 → veg_slow；<0.15 →
+      forest（冠下空地林床）。
+    纪律：只许面内分化（原面被自身子片无缝铺满、
+    不整面降级、不丢地）；子片 <150 m² 回原级
+    （终局无垫底、免碎斑）；浅带（低于原级的子片）
+    合计 <面 25% 不触发（均质密林分整面保留，免
+    无谓碎化）。身份域豁免与探针保护同终局拆簇。
+    返回 (faces, stats)。"""
+    stats = {"split": 0, "faces_out": 0, "exempt": 0,
+             "protected": 0, "list": []}
+    if field_poly is None:
+        return faces, stats
+    try:
+        _f15 = field_poly(0.15)
+        _f28 = field_poly(0.28)
+        _f45 = field_poly(0.45)
+    except Exception:
+        return faces, stats
+    if _f15 is None:
+        return faces, stats
+    out = []
+    for _k, _p in faces:
+        if _k not in ("veg_walk", "veg_fight") \
+                or _p is None or _p.is_empty \
+                or _p.area < min_area:
+            out.append((_k, _p))
+            continue
+        if exempt_u is not None:
+            try:
+                if _p.intersection(exempt_u).area \
+                        >= 0.5 * _p.area:
+                    stats["exempt"] += 1
+                    out.append((_k, _p))
+                    continue
+            except Exception:
+                pass
+        if protect_u is not None:
+            try:
+                if _p.intersection(protect_u).area > 1.0:
+                    stats["protected"] += 1
+                    out.append((_k, _p))
+                    continue
+            except Exception:
+                pass
+        try:
+            _a = _p.intersection(_f45) \
+                if _f45 is not None else None
+            _b = _p.intersection(_f28) \
+                if _f28 is not None else None
+            _c = _p.intersection(_f15)
+            if _b is not None and _a is not None:
+                _b = _b.difference(_a)
+            _ab = _c
+            if _b is not None:
+                _ab = _ab.difference(_b)
+            if _a is not None:
+                _ab = _ab.difference(_a)
+            _d = _p.difference(_f15)
+        except Exception:
+            out.append((_k, _p))
+            continue
+        _bands = [(_k, _a),
+                  ("veg_walk" if _k == "veg_fight"
+                   else _k, _b),
+                  ("veg_slow", _ab),
+                  ("forest", _d)]
+        _lighter = 0.0
+        for _bk, _bp in _bands:
+            if _bp is None or _bp.is_empty:
+                continue
+            if _bk != _k:
+                _lighter += _bp.area
+        if _lighter < 0.25 * _p.area:
+            out.append((_k, _p))
+            continue
+        # 主导核门（概括则，r109 二渲实证）：本级
+        # 带（SH15 ≥0.45 密灌芯）占面 ≥60% 时，该
+        # 面读作「实面＋边缘参差」——制图员的概括
+        # 把边缘参差并入实面（餐厅东坡陡坡密灌面
+        # fin 整片 410 实填即此例：内部场凹陷多为
+        # 之字路走廊与冲沟，按场切开反成 +2,075
+        # m² 缺失）。无主导核的混交面才做镶嵌
+        # 分裂。带分布经 ORIMAP_R109_MOSAIC_DEBUG
+        # 打印备查。
+        _aa = _a.area if _a is not None else 0.0
+        if os.environ.get("ORIMAP_R109_MOSAIC_DEBUG"):
+            _fc = _p.centroid
+            print(f"    [mosaic·带分布] ({_fc.x:.0f},"
+                  f"{_fc.y:.0f}) {_k} {_p.area:.0f} m² "
+                  f"A {_aa / _p.area:.2f} "
+                  f"轻带 {_lighter / _p.area:.2f}")
+        if _aa >= 0.60 * _p.area:
+            out.append((_k, _p))
+            continue
+        # 陡坡合成门（坡度入判级则，2026-11-20）：
+        # 面均坡 ≥0.21 的深级面，其等级是植被×坡
+        # 度的合成产物——陡面上场里的浅凹（冲沟、
+        # 之字路切）不构成可穿行线，制图员整面实
+        # 填（餐厅东坡两面均坡 0.22/0.228、fin 整
+        # 片 410，二渲按场切开成 +2,075 m² 缺失
+        # 实证）；缓坡混交面（西坡诸面 0.18 上下）
+        # 的内部浅斑才是真镶嵌。坡度只由调用方
+        # 采样注入（slope_at(poly)->mean slope），
+        # 无采样器时不设门（原行为）。
+        if slope_at is not None:
+            try:
+                _ms_slope = slope_at(_p)
+            except Exception:
+                _ms_slope = None
+            if _ms_slope is not None \
+                    and _ms_slope >= 0.21:
+                if os.environ.get(
+                        "ORIMAP_R109_MOSAIC_DEBUG"):
+                    _fc = _p.centroid
+                    print(f"    [mosaic·陡坡合成跳过] "
+                          f"({_fc.x:.0f},{_fc.y:.0f}) "
+                          f"{_k} {_p.area:.0f} m² 均坡 "
+                          f"{_ms_slope:.3f}")
+                out.append((_k, _p))
+                continue
+        _by_kind = {}
+        for _bk, _bp in _bands:
+            if _bp is None or _bp.is_empty:
+                continue
+            for _q in _polygonal_parts(_bp):
+                _tk = _bk if _q.area >= 150.0 else _k
+                if _tk != _k:
+                    # 宽度门（r109 首渲实证）：浅带子
+                    # 片须有 ≥10 m 宽的实体（buffer
+                    # (-5) 非空）——林间路径走廊在场
+                    # 里留下的只是 3–6 m 宽的凹陷带，
+                    # 沿路切开整面会把成图整片深绿
+                    # （餐厅东坡 410 实面）切成缺失
+                    # （REST 410 缺失 +2,075 实证）；
+                    # 真镶嵌空地是面状斑块、非走廊。
+                    # 粒度跟特征自然尺度走（细化则）。
+                    try:
+                        if _q.buffer(-5.0).is_empty:
+                            _tk = _k
+                    except Exception:
+                        pass
+                _by_kind.setdefault(_tk, []).append(_q)
+        if len(_by_kind) == 1 and _k in _by_kind:
+            out.append((_k, _p))
+            continue
+        _emitted = []
+        for _tk, _qs in _by_kind.items():
+            try:
+                _u = unary_union(_qs)
+            except Exception:
+                _u = None
+            if _u is None or _u.is_empty:
+                _emitted.extend((_tk, q) for q in _qs)
+                continue
+            for _q in _polygonal_parts(_u):
+                if _q.area >= 25.0:
+                    _emitted.append((_tk, _q))
+        if not _emitted:
+            out.append((_k, _p))
+            continue
+        stats["split"] += 1
+        stats["faces_out"] += len(_emitted)
+        _cc = _p.centroid
+        stats["list"].append(
+            (_cc.x, _cc.y, _p.area, _k, len(_emitted)))
+        out.extend(_emitted)
+    return out, stats
+
+
+def slope_composition(faces, slope_fn, ident_u=None,
+                      protect_pts=None):
+    """坡度合成扩域（r111 F2，B-08：通过性＝植被×坡
+    度合成，Lijian 2026-11-20 15:15 裁定「陡坡植被
+    面按坡度加深等级」——此前只在带域 _deepen_part
+    与崖下带则的域内生效，域外植被面（东坡下降带
+    D-V4：#129/#130 实测面坡 0.27 仍按植被单因子
+    判级、较成图浅一级）够不着。本工序在身份层与
+    镶嵌分裂之后、质地之前，对全部判级植被面统一
+    合成：面均坡 ≥0.35 → 加深两级；≥0.22（带通道
+    标定阈，≈12.4°）→ 加深一级；封顶 410。坡度只
+    加深已有植被面、不凭空造绿（401/铺装不入列）。
+    豁免：身份域（带/床簇，级内已含坡度或身份定
+    级）覆盖 ≥50% 的面、含探针/裁决点的宿主面
+    （L4 在先）、<60 m² 碎面。返回 (新列表, 统计)。
+    """
+    _ord = {"forest": 0, "veg_slow": 1,
+            "under_slow": 1, "veg_walk": 2,
+            "veg_fight": 3, "under_fight": 3}
+    _kind_by_ord = {0: "forest", 1: "veg_slow",
+                    2: "veg_walk", 3: "veg_fight"}
+    _under = ("under_slow", "under_fight")
+    stats = {"up": 0, "up2": 0, "area": 0.0,
+             "list": []}
+    out = []
+    for k, p in faces:
+        if k not in _ord or _ord[k] >= 3 \
+                or p is None or p.is_empty \
+                or p.area < 60.0:
+            out.append((k, p))
+            continue
+        try:
+            if protect_pts and any(
+                    p.contains(_pt)
+                    for _pt in protect_pts):
+                out.append((k, p))
+                continue
+            if ident_u is not None \
+                    and p.intersection(ident_u).area \
+                    >= 0.5 * p.area:
+                out.append((k, p))
+                continue
+            _s = slope_fn(p)
+            if _s is None:
+                out.append((k, p))
+                continue
+            _steps = 2 if _s >= 0.35 else (
+                1 if _s >= 0.22 else 0)
+            if not _steps:
+                out.append((k, p))
+                continue
+            _no = min(3, _ord[k] + _steps)
+            _nk = _kind_by_ord[_no]
+            if k in _under:
+                _nk = "under_fight" if _no >= 3 \
+                    else "under_slow"
+            stats["up"] += 1
+            if _steps == 2:
+                stats["up2"] += 1
+            stats["area"] += p.area
+            _c = p.centroid
+            stats["list"].append(
+                (round(_c.x), round(_c.y), k, _nk,
+                 round(p.area), round(_s, 2)))
+            out.append((_nk, p))
+        except Exception:
+            out.append((k, p))
+    return out, stats
+
+
+def fence_gate(barriers, buildings, style,
+               half_w=None, half_h=None,
+               min_len=9.0, snap_tol=3.5):
+    """栅栏长度门（T-5 裁定，2026-11-20，场地分规）。
+
+    经验册 R1：栅栏最小长度 2.2 mm（1:4000 ≈ 9 m），
+    短栅栏沿建筑延长或整类处置。但短距离与森林是
+    两套场地（Lijian 2026-11-20 场地分野）：
+    - sprint（城市公园）：栅栏是通行屏障，短段也关
+      键——不设长度门、全画；仅对「两端都连着建筑/
+      其他屏障」的短段（<9 m）做缺口补齐：端点各
+      自吸附到 3.5 m 内的建筑面/屏障线，补上缺口。
+    - forest（郊野）：栅栏是次要线状细节——<9 m
+      者先试缺口补齐（两端可吸附），补不了的省略。
+    框边裁切产生的碎段（端点贴图框边 1 m 内）是裁
+    切假象、两场地都豁免。保护区围栏环省略在
+    organize 阶段已先行（口径不变）。只处理
+    barrier=fence，handrail/wall 等原样。返回
+    (新 barriers, 统计 dict)。"""
+    stats = {"fence": 0, "short": 0, "extended": 0,
+             "dropped": 0}
+    try:
+        from shapely.ops import nearest_points
+        fences = [(k, cs) for k, cs in barriers
+                  if k == "fence" and len(cs) >= 2]
+        if not fences:
+            return barriers, stats
+        stats["fence"] = len(fences)
+        # 吸附目标：建筑面（源序号 -1）＋每条屏障线
+        # （源序号＝其在 barriers 中的下标，吸附时排
+        # 除自身——端点在自身线上距离恒 0，不排除就
+        # 永远「吸附成功」却没补任何缺口）。
+        targets = [(-1, b) for b in (buildings or [])
+                   if b is not None and not b.is_empty]
+        for _i, (k, cs) in enumerate(barriers):
+            if len(cs) >= 2:
+                targets.append((_i, LineString(cs)))
+
+        def _seg_len(cs):
+            return sum(math.hypot(b[0] - a[0], b[1] - a[1])
+                       for a, b in zip(cs, cs[1:]))
+
+        def _snap(pt, self_idx):
+            """端点在 snap_tol 内、且与目标有真实缺口
+            （≥0.3 m）的最近吸附点；无则 None。"""
+            p = Point(pt)
+            best, best_d = None, snap_tol
+            for src_i, g in targets:
+                if src_i == self_idx:
+                    continue
+                d = p.distance(g)
+                if d < 0.3 or d > best_d:
+                    continue
+                q = nearest_points(p, g)[1]
+                best, best_d = (q.x, q.y), d
+            return best
+
+        def _on_frame(pt):
+            if half_w is None or half_h is None:
+                return False
+            return abs(abs(pt[0]) - half_w) <= 1.0 \
+                or abs(abs(pt[1]) - half_h) <= 1.0
+
+        out = []
+        for _i, (k, cs) in enumerate(barriers):
+            if k != "fence" or len(cs) < 2:
+                out.append((k, cs))
+                continue
+            if _seg_len(cs) >= min_len:
+                out.append((k, cs))
+                continue
+            stats["short"] += 1
+            if _on_frame(cs[0]) or _on_frame(cs[-1]):
+                out.append((k, cs))
+                continue
+            s0 = _snap(cs[0], _i)
+            s1 = _snap(cs[-1], _i)
+            if s0 is not None and s1 is not None:
+                ncs = [s0] + list(cs[1:-1]) + [s1] \
+                    if len(cs) > 2 else [s0, s1]
+                out.append((k, ncs))
+                stats["extended"] += 1
+            elif style == "forest":
+                stats["dropped"] += 1
+            else:
+                out.append((k, cs))
+        return out, stats
+    except Exception:
+        return barriers, stats
+
+
+def park_open_ground(faces, mean_fn, protect_u=None,
+                     exempt_u=None, to_park=True,
+                     open_u=None):
+    """公园语境地面身份终局判读（r103，Lijian 2026-11-20
+    18:28 点名「你的白色是原图的棕色」＋甲组 1）：公园里
+    的地面默认是开阔地（401），林地身份必须挣得——既有
+    管线以 OSM 林面∪冠层林分体为本体、再逐面判级，本体
+    本身在公园里系统性过大：QE 帧东/东北开敞坡、池塘
+    NW、采石坑西坡基质在成图皆为 401 黄底＋树点/树丛斑
+    块，我方成整片白/绿。标定实证（r103）：成图判黄与
+    判白两类采样点的冠层密度场 D27（0.76 vs 0.77）与低
+    带密点占比 S27（0.173 vs 0.164）分布几乎重合——两
+    场都分不开，制图员的区分来自地面身份（草坡/疏林草
+    地 vs 林床），不在遥感结构场里。故本工序按身份口
+    径落刀：公园语境、终局几何上，植被面除下述保留证
+    据外一律退回开阔地（areas 改判 park；冠层记录直接
+    撤下——其地面由 areas 层表达）：
+      R1 裁决/探针保护域相交 >1 m²（L4 与探针面）；
+      R2 身份域（带/床簇）覆盖 ≥50%（定性层已认）；
+      R3 面均低带密点占比 S ≥0.30（地面灌木实证——
+         成图在黄底上画的绿斑块正是这类）；
+      R4 面均冠层密度 D ≥0.90 且 S ≥0.08 且面积
+         ≥2,000 m²（密林核心）；
+      R5 面均坡度 ≥0.30 且 D ≥0.70（陡岸/崖缘林，
+         与崖下带则同族的位置证据）。
+    mean_fn(poly) → (D, S, slope) 或 None（无格覆盖
+    时返回 None → 保守保留，不动）。仅公园语境调用
+    （main 以 not _wild 把关）；森林帧连片林分是常态，
+    不适用。返回 (新列表, 统计 dict)。"""
+    _veg = ("forest", "veg_slow", "veg_walk", "veg_fight",
+            "under_slow", "under_fight")
+    stats = {"dissolved": 0, "kept": 0, "area": 0.0,
+             "list": []}
+    out = []
+    _rescue = []
+    # 林分连通护栏前移（r112 ⑲，承 r111 F7 同口径、
+    # 不新造门）：F7 救援在消解后以「消解后保留集」
+    # 为贴靠参考——林缘整缘同轮被消解时彼此都不是
+    # 保留体，护栏系统性落空（D-V11 #198/#203/
+    # #200 实测）。前移至地面判读作用域内、消解判
+    # 定之前：贴靠参考集＝消解前全植被集的连通件，
+    # 候选贴靠量＝所贴连通件面积减候选自身在该件
+    # 内的面积（只计「别的植被体」）。判据三数与
+    # F7 原样：候选 ≤800 m²、0.5 m 缓冲相交 ≥20
+    # m²、所贴合计 ≥1,500 m² → 保留原 kind。L4
+    # 裁决域（open_u）消解在主循环前段先行、不入
+    # 本护栏候选（裁决在先，同 F7）。env 可关。
+    _fwd_parts = []
+    _fwd_tree = None
+    if os.environ.get("ORIMAP_R112_FWD", "1") != "0":
+        try:
+            from shapely import STRtree as _STf
+            _all_veg_u = unary_union(
+                [p for k, p in faces
+                 if k in _veg and p is not None
+                 and not p.is_empty])
+            if _all_veg_u is not None:
+                _fwd_parts = _polygonal_parts(_all_veg_u)
+                if _fwd_parts:
+                    _fwd_tree = _STf(_fwd_parts)
+        except Exception:
+            _fwd_parts = []
+            _fwd_tree = None
+
+    def _fwd_guard(p):
+        if _fwd_tree is None or p.area > 800.0:
+            return False
+        try:
+            _pb = p.buffer(0.5)
+            _tot = 0.0
+            for _qi in _fwd_tree.query(_pb):
+                _q = _fwd_parts[int(_qi)]
+                if _pb.intersection(_q).area >= 20.0:
+                    _tot += _q.area - p.intersection(
+                        _q).area
+            return _tot >= 1500.0
+        except Exception:
+            return False
+    for k, p in faces:
+        if k not in _veg or p is None or p.is_empty:
+            out.append((k, p))
+            continue
+        try:
+            if protect_u is not None \
+                    and p.intersection(protect_u).area > 1.0:
+                stats["kept"] += 1
+                out.append((k, p))
+                continue
+            if open_u is not None \
+                    and p.intersection(open_u).area \
+                    >= 0.5 * p.area:
+                # L4 地面身份裁决域（r103）：圈注裁决
+                # 的开敞地面（采石碗西壁——场证据与成
+                # 图身份冲突时以裁决为准，v1.6 L4 为
+                # 判级链最终层）。压过身份域豁免（域
+                # 内的带/簇是下游统合产物，身份裁决
+                # 在先）。
+                stats["dissolved"] += 1
+                stats["area"] += p.area
+                stats["verdict_open"] = stats.get(
+                    "verdict_open", 0) + 1
+                if to_park:
+                    out.append(("park", p))
+                continue
+            if exempt_u is not None \
+                    and p.intersection(exempt_u).area \
+                    >= 0.5 * p.area:
+                stats["kept"] += 1
+                out.append((k, p))
+                continue
+            ms = mean_fn(p)
+            if ms is None:
+                stats["kept"] += 1
+                out.append((k, p))
+                continue
+            _d, _s, _sl = ms[0], ms[1], ms[2]
+            # 注：采石坑西坡曾试 TPI 碗壁判据（r103）：
+            # 标定证伪——山顶北缘带 TPI 比采石坡更负
+            # （rim 在山顶台地下方），窗口 21/35/51
+            # 三档皆然，判据撤销，不留假规则。该坡
+            # 的身份由 L4 裁决多边形承载（蓝圈裁决，
+            # main 侧 verdict_open_u 传入）。
+            # 形状门（r103 标定）：采石坑西坡与山顶北
+            # 缘的场签名几乎重合（D 0.85/0.79、S
+            # 0.44/0.49），成图一黄一深——分界在形
+            # 状：rim 是贴等高线的窄带（均宽 ≈20
+            # m），西坡是整面大斑（均宽 >40 m）。大
+            # 而宽的整面（≥2,000 m² 且均宽 >26 m）
+            # 是林分尺度的片，公园身份默认开敞地，
+            # R3/R4 不得据灌木/密林证据整面保留
+            # （与「植被永不画成连续整片」同源）。
+            _mw = 2.0 * p.area / p.length \
+                if p.length > 0 else 0.0
+            _wide = p.area >= 2000.0 and _mw > 26.0
+            keep = False
+            if _s is not None and _s >= 0.30 \
+                    and not _wide:
+                keep = True
+            elif _d is not None and _s is not None \
+                    and _d >= 0.90 and _s >= 0.08 \
+                    and p.area >= 2000.0 and not _wide:
+                keep = True
+            elif _sl is not None and _d is not None \
+                    and _sl >= 0.30 and _d >= 0.70:
+                keep = True
+            if keep:
+                stats["kept"] += 1
+                out.append((k, p))
+                continue
+            if _fwd_guard(p):
+                stats["kept"] += 1
+                stats["fwd_kept"] = stats.get(
+                    "fwd_kept", 0) + 1
+                stats["fwd_kept_area"] = stats.get(
+                    "fwd_kept_area", 0.0) + p.area
+                _c = p.centroid
+                stats.setdefault("fwd_list", []).append(
+                    (round(_c.x), round(_c.y), k,
+                     round(p.area)))
+                out.append((k, p))
+                continue
+            stats["dissolved"] += 1
+            stats["area"] += p.area
+            _c = p.centroid
+            stats["list"].append(
+                (round(_c.x), round(_c.y), k,
+                 round(p.area),
+                 None if _d is None else round(_d, 2),
+                 None if _s is None else round(_s, 3)))
+            _oi = None
+            if to_park:
+                _oi = len(out)
+                out.append(("park", p))
+            _rescue.append((k, p, _oi))
+        except Exception:
+            out.append((k, p))
+    # 林分连通护栏（r111 F7，B-02 守则：地面改判不得
+    # 切断林分连通——r35 教训的终局版）：逐面判据会
+    # 把贴在保留林分体边缘的窄条/小片（林缘带）误判
+    # 开敞地（D-V11：西缘/NBAND/NE 林缘 406 面被改
+    # 判 401 约 3,178 m²）。消解候选若面积 ≤800 m²
+    # 且贴靠（0.5 m 缓冲相交 ≥20 m²）保留植被体、
+    # 所贴保留体合计 ≥1,500 m² → 救援保留原 kind。
+    # L4 裁决域（open_u）消解不在候选内（裁决在先、
+    # 不得被护栏压过）；整片无保留面的连通体（碗/
+    # 坡基质）无所贴靠、照旧消解。env 可关。
+    if _rescue and os.environ.get(
+            "ORIMAP_R111_F7", "1") != "0":
+        try:
+            from shapely import STRtree
+            _kept_u = unary_union(
+                [p for k, p in out
+                 if k in _veg and p is not None
+                 and not p.is_empty])
+            _parts = _polygonal_parts(_kept_u) \
+                if _kept_u is not None else []
+            _tree = STRtree(_parts) if _parts else None
+            if _tree is not None:
+                for _k, _p, _oi in _rescue:
+                    if _p.area > 800.0:
+                        continue
+                    _pb = _p.buffer(0.5)
+                    _tot = 0.0
+                    for _qi in _tree.query(_pb):
+                        _q = _parts[int(_qi)]
+                        if _pb.intersection(_q).area \
+                                >= 20.0:
+                            _tot += _q.area
+                    if _tot >= 1500.0:
+                        if _oi is not None:
+                            out[_oi] = (_k, _p)
+                        else:
+                            out.append((_k, _p))
+                        stats["dissolved"] -= 1
+                        stats["area"] -= _p.area
+                        stats["kept"] += 1
+                        stats["rescued"] = stats.get(
+                            "rescued", 0) + 1
+                        stats["rescued_area"] = \
+                            stats.get("rescued_area",
+                                      0.0) + _p.area
+                        _c = _p.centroid
+                        stats.setdefault(
+                            "rescued_list", []).append(
+                            (round(_c.x), round(_c.y),
+                             _k, round(_p.area)))
+        except Exception:
+            pass
+    return out, stats
+
+
+def garden_overlay_recut(faces, garden_u, flowerbed_u,
+                         protect_u=None):
+    """园内床身份回切（r111 F5，B-04/B-12：栽植身份
+    优先于通过性判级；林分体内部的床身份须在判级后
+    回切出来）。r111 诊断实证：OSM 花园面（玫瑰园/
+    大小采石场花园/布洛德尔温室）在我方终局几何里
+    以 garden 身份完整存续——D-V8 的缺失不在花园多
+    边形丢失，而在两处：(a) 林分本体还原/判级在花
+    园面上叠覆了植被面（r109 台账：大采石场花园面
+    上覆点屏/植被片），把园内床位读成绿；(b) 花园
+    多边形之外的成景带（植物园西/北、山顶成景坡）
+    OSM 无床位级身份源（实测：问题块上 flowerbed
+    覆盖合计约 32 m²、帧内无 scrub 闭合面）——成
+    图的橄榄床是制图员按路径围合的ornamental床，
+    属其田野知识，本轮不以成图反推几何（防过拟
+    合、守规则三源），记模型限度。本工序只做 (a)：
+    植被/公园面 ≥80% 落在花园源面内且 <3,000 m²
+    → 回判 garden；≥80% 落在花坛源面内 → 回判
+    flowerbed。保护域（探针/裁决盘）相交面不碰。
+    返回 (新列表, 统计 dict)。"""
+    _veg = ("forest", "veg_slow", "veg_walk",
+            "veg_fight", "under_slow", "under_fight",
+            "park")
+    stats = {"flips": 0, "area": 0.0, "list": []}
+    out = []
+    for k, p in faces:
+        if k not in _veg or p is None or p.is_empty \
+                or p.area >= 3000.0:
+            out.append((k, p))
+            continue
+        try:
+            if protect_u is not None \
+                    and p.intersection(protect_u).area \
+                    > 1.0:
+                out.append((k, p))
+                continue
+            _nk = None
+            if garden_u is not None \
+                    and p.intersection(garden_u).area \
+                    >= 0.8 * p.area:
+                _nk = "garden"
+            elif flowerbed_u is not None \
+                    and p.intersection(
+                        flowerbed_u).area \
+                    >= 0.8 * p.area:
+                _nk = "flowerbed"
+            if _nk is not None and _nk != k:
+                stats["flips"] += 1
+                stats["area"] += p.area
+                _c = p.centroid
+                stats["list"].append(
+                    (round(_c.x), round(_c.y), k, _nk,
+                     round(p.area)))
+                out.append((_nk, p))
+                continue
+        except Exception:
+            pass
+        out.append((k, p))
+    return out, stats
+
+
+def belt_consolidate(faces, belt_u):
+    """带体收束（r103，甲组 2 之南带下缘）：整带认定后
+    的带面下缘被拆簇/路径切口咬出白色锯齿（r102 遗
+    留），成图是平滑实带。本工序对带身份域覆盖 ≥50%
+    的植被面做形态闭运算（+2.2/−2.2，填 ≤4.4 m 凹
+    口）＋轻平滑，并把带内浅级面（veg_slow）下限抬
+    到 veg_walk——景观带是成带密植，下缘不留白齿、
+    整带不留浅斑（隔离带 410 由其专属通道管辖，此处
+    只抬一档下限）。面积漂移 >10% 的面回退原形。
+    路径线符号在植被面之上绘制（zorder 5），闭运算
+    封住的路径切口不影响路的读法——与成图「带实、
+    路线压带」一致。返回 (新列表, 统计)。"""
+    stats = {"closed": 0, "floored": 0}
+    if belt_u is None or belt_u.is_empty:
+        return faces, stats
+    out = []
+    for k, p in faces:
+        if k not in ("forest", "veg_slow", "veg_walk",
+                     "veg_fight") \
+                or p is None or p.is_empty:
+            out.append((k, p))
+            continue
+        try:
+            if p.intersection(belt_u).area < 0.5 * p.area:
+                out.append((k, p))
+                continue
+            q = p
+            try:
+                c = p.buffer(2.2)
+                if c is not None and not c.is_empty:
+                    c = c.buffer(-2.2)
+                    if c is not None and not c.is_empty \
+                            and c.is_valid \
+                            and abs(c.area - p.area) \
+                            <= 0.10 * p.area:
+                        q = c
+                        stats["closed"] += 1
+            except Exception:
+                q = p
+            nk = k
+            if k == "veg_slow":
+                nk = "veg_walk"
+                stats["floored"] += 1
+            out.append((nk, q))
+        except Exception:
+            out.append((k, p))
+    return out, stats
+
+
+def parking_divider_rows(faces, sub_u, paved_u,
+                         exempt_u=None, ring_cov=0.55):
+    """停车场分车带栽植行定级（r103，甲组 3；r102 缺
+    口）：铺装系统先按停车多边形拆出「停车子系统」
+    （main 侧：parking_polys 外扩 20 m 的围裙带——
+    栽植行本身不是铺装，子系统若再 ∩ 铺装，行面质
+    心永远落不进，首渲 860 候选全灭实证），子系统
+    内的分隔带栽植行按隔离带裁定（2026-11-20
+    18:26）给 410。判据：景观/植被小面（25–800
+    m²）、质心在子系统内、4 m 环带铺装覆盖
+    ≥ring_cov（围边行只有内侧贴铺装，0.55；嵌在
+    铺装内部的行环抱更高、同样过门）、且不在带/
+    床簇身份域内（广场栽植床多已被床簇认走——
+    r102 判据 B 误纳广场床的教训：无身份域豁免
+    时，环抱判据分不开车行域与步行域）。返回
+    (新列表, 统计)。"""
+    stats = {"rows": 0, "list": [], "stage_size": 0,
+             "stage_exempt": 0, "stage_sub": 0,
+             "stage_ring": 0}
+    if sub_u is None or sub_u.is_empty \
+            or paved_u is None:
+        stats["no_sub"] = 1
+        return faces, stats
+    _cand = ("park", "garden", "island", "forest",
+             "veg_slow", "veg_walk", "veg_fight")
+    out = []
+    for k, p in faces:
+        if k not in _cand or p is None or p.is_empty \
+                or not (25.0 <= p.area <= 800.0):
+            out.append((k, p))
+            continue
+        stats["stage_size"] += 1
+        try:
+            _c = p.centroid
+            _watch = -130 <= _c.x <= 130 \
+                and -235 <= _c.y <= -125
+            if exempt_u is not None \
+                    and p.intersection(exempt_u).area \
+                    >= 0.5 * p.area:
+                stats["stage_exempt"] += 1
+                if _watch:
+                    stats.setdefault("watch", []).append(
+                        (round(_c.x), round(_c.y), k,
+                         round(p.area), "exempt"))
+                out.append((k, p))
+                continue
+            if not sub_u.contains(_c):
+                stats["stage_sub"] += 1
+                if _watch:
+                    stats.setdefault("watch", []).append(
+                        (round(_c.x), round(_c.y), k,
+                         round(p.area), "outside"))
+                out.append((k, p))
+                continue
+            ring = p.buffer(4.0).difference(p)
+            if ring.area <= 0:
+                out.append((k, p))
+                continue
+            cov = ring.intersection(paved_u).area \
+                / ring.area
+            if cov < ring_cov:
+                stats["stage_ring"] += 1
+                if _watch:
+                    stats.setdefault("watch", []).append(
+                        (round(_c.x), round(_c.y), k,
+                         round(p.area),
+                         f"ring {cov:.2f}"))
+                out.append((k, p))
+                continue
+            if _watch:
+                stats.setdefault("watch", []).append(
+                    (round(_c.x), round(_c.y), k,
+                     round(p.area), "CONVERT"))
+            stats["rows"] += 1
+            stats["list"].append(
+                (round(_c.x), round(_c.y), k,
+                 round(p.area), round(cov, 2)))
+            # 2026-11-21 裁定：停车分车带＝隔离带，
+            # 表达改橄榄（garden＝520），取代 r103
+            # 的 410 实填；不可跨越语义不变。
+            out.append(("garden", p))
+        except Exception:
+            out.append((k, p))
+    return out, stats
+
+
+def merge_divided_roads(records, roads, plans):
+    """双幅路合并（r103，乙组 4）：成图口径——分幅
+    车行道（同名、双向单行、中央分隔）整幅画一条
+    501 带（外缘两条黑边、无中线）；我方逐幅成带＋
+    两侧人行道/骑行道 505 虚线平行排布，读作铁路
+    （Lijian 点名）。本工序在绘制计划生成后运行：
+    同名车行带记录两两测距（中位距 8–32 m、沿线
+    ≥60% 采样点贴近对方），成对者以中分线＋总宽
+    （两幅带宽＋幅间距）合成一条带计划；走廊（两
+    幅带面并集外扩 1 m）内 ≥85% 落入的步行/骑行
+    线记录一并吸收（人行道属路幅，成图不另画虚
+    线）。合成记录 corridor_line=False（带物理口
+    径，与 r101 解耦一致：走廊切割按带半宽走中分
+    线，总覆盖与原两幅＋人行道走廊同量级）。
+    返回 (records, roads, plans, stats)，三列表保
+    持平行。"""
+    stats = {"merged": 0, "absorbed": 0, "list": []}
+    try:
+        from shapely.geometry import LineString as _LS
+        from shapely.ops import unary_union as _uu
+        n = len(records)
+        if n == 0 or len(roads) != n or len(plans) != n:
+            return records, roads, plans, stats
+        cand = []
+        for i in range(n):
+            r = records[i]
+            pl = plans[i]
+            if pl.get("symbol") not in ("501", "502"):
+                continue
+            if pl.get("as_line"):
+                continue
+            if not r.get("name"):
+                continue
+            # 分幅车行道在 OSM 几乎必为单行（双幅各行
+            # 一向）——单行证据是第一判据：首渲实证无此
+            # 门时普通双向街道的弯段/邻段被误配 26 对。
+            if str(r.get("oneway") or "").lower() not in (
+                    "yes", "true", "1"):
+                continue
+            if r.get("highway") not in (
+                    "primary", "secondary", "tertiary",
+                    "trunk", "residential", "unclassified",
+                    "primary_link", "secondary_link",
+                    "tertiary_link", "trunk_link"):
+                continue
+            if r.get("highway", "").endswith("_link"):
+                continue
+            g = _LS(roads[i][1]) if len(roads[i][1]) >= 2 \
+                else None
+            if g is not None:
+                cand.append((i, g))
+        pairs = []
+        used = set()
+        for a in range(len(cand)):
+            i, gi = cand[a]
+            if i in used:
+                continue
+            best = None
+            for b in range(a + 1, len(cand)):
+                j, gj = cand[b]
+                if j in used:
+                    continue
+                if records[i].get("name") \
+                        != records[j].get("name"):
+                    continue
+                try:
+                    # 平行＋投影重叠判据：采样点到对方的
+                    # 距离中位 8–32 m，且采样点在对方线
+                    # 上的投影参数跨度 ≥45%（接续段投影
+                    # 挤在一端、弯道弦投影短——皆出局）；
+                    # 两线长度比 ≥0.45。
+                    if min(gi.length, gj.length) \
+                            < 0.45 * max(gi.length,
+                                         gj.length):
+                        continue
+                    ds, ts = [], []
+                    for t in (0.08, 0.2, 0.32, 0.44, 0.5,
+                              0.56, 0.68, 0.8, 0.92):
+                        pt = gi.interpolate(t,
+                                            normalized=True)
+                        ds.append(pt.distance(gj))
+                        ts.append(gj.project(
+                            pt, normalized=True))
+                    near = sum(1 for d in ds if d <= 35.0)
+                    med = sorted(ds)[len(ds) // 2]
+                    span = max(ts) - min(ts)
+                    if near >= 6 and 8.0 <= med <= 32.0 \
+                            and span >= 0.45:
+                        if best is None or med < best[1]:
+                            best = (j, med, gj)
+                except Exception:
+                    continue
+            if best is not None:
+                j, med, gj = best
+                used.add(i)
+                used.add(j)
+                pairs.append((i, j, med))
+        if not pairs:
+            return records, roads, plans, stats
+        drop = set()
+        merged_entries = {}
+        corridor_us = []
+        for i, j, med in pairs:
+            gi = _LS(roads[i][1])
+            gj = _LS(roads[j][1])
+            if gi.length < gj.length:
+                gi, gj = gj, gi
+                i, j = j, i
+            wi = float(plans[i].get("width_m") or 7.0)
+            wj = float(plans[j].get("width_m") or 7.0)
+            total_w = wi / 2.0 + wj / 2.0 + med
+            # 中分线：长幅每 5 m 采样，取与短幅最近点
+            # 的中点，平滑后成线。
+            mid = []
+            steps = max(2, int(gi.length // 5.0))
+            for s in range(steps + 1):
+                pt = gi.interpolate(s / steps,
+                                    normalized=True)
+                from shapely.ops import nearest_points \
+                    as _np2
+                q = _np2(gj, pt)[0]
+                mid.append(((pt.x + q.x) / 2.0,
+                            (pt.y + q.y) / 2.0))
+            if len(mid) < 2:
+                continue
+            corr = _uu([gi.buffer(wi / 2.0),
+                        gj.buffer(wj / 2.0)])
+            corridor_us.append(corr)
+            rec = dict(records[i])
+            rec["corridor_line"] = False
+            rec["width_m"] = total_w
+            # break_half_m 必须随计划带全（analyse 口
+            # 径：带半宽＋边线余量）——缺此键曾让等高
+            # 线综合整段 KeyError 回退原始绘制（r103
+            # v1–v7 实证：注记避让与小圈高差过滤随之
+            # 失效）。
+            _marg = max(
+                float(plans[i].get("break_half_m") or 0.4)
+                - wi / 2.0,
+                float(plans[j].get("break_half_m") or 0.4)
+                - wj / 2.0, 0.4)
+            plan = {"symbol": plans[i]["symbol"],
+                    "pieces": [mid],
+                    "offsets": [None],
+                    "width_m": total_w,
+                    "as_line": False,
+                    "hw": records[i].get("highway"),
+                    "corridor_line": False,
+                    "break_half_m": total_w / 2.0 + _marg}
+            merged_entries[i] = (
+                rec, (roads[i][0], mid), plan)
+            drop.add(j)
+            stats["merged"] += 1
+            _c = corr.centroid
+            stats["list"].append(
+                (records[i].get("name"),
+                 round(_c.x), round(_c.y),
+                 round(total_w, 1)))
+        if corridor_us:
+            corr_u = _uu(corridor_us).buffer(1.0)
+            for i in range(n):
+                if i in drop or i in merged_entries:
+                    continue
+                if records[i].get("highway") not in (
+                        "footway", "cycleway", "path"):
+                    continue
+                try:
+                    g = _LS(roads[i][1])
+                    if g.length > 0 and \
+                            g.intersection(corr_u).length \
+                            >= 0.85 * g.length:
+                        drop.add(i)
+                        stats["absorbed"] += 1
+                except Exception:
+                    continue
+        if not merged_entries:
+            return records, roads, plans, stats
+        nr, nw, np_ = [], [], []
+        for i in range(n):
+            if i in drop:
+                continue
+            if i in merged_entries:
+                _r, _w, _p = merged_entries[i]
+                nr.append(_r)
+                nw.append(_w)
+                np_.append(_p)
+            else:
+                nr.append(records[i])
+                nw.append(roads[i])
+                np_.append(plans[i])
+        return nr, nw, np_, stats
+    except Exception:
+        return records, roads, plans, stats
+
+
+def absorb_roadside_lines(records, roads, plans):
+    """路侧步行线吸收（r104）：505 线符号段若 ≥85%
+    落在 501 车行带走廊内，它是路幅的人行道/贴边
+    碎段——成图口径：街道只画一条带，人行道不另
+    画线（QE 成图住宅街与 Cambie 走廊实证；r103
+    双幅合并的走廊吸收是其特例，本工序推广到全部
+    501 带）。贴带平行线在图上读作路边伴线/碎线，
+    是「乱七八糟的黑色细线」来源之一（QE 帧实测：
+    505 线 138 段中点距 501 带中线 <7 m、合计约
+    6.8 km）。走廊半宽取绘制口径：max(break_half_m,
+    成带地面半宽)＋2 m——成带地面宽须复刻 draw 的
+    _band_geom（max(标签宽, 规范下限 2.4 m, 车行地
+    板宽 _BAND_FLOOR_501×4 m)，地板宽表与
+    orienteering_map._BAND_FLOOR_501 同步维护）；
+    首版走廊只用 break_half_m 时实测仅吸收 38 段
+    351 m 碎段、长人行道（贴绘制带缘外 1–3 m）整
+    批漏网。横穿段主体在走廊外、整段保留（路口连
+    接照旧）；公园路旁独立步道偏移大于走廊半宽、
+    不受影响；桥面段（crossing=bridge）不吸收。
+    返回 (records, roads, plans, stats)，三列表
+    保持平行。"""
+    stats = {"absorbed": 0, "length": 0.0, "list": []}
+    # 车行带地板宽（mm@1:4000 → 地面 m = ×4），与
+    # orienteering_map._BAND_FLOOR_501 同步。
+    _FLOOR_501 = {"motorway": 3.8, "trunk": 3.8,
+                  "primary": 3.5, "secondary": 3.0,
+                  "tertiary": 2.5, "residential": 2.0,
+                  "unclassified": 2.0, "living_street": 1.9,
+                  "service": 1.5, "pedestrian": 1.2,
+                  "footway": 0.6, "path": 0.6,
+                  "cycleway": 0.8, "track": 1.5}
+    try:
+        from shapely.geometry import LineString as _LS
+        from shapely.ops import unary_union as _uu
+        n = len(records)
+        if n == 0 or len(roads) != n or len(plans) != n:
+            return records, roads, plans, stats
+        corrs = []
+        for i in range(n):
+            pl = plans[i]
+            if pl.get("symbol") != "501" or pl.get("as_line"):
+                continue
+            _gw = float(pl.get("width_m") or 3.0)
+            _fl = _FLOOR_501.get(pl.get("hw") or "")
+            if _fl:
+                _gw = max(_gw, _fl * 4.0)
+            _gw = max(_gw, 2.4)
+            half = max(float(pl.get("break_half_m") or 0.0),
+                       _gw / 2.0) + 2.0
+            for _pc in pl.get("pieces") or []:
+                if len(_pc) >= 2:
+                    try:
+                        corrs.append(_LS(_pc).buffer(half))
+                    except Exception:
+                        continue
+        if not corrs:
+            return records, roads, plans, stats
+        corr_u = _uu(corrs)
+        drop = set()
+        for i in range(n):
+            pl = plans[i]
+            if pl.get("symbol") != "505" \
+                    or not pl.get("as_line"):
+                continue
+            if records[i].get("crossing") == "bridge":
+                continue
+            try:
+                g = _LS(roads[i][1])
+                if g.length > 0 and \
+                        g.intersection(corr_u).length \
+                        >= 0.85 * g.length:
+                    drop.add(i)
+                    stats["absorbed"] += 1
+                    stats["length"] += g.length
+                    if len(stats["list"]) < 40:
+                        _c = g.centroid
+                        stats["list"].append(
+                            (records[i].get("highway"),
+                             round(g.length),
+                             round(_c.x), round(_c.y)))
+            except Exception:
+                continue
+        if not drop:
+            return records, roads, plans, stats
+        nr = [records[i] for i in range(n) if i not in drop]
+        nw = [roads[i] for i in range(n) if i not in drop]
+        np_ = [plans[i] for i in range(n) if i not in drop]
+        return nr, nw, np_, stats
+    except Exception:
+        return records, roads, plans, stats
+
+
+def refine_veg_finish(faces, path_u=None,
+                      merge_below=150.0, merge_gap=6.0,
+                      drop_below=40.0,
+                      smooth_min_vertices=25):
+    """植被收官修饰（2026-11-20 Lijian 定案：「这就
+    是你 AI 应该出马的地方」——绿植覆盖画出来必须
+    经综合判断修饰：边缘平滑过渡、零碎斑块归成小
+    簇、几棵树的量画成一小片，图面美观、不杂乱、
+    不零碎。制图员经验同向：最小成图尺寸二值化、
+    同类斑块就近归并、边界按手绘曲线收拾）：
+    ① 归簇：同类小面（<merge_below m²）与
+    merge_gap 内的同类邻面以细颈归并成一簇（颈
+    不压路径走廊、不压其它植被面——走廊与镶嵌
+    优先于归并；只并同类，裁决/分级边界不动）；
+    ② 撤碎：孤立极小面（<drop_below m² 且
+    merge_gap 内无任何植被邻居）低于最小成图尺
+    度（1:4000 下约 1.5 mm 见方），撤除；
+    【T-1 登记，2026-11-20】drop_below=40 是收官
+    工序门（只撤「孤立无邻」碎面、带状面豁免），
+    不是图面最小面积规则——最小面积分层表见
+    CARTOGRAPHY-CHECKLIST「最小面积分表（T-1）」：
+    物理下限按比例尺换算、实务下限分场地。本门
+    数值（40）介于短距离实务（≈10–18）与森林实
+    务（64）之间、经 r94 QE 目视定案，维持待议；
+    ③ 圆角收边：其余植被面中顶点密者（外环
+    ≥smooth_min_vertices 点，多为栅格/影像来
+    源）过一遍温和圆角（_smooth_one_poly 小容
+    差、面积校验在内）；顶点稀疏的矢量手绘面不
+    触发、原样保留。
+    返回 (新列表, {"merged": n, "dropped": n,
+    "smoothed": n})。只动植被类面，其余原样。"""
+    _veg = ("forest", "veg_slow", "veg_walk",
+            "veg_fight", "under_slow", "under_fight")
+    stats = {"merged": 0, "dropped": 0, "smoothed": 0}
+    work = [[k, p] for k, p in faces
+            if k in _veg and p is not None
+            and not p.is_empty]
+    rest = [(k, p) for k, p in faces if k not in _veg]
+    if not work:
+        return faces, stats
+    try:
+        _all_u = unary_union([p for _k, p in work])
+    except Exception:
+        _all_u = None
+    # ①② 归簇与撤碎：按面积升序处理小面（候选全量
+    # 扫描——小面数量有限，精确距离判定优先于速度）
+    alive = [True] * len(work)
+    order = sorted(range(len(work)),
+                   key=lambda i: work[i][1].area)
+    for i in order:
+        k, p = work[i]
+        if not alive[i] or p.area >= merge_below:
+            continue
+        best, best_d = None, None
+        any_veg_near = False
+        for j, (k2, p2) in enumerate(work):
+            if j == i or not alive[j]:
+                continue
+            try:
+                d = p.distance(p2)
+            except Exception:
+                continue
+            if d <= merge_gap:
+                any_veg_near = True
+                if k2 == k and (best is None or d < best_d
+                                or (d == best_d
+                                    and p2.area
+                                    > work[best][1].area)):
+                    best, best_d = j, d
+        if best is None:
+            if p.area < drop_below and not any_veg_near \
+                    and not median_shape(p):
+                # 隔离带形（长条种植）不按尺寸忽略
+                # （2026-11-20 定案），其余孤立极小
+                # 面才撤。
+                alive[i] = False
+                stats["dropped"] += 1
+            continue
+        k2, p2 = work[best]
+        try:
+            g = merge_gap / 2.0 + 0.5
+            merged = p.buffer(g).union(p2.buffer(g)) \
+                .buffer(-g)
+            parts = _polygonal_parts(merged)
+            if not parts:
+                continue
+            merged = max(parts, key=lambda q: q.area)
+            if merged.area > 1.5 * (p.area + p2.area):
+                continue
+            bridge = merged.difference(p).difference(p2)
+            if path_u is not None and not bridge.is_empty \
+                    and bridge.intersection(path_u).area \
+                    > 1.0:
+                continue
+            if _all_u is not None and not bridge.is_empty \
+                    and bridge.intersection(_all_u).area \
+                    > 1.0:
+                continue
+            if not merged.is_valid or merged.is_empty:
+                continue
+        except Exception:
+            continue
+        work[best][1] = merged
+        alive[i] = False
+        stats["merged"] += 1
+    out_veg = []
+    for (k, p), a in zip(work, alive):
+        if a:
+            out_veg.append((k, p))
+    # ①.5 隔离带加宽（经验册 V8②：可逾越窄绿带宽
+    # 度不足最小面宽时夸大到最小色块独立成面，不
+    # 按原宽画）：隔离带形且宽 <2 m 者对称加宽到
+    # 2 m，加宽部分不得压路径走廊（path_u 扣减）。
+    _n_wide = 0
+    _wide_out = []
+    for k, p in out_veg:
+        try:
+            if median_shape(p):
+                _cs = list(
+                    p.minimum_rotated_rectangle
+                    .exterior.coords)
+                _ss = []
+                for _a, _b in zip(_cs, _cs[1:]):
+                    _ss.append((( _b[0] - _a[0]) ** 2
+                                + (_b[1] - _a[1]) ** 2)
+                               ** 0.5)
+                _ss = [s for s in _ss if s > 0.01]
+                if len(_ss) >= 2:
+                    _wid = p.area / max(_ss)
+                    if _wid < 2.0:
+                        _g = p.buffer((2.0 - _wid) / 2.0)
+                        if path_u is not None:
+                            _g = _g.difference(path_u)
+                        _ps = _polygonal_parts(_g)
+                        if _ps:
+                            _g = max(_ps,
+                                     key=lambda q: q.area)
+                            if _g.area >= p.area:
+                                _wide_out.append((k, _g))
+                                _n_wide += 1
+                                continue
+        except Exception:
+            pass
+        _wide_out.append((k, p))
+    out_veg = _wide_out
+    stats["widened"] = _n_wide
+    # ③ 圆角收边（顶点密的面）
+    fin = []
+    for k, p in out_veg:
+        try:
+            parts = _polygonal_parts(p)
+            new_parts = []
+            ch = False
+            for q in parts:
+                if len(list(q.exterior.coords)) \
+                        >= smooth_min_vertices:
+                    s = _smooth_one_poly(q, 0.8, 1.6,
+                                         area_tol=0.04,
+                                         rounds=2)
+                    if s is not None and not s.is_empty:
+                        new_parts.append(s)
+                        if s is not q:
+                            ch = True
+                        continue
+                new_parts.append(q)
+            if new_parts:
+                for _np in new_parts:
+                    fin.append((k, _np))
+                if ch:
+                    stats["smoothed"] += 1
+                continue
+        except Exception:
+            pass
+        fin.append((k, p))
+    return rest + fin, stats
+
+
+def absorb_enclosed_patches(faces, paved_u=None, env_u=None,
+                            max_area=200.0, share_min=0.90,
+                            ctx_dist=40.0, win_r=12.0,
+                            maj_min=0.65, fabric_min=0.50):
+    """景观带碎花吸收（r99，Lijian 2026-11-20 三度点名
+    餐厅门口绿植带杂乱）。两条通道，均为「定性在先」
+    的终局几何版：床带的身份先于内部碎片的判读信号。
+    通道一（内嵌吸收）：小面被单一其他植被/景观类几
+    乎完全包围（边界共享 ≥share_min）时并入包围类。
+    护栏：面积 <max_area、栅格规则形（直角顶点占比
+    ≥0.18，与自然化平滑同门）、质心距铺装 ≤ctx_dist。
+    通道二（床尺度多数决，r99 诊断轮实测后立）：餐厅
+    门口的碎花不是嵌套结构，而是床带尺度的相邻镶嵌
+    ——绿级面/黄面/无面空隙并排成棋盘（实测 23 个候
+    选与单一类的边界共享多为 0.00–0.36，且自然化平
+    滑已把直角签名磨掉、通道一无从触发）。口径：小
+    面落在建成综合体包络（铺装∪建筑外扩 30 m，与
+    r98 定性层语境通道同源）内，且其 win_r 邻域内植
+    被/景观织物覆盖 ≥fabric_min（织物内部、非边缘
+    面）、单一其他类占织物 ≥maj_min、且与该类实际
+    相邻（边界共享 >0.05）时，并入该主导类。
+    两通道共同护栏：包围/主导类不含 forest——白面作
+    主导方时，被围/被盖的正是要保护的林内空地等自
+    然镶嵌；候选限植被/景观类、面积 <max_area。
+    返回 (faces, stats)。"""
+    from shapely.ops import unary_union as _uu
+    PATCH = {"forest", "park", "open", "veg_slow", "veg_walk",
+             "veg_fight", "under_slow", "under_fight",
+             "garden", "island", "flowerbed"}
+    SURROUND = {"park", "open", "island", "garden",
+                "flowerbed", "veg_slow", "veg_walk",
+                "veg_fight", "under_slow", "under_fight"}
+    stats = {"absorbed": 0, "area": 0.0, "pairs": {},
+             "absorbed2": 0, "pairs2": {}}
+    if paved_u is None or paved_u.is_empty:
+        return faces, stats
+
+    def _kind_unions(fs):
+        ku = {}
+        for k in SURROUND:
+            _ps = []
+            for _kk, _p in fs:
+                if _kk == k:
+                    _ps.extend(_polygonal_parts(_p))
+            if _ps:
+                try:
+                    ku[k] = _uu(_ps)
+                except Exception:
+                    pass
+        return ku
+
+    def _merge_into(out, q, k_patch, best_k):
+        """把斑块部件 q 并入相邻的 best_k 面；成功返回
+        新的 out，失败（无相邻面/斑块不在册）返回 None。"""
+        patch_j = None
+        for j, (k2, p2) in enumerate(out):
+            if k2 == k_patch and any(
+                    r.equals(q) for r in _polygonal_parts(p2)):
+                patch_j = j
+                break
+        if patch_j is None:
+            return None
+        merged = q
+        hit_idx = []
+        for j, (k2, p2) in enumerate(out):
+            if k2 != best_k:
+                continue
+            try:
+                if p2.distance(q) < 0.05:
+                    hit_idx.append(j)
+            except Exception:
+                continue
+        if not hit_idx:
+            return None
+        for j in hit_idx:
+            try:
+                merged = merged.union(out[j][1])
+            except Exception:
+                pass
+        merged_parts = _polygonal_parts(merged)
+        if not merged_parts:
+            return None
+        new_out = []
+        for j, (k2, p2) in enumerate(out):
+            if j in hit_idx:
+                continue
+            if j == patch_j:
+                for r in _polygonal_parts(p2):
+                    if not r.equals(q):
+                        new_out.append((k2, r))
+                continue
+            new_out.append((k2, p2))
+        for mp in merged_parts:
+            new_out.append((best_k, mp))
+        return new_out
+
+    out = list(faces)
+    diag = []
+    # ---------- 通道一：内嵌吸收 ----------
+    kind_u = _kind_unions(out)
+    if kind_u:
+        cand = [(k, p) for k, p in faces
+                if k in PATCH and p.area < max_area]
+        for k, p in cand:
+            for q in _polygonal_parts(p):
+                if q.area >= max_area:
+                    continue
+                _ra = _right_angle_share(q)
+                try:
+                    _pd = q.centroid.distance(paved_u)
+                except Exception:
+                    _pd = 1e9
+                per = q.length
+                best_k, best_share = None, 0.0
+                if per > 0:
+                    for kk, ku in kind_u.items():
+                        if kk == k:
+                            continue
+                        try:
+                            sh = q.boundary.intersection(
+                                ku.boundary).length / per
+                        except Exception:
+                            continue
+                        if sh > best_share:
+                            best_k, best_share = kk, sh
+                _verdict = "absorb"
+                if _ra < 0.18:
+                    _verdict = "not-regular"
+                elif _pd > ctx_dist:
+                    _verdict = "far-from-paved"
+                elif best_k is None or best_share < share_min:
+                    _verdict = "not-surrounded"
+                diag.append({
+                    "ch": 1, "k": k, "a": round(q.area, 1),
+                    "c": [round(q.centroid.x, 1),
+                          round(q.centroid.y, 1)],
+                    "ra": round(_ra, 2), "pd": round(_pd, 1),
+                    "bk": best_k, "bs": round(best_share, 2),
+                    "v": _verdict})
+                if _verdict != "absorb":
+                    continue
+                new_out = _merge_into(out, q, k, best_k)
+                if new_out is None:
+                    continue
+                out = new_out
+                stats["absorbed"] += 1
+                stats["area"] += q.area
+                _pk = f"{k}->{best_k}"
+                stats["pairs"][_pk] = \
+                    stats["pairs"].get(_pk, 0) + 1
+    # ---------- 通道二：床尺度多数决 ----------
+    if env_u is not None and not env_u.is_empty:
+        kind_u = _kind_unions(out)
+        fabric_u = None
+        try:
+            _fab = []
+            for _kk, _p in out:
+                if _kk in PATCH or _kk in SURROUND:
+                    _fab.extend(_polygonal_parts(_p))
+            if _fab:
+                fabric_u = _uu(_fab)
+        except Exception:
+            fabric_u = None
+        if kind_u and fabric_u is not None:
+            cand = [(k, p) for k, p in list(out)
+                    if k in PATCH and p.area < max_area]
+            for k, p in cand:
+                for q in _polygonal_parts(p):
+                    if q.area >= max_area:
+                        continue
+                    try:
+                        if not env_u.covers(q.centroid):
+                            continue
+                        W = q.buffer(win_r)
+                        fab = W.intersection(fabric_u).area
+                        if fab < fabric_min * W.area:
+                            continue
+                        best_k, best_cov = None, 0.0
+                        for kk, ku in kind_u.items():
+                            if kk == k:
+                                continue
+                            cov = W.intersection(ku).area
+                            if cov > best_cov:
+                                best_k, best_cov = kk, cov
+                        if best_k is None \
+                                or best_cov < maj_min * fab:
+                            diag.append({
+                                "ch": 2, "k": k,
+                                "a": round(q.area, 1),
+                                "c": [round(q.centroid.x, 1),
+                                      round(q.centroid.y, 1)],
+                                "bk": best_k,
+                                "bs": round(best_cov
+                                            / max(fab, 1e-9), 2),
+                                "v": "no-majority"})
+                            continue
+                        per = q.length
+                        _touch = 0.0
+                        if per > 0:
+                            try:
+                                _touch = q.boundary.intersection(
+                                    kind_u[best_k].boundary
+                                ).length / per
+                            except Exception:
+                                _touch = 0.0
+                        if _touch <= 0.05:
+                            diag.append({
+                                "ch": 2, "k": k,
+                                "a": round(q.area, 1),
+                                "c": [round(q.centroid.x, 1),
+                                      round(q.centroid.y, 1)],
+                                "bk": best_k,
+                                "bs": round(best_cov
+                                            / max(fab, 1e-9), 2),
+                                "v": "majority-not-adjacent"})
+                            continue
+                    except Exception:
+                        continue
+                    new_out = _merge_into(out, q, k, best_k)
+                    if new_out is None:
+                        continue
+                    out = new_out
+                    stats["absorbed2"] += 1
+                    stats["area"] += q.area
+                    _pk = f"{k}->{best_k}"
+                    stats["pairs2"][_pk] = \
+                        stats["pairs2"].get(_pk, 0) + 1
+                    diag.append({
+                        "ch": 2, "k": k, "a": round(q.area, 1),
+                        "c": [round(q.centroid.x, 1),
+                              round(q.centroid.y, 1)],
+                        "bk": best_k,
+                        "bs": round(best_cov / max(fab, 1e-9), 2),
+                        "v": "absorb"})
+    stats["diag"] = diag
+    return out, stats
+
+
+def unify_paved_systems(faces, touch_tol=0.5, clean_r=1.0,
+                        area_tol=0.02, min_part=20.0,
+                        small_sys=200.0):
+    """终局铺装系统并集（r99，Lijian 2026-11-20 三度点
+    名「道路融合平面还没好」）：融合/吸收各工序此前只
+    并填充、且逐面判定——相接的铺装面在图上仍各自成
+    面、路带压面成线。此工序落在最终几何上：全部铺
+    装面（kind == "paved"：501 平面＋已融合路带＋停车
+    场面＋平台面）按连通系统（间距 ≤touch_tol 视为相
+    接）做真几何并集，并集面即落图面；轮廓做开闭运
+    算清理（半径 clean_r：先开去 <2 m 舌片、后闭填
+    <2 m 凹口），单系统面积漂移 >area_tol 回退原始
+    并集并计数；小系统（<small_sys）不清理、整保。
+    返回 (faces, union_geom, stats)；union_geom 为清
+    理后全部系统的并集，供道路裁线与内部线删除。"""
+    from shapely.ops import unary_union as _uu
+    stats = {"systems": 0, "faces_in": 0, "faces_out": 0,
+             "cleaned": 0, "fallback": 0, "sliver_area": 0.0}
+    paved_parts = []
+    rest = []
+    for k, p in faces:
+        if k == "paved":
+            stats["faces_in"] += 1
+            paved_parts.extend(_polygonal_parts(p))
+        else:
+            rest.append((k, p))
+    if not paved_parts:
+        return faces, None, stats
+    # 连通分组（union-find，间距 ≤ touch_tol 相接）
+    n = len(paved_parts)
+    parent = list(range(n))
+
+    def _find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    try:
+        from shapely import STRtree as _STRt
+        _tree = _STRt([p.buffer(touch_tol) for p in paved_parts])
+        for i, p in enumerate(paved_parts):
+            for j in _tree.query(p.buffer(touch_tol)):
+                j = int(j)
+                if j > i:
+                    ri, rj = _find(i), _find(j)
+                    if ri != rj:
+                        parent[ri] = rj
+    except Exception:
+        for i in range(n):
+            for j in range(i + 1, n):
+                if paved_parts[i].distance(
+                        paved_parts[j]) <= touch_tol:
+                    ri, rj = _find(i), _find(j)
+                    if ri != rj:
+                        parent[ri] = rj
+    groups = {}
+    for i in range(n):
+        groups.setdefault(_find(i), []).append(paved_parts[i])
+    new_paved = []
+    for _root, parts in groups.items():
+        try:
+            u = _uu(parts)
+        except Exception:
+            u = parts[0]
+            for _p in parts[1:]:
+                try:
+                    u = u.union(_p)
+                except Exception:
+                    pass
+        stats["systems"] += 1
+        cleaned = u
+        if u.area >= small_sys:
+            # r103（乙组 9）：大系统（≥20,000 m²）清理
+            # 半径放宽到 1.4 m，护栏改「面积漂移 ≤3%
+            # 且 Hausdorff 位移 ≤3.5 m」双门——依据：
+            # 广场南缘成图为平滑弧线，r99 的 2% 平门
+            # 使清理整轮回退、南缘波浪原样保留（同窗
+            # 对照 cmp-R103-PLAZAS 在案）；位移门保证
+            # 放宽只吃波浪、不动真边界。
+            _cr = clean_r
+            _tol = area_tol
+            if u.area >= 20000.0:
+                _cr = 1.4
+                _tol = 0.03
+            try:
+                c = u.buffer(-_cr)
+                if c is not None and not c.is_empty:
+                    c = c.buffer(2 * _cr).buffer(-_cr)
+                    _ok = c is not None and not c.is_empty \
+                        and c.is_valid \
+                        and abs(c.area - u.area) \
+                        <= _tol * u.area
+                    if _ok and _cr > clean_r:
+                        try:
+                            _ok = c.hausdorff_distance(u) \
+                                <= 3.5
+                        except Exception:
+                            _ok = False
+                    if _ok:
+                        cleaned = c
+                        stats["cleaned"] += 1
+                    else:
+                        stats["fallback"] += 1
+                else:
+                    stats["fallback"] += 1
+            except Exception:
+                stats["fallback"] += 1
+        parts_out = _polygonal_parts(cleaned)
+        if u.area >= small_sys:
+            big = [q for q in parts_out if q.area >= min_part]
+            if big:
+                stats["sliver_area"] += sum(
+                    q.area for q in parts_out if q.area < min_part)
+                parts_out = big
+            elif parts_out:
+                parts_out = [max(parts_out,
+                                 key=lambda q: q.area)]
+        for q in parts_out:
+            new_paved.append(("paved", q))
+            stats["faces_out"] += 1
+    union_geom = None
+    try:
+        union_geom = _uu([p for _k, p in new_paved])
+    except Exception:
+        union_geom = None
+    # 新铺装面插回首个铺装面的原位置，保持大致次序
+    out = []
+    inserted = False
+    for k, p in faces:
+        if k == "paved":
+            if not inserted:
+                out.extend(new_paved)
+                inserted = True
+            continue
+        out.append((k, p))
+    if not inserted:
+        out = rest + new_paved
+    return out, union_geom, stats
+
+
+def clip_road_plans(plans, union_u, stub_m=2.0, min_len=1.5):
+    """道路绘制计划按铺装系统并集裁线（r99）：绘制几
+    何的真相在 road_plans 的 pieces 里——吸收工序删的
+    是 roads 记录，被豁免留下的带符号路（缘边豁免/通
+    路豁免）整段在平面内时，绘制段对「全在面内」的
+    piece 没有处理分支、整带连套边压在平面上（圆盘
+    环路/西进口/南下行路读作独立道路的根因）。此工
+    序对最终并集裁 pieces：整段在并集内者删除；穿界
+    者只保留界外段，并在切口沿原线向界内延伸
+    stub_m 米短桩——绘制段既有接缝处理（_split_
+    plane）会把短桩以平面色齐平填充、套边在界线收
+    住。offsets 按来源 piece 继承，保持与 pieces 平
+    行。返回 stats。"""
+    from shapely.geometry import LineString as _LS
+    stats = {"touched": 0, "dropped": 0, "kept_parts": 0}
+    if union_u is None or union_u.is_empty:
+        return stats
+    try:
+        eroded = union_u.buffer(-stub_m)
+        if eroded is None or eroded.is_empty:
+            eroded = union_u
+    except Exception:
+        eroded = union_u
+
+    def _line_parts(g):
+        if g is None or g.is_empty:
+            return []
+        if g.geom_type == "LineString":
+            return [g] if len(g.coords) >= 2 else []
+        return [q for q in g.geoms
+                if q.geom_type == "LineString"
+                and len(q.coords) >= 2]
+
+    for plan in plans:
+        pieces = plan.get("pieces") or []
+        if not pieces:
+            continue
+        offs = plan.get("offsets")
+        new_pieces, new_offs = [], []
+        changed = False
+        for idx, pc in enumerate(pieces):
+            off = offs[idx] if offs and idx < len(offs) else 0.0
+            if len(pc) < 2:
+                new_pieces.append(pc)
+                new_offs.append(off)
+                continue
+            try:
+                L = _LS([tuple(c) for c in pc])
+                if not L.intersects(union_u):
+                    new_pieces.append(pc)
+                    new_offs.append(off)
+                    continue
+                changed = True
+                stats["touched"] += 1
+                kept = []
+                for part in _line_parts(L.difference(eroded)):
+                    try:
+                        out_len = part.difference(
+                            union_u).length
+                    except Exception:
+                        out_len = part.length
+                    if out_len >= min_len:
+                        kept.append(part)
+                if not kept:
+                    stats["dropped"] += 1
+                    continue
+                for part in kept:
+                    new_pieces.append(
+                        [tuple(c) for c in part.coords])
+                    new_offs.append(off)
+                    stats["kept_parts"] += 1
+            except Exception:
+                new_pieces.append(pc)
+                new_offs.append(off)
+        if changed:
+            plan["pieces"] = new_pieces
+            if offs is not None:
+                plan["offsets"] = new_offs
+    return stats
 
 
 def carve_powerline_corridors(records, line_coords_list,
@@ -4443,3 +8345,206 @@ def apply_vegdb(canopy_records, osm_records, areas, proj,
         stats["ignition_rate"] = round(
             stats["ignition"] / stats["stands"], 4)
     return stats, extra_items
+
+
+def hard_surface_veg_cut(faces, hard_u, min_cut=25.0,
+                         min_part=5.0):
+    """r114-A 硬面优先切割：植被判级面不得压盖已观测硬表面。
+
+    依据：模型库总纲「保护关系」＋C-05——观测几何（OSM 铺装/
+    水面/建筑）优先于推断几何（LiDAR/冠层证据判级面）。圆顶东
+    侧实证：2,515 m² veg_fight 面压盖山顶广场铺装面与水池北岸，
+    把圆顶→水池的直达追迹封口（r114-A 诊断）。只切深侵入：
+    单面交叠 ≥min_cut m² 才动（边缘擦碰属配准噪声级、保留）；
+    切后 <min_part 的残片丢弃（硬面上的碎屑）。作用域限判级
+    植被类；身份面（garden/flowerbed）走身份轨自有通道、不在此
+    切（C-03 的床间通道由床几何本身处理）。返回 (faces, stats)。
+    """
+    VEGK = {"forest", "veg_slow", "veg_walk", "veg_fight",
+            "under_slow", "under_fight"}
+    stats = {"cut_faces": 0, "cut_area": 0.0, "gone": 0,
+             "list": []}
+    if hard_u is None or getattr(hard_u, "is_empty", True):
+        return faces, stats
+    out = []
+    for k, p in faces:
+        if k not in VEGK or p is None or p.is_empty:
+            out.append((k, p))
+            continue
+        try:
+            inter = p.intersection(hard_u)
+            ia = float(inter.area) if inter is not None else 0.0
+        except Exception:
+            out.append((k, p))
+            continue
+        if ia < min_cut:
+            out.append((k, p))
+            continue
+        try:
+            rest = p.difference(hard_u)
+        except Exception:
+            out.append((k, p))
+            continue
+        stats["cut_faces"] += 1
+        stats["cut_area"] += ia
+        c = p.centroid
+        stats["list"].append((round(c.x), round(c.y), k,
+                              round(float(p.area)),
+                              round(ia)))
+        parts = [q for q in _polygonal_parts(rest)
+                 if q.area >= min_part]
+        if not parts:
+            stats["gone"] += 1
+            continue
+        for q in parts:
+            out.append((k, q))
+    return out, stats
+
+
+def belt_fringe_absorb(faces, belt_u, max_area=400.0,
+                       hug_share=0.40, hug_dist=8.0):
+    """带缘林片并入带体（r114-B，条纹三段诊断定点）：整带
+    认定（unify_green_belts）落图后，带域南缘外侧常残留
+    一列与带域贴边的 forest 碎片（南带实测 6 片 106–255
+    m²、与带域距离 0、域内占比 0）——它们是林分体在带
+    域差分后的缘条，与带面阶梯南缘交错成白色齿列（成
+    图同处是带面直抵路缘的平滑实带）。判据（同时）：
+    ①forest 面面积 ≤max_area；②与带域相接（距离 0）；
+    ③面内 ≥hug_share 落在带域 hug_dist 缓冲内（贴带
+    缘条、非向外延伸的林体——大林体/成图真白斑由此
+    保护）。命中者并入最近的带面（≥50% 落带域的植被
+    判级面）几何、随其 kind；无带面可并时改判
+    veg_fight。返回 (faces, stats)。"""
+    stats = {"absorbed": 0, "area": 0.0, "list": []}
+    if belt_u is None or getattr(belt_u, "is_empty", True):
+        return faces, stats
+    try:
+        hug_u = belt_u.buffer(hug_dist)
+    except Exception:
+        return faces, stats
+    belt_idx = []
+    for i, (k, p) in enumerate(faces):
+        if k in ("veg_fight", "veg_walk", "veg_slow") \
+                and p is not None and not p.is_empty:
+            try:
+                if p.intersection(belt_u).area >= 0.5 * p.area:
+                    belt_idx.append(i)
+            except Exception:
+                pass
+    if not belt_idx:
+        return faces, stats
+    out = list(faces)
+    grown = {}
+    for i, (k, p) in enumerate(faces):
+        if k != "forest" or p is None or p.is_empty \
+                or p.area > max_area:
+            continue
+        try:
+            if p.distance(belt_u) > 0.01:
+                continue
+            if p.intersection(hug_u).area < hug_share * p.area:
+                continue
+            # 并入最近的带面
+            best, bd = None, None
+            for bi in belt_idx:
+                bp = grown.get(bi, out[bi][1])
+                d = p.distance(bp)
+                if bd is None or d < bd:
+                    best, bd = bi, d
+            c = p.centroid
+            stats["absorbed"] += 1
+            stats["area"] += float(p.area)
+            stats["list"].append((round(c.x), round(c.y),
+                                  round(float(p.area))))
+            if best is not None and bd is not None \
+                    and bd <= 2.0:
+                bk, bp = out[best]
+                grown[best] = bp.union(p)
+                out[best] = (bk, grown[best])
+                out[i] = (None, None)
+            else:
+                out[i] = ("veg_fight", p)
+        except Exception:
+            continue
+    out = [(k, p) for k, p in out if k is not None
+           and p is not None and not p.is_empty]
+    return out, stats
+
+
+def deep_grade_evidence_gate(faces, grid, ident_u=None,
+                             protect_pts=(),
+                             lm_max=0.10, gnd_min=2.0,
+                             tot_min=4.0):
+    """深级证据门（r114-B，执行规则表 B-06/07/08 落码）：
+    408/410（veg_walk/veg_fight/under_fight）落判后逐面
+    复核其自身足迹内的林下证据——低带（0.3–2 m）＋中带
+    （2–6 m）回波占总回波份额 lm。坡度、崖下位置、冠层
+    与面均外溢只能触发核查或产生候选，不能单独支撑深
+    级（Lijian 2026-11-21 执行规则表）。判火条件（同
+    时）：①地面采样充分（gnd ≥gnd_min 格均、tot ≥
+    tot_min 格均——激光确实看到了地面，「无回波」是
+    真空而非遮挡；采样不足者不判、留待核查/B-11 出口）
+    ②lm < lm_max（林下近空）。命中者封顶到 406 级
+    （veg_slow/under_slow）——只撤深绿、不替地面层定
+    身份（401/405 之分仍归 V-3 地面判读）。
+    豁免（与 slope_composition 同口径）：身份域（带/
+    床簇）覆盖 ≥50% 的面（身份轨定级、按段证据）、含
+    裁决/探针点的宿主面（L4 现场记录在先，冲突裁决
+    序：带日期的现场记录定标签）、<60 m² 碎面。
+    grid 无中带数组（旧 npz）时整门静默并在统计里声
+    明 no_mid——不许以低带单带冒充低+中带证据。
+    返回 (faces, stats)。"""
+    _cap = {"veg_walk": "veg_slow",
+            "veg_fight": "veg_slow",
+            "under_fight": "under_slow"}
+    stats = {"capped": 0, "area": 0.0, "list": [],
+             "no_mid": 0, "checked": 0, "unsampled": 0}
+    if grid is None or not getattr(grid, "has_mid", False):
+        stats["no_mid"] = 1
+        return faces, stats
+    out = []
+    for k, p in faces:
+        if k not in _cap or p is None or p.is_empty \
+                or p.area < 60.0:
+            out.append((k, p))
+            continue
+        try:
+            if protect_pts and any(
+                    p.contains(_pt) for _pt in protect_pts):
+                out.append((k, p))
+                continue
+            if ident_u is not None \
+                    and p.intersection(ident_u).area \
+                    >= 0.5 * p.area:
+                out.append((k, p))
+                continue
+            st = grid.face_band_stats(grid.poly_to_en(p))
+            if st is None or not st["cells"] \
+                    or st["mid"] is None:
+                out.append((k, p))
+                continue
+            stats["checked"] += 1
+            cells = float(st["cells"])
+            gnd_d = st["gnd"] / cells
+            tot_d = st["tot"] / cells
+            if gnd_d < gnd_min or tot_d < tot_min:
+                stats["unsampled"] += 1
+                out.append((k, p))
+                continue
+            lm = (st["band"] + st["mid"]) / st["tot"] \
+                if st["tot"] > 0 else 0.0
+            if lm < lm_max:
+                nk = _cap[k]
+                stats["capped"] += 1
+                stats["area"] += float(p.area)
+                c = p.centroid
+                stats["list"].append(
+                    (round(c.x), round(c.y), k, nk,
+                     round(float(p.area)), round(lm, 3),
+                     round(gnd_d, 1)))
+                out.append((nk, p))
+                continue
+            out.append((k, p))
+        except Exception:
+            out.append((k, p))
+    return out, stats

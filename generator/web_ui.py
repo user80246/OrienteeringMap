@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-定向越野地图生成器 · 本地网页界面 v6.53
+定向越野地图生成器 · 本地网页界面 v6.54
 布局：左侧 MapLibre 互动地图（选制图范围），右侧参数面板。
 运行：python web_ui.py  然后浏览器打开 http://127.0.0.1:18765
 只监听本机，不对外开放。地图瓦片与数据均为全球服务，本软件全球可用。
@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-PORT = 32317
+PORT = 32517
 
 PAGE = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -164,9 +164,9 @@ PAGE = """<!DOCTYPE html>
     <circle cx="78" cy="31.5" r="1.8" fill="#1a1a1a"/>
     <line x1="5" y1="86" x2="78" y2="92" stroke="#7A4E22" stroke-width="4" stroke-linecap="round"/>
   </svg>
-  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.53 新版</span></h1>
-  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.53</p>
-  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.53 改进（QE 临摹二轮：广场折线/道路细节/平面融合）</b>：①<b>崖线收敛</b>：OSM 直标崖线此前按「不可通过崖」规范满宽绘制（0.50 mm 黑梳），在广场/花园边压成一排黑折线——改按可通过崖口径（主线 0.30 mm、疏齿），成图同位同形但克制；②<b>平面轮廓平滑</b>：DTM 平面（广场/停车场系统）落图前统一平滑轮廓（漂移上限 3 m），栅格锯齿不再描成黑色细折线，平面与道路交界干净；③<b>未铺装步道改线符号</b>：土路/碎石路（surface=dirt/gravel 等）按 ISSprOM 505 画 0.35 mm 黑实线，不再与铺装路同样成带——铺装带/土路线/虚线小径三档可辨；④小花坛（&lt;60 m²）按种植岛画（橄榄底＋黑硬边），不再糊成紫斑。含 v6.52 全部内容（道路成图口径、花园画法、陡岸密植、低带随包自动启用）。此前 v6.50（长椅台地/广场融合/台阶平台/成图路宽）全部保留。</p>
+  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.54 新版</span></h1>
+  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.54</p>
+  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.54 改进（QE 临摹三轮＋判读顺序重构）</b>：①<b>身份层两步</b>：先认对象身份（绿化带/栽植床成带统一）再定级，碎片按身份归并，不再逐面孤立判级；②<b>硬面优先</b>：判级植被面与实测铺装/水面/屋面重叠处按硬面切除，步道不被绿面封死；③<b>深绿证据门</b>：深绿（408/410）须有低带＋中带（2–6 m）植被减速证据，坡度/崖脚只触发核查、不再直接给深绿；④<b>南带条纹修复</b>：带缘碎片归并，身份层之后重跑边界自然化；⑤<b>成图实测色板</b>：全图配色改按 GVOC 成图实测值；⑥<b>质地通道</b>：402 散树点屏按真实树位证据落点成场，不再整片铺点；⑦<b>中带数据随包</b>：QE/KEW 低带格网新增 2–6 m 中带层，判读「冠下空」须低带与中带都空；⑧<b>道路口径</b>：公园步道普升一级按线符号绘制（505 为 0.35 mm 实线），主路升级带画法。含 v6.53 全部内容（崖线收敛/平面平滑/未铺装步道线化/低带随包）。已知残差见包内 RESIDUALS-v6.54.md。</p>
 </header>
 <main>
   <div id="mapWrap">
@@ -1457,8 +1457,8 @@ if __name__ == "__main__":
         raise SystemExit(1)
     url = f"http://127.0.0.1:{port}"
     print("=" * 52)
-    print(f"定向地图生成器 v6.53 已启动：{url}")
-    print("看到上面这行 v6.44 字样，说明运行的是新版程序。")
+    print(f"定向地图生成器 v6.54 已启动：{url}")
+    print("看到上面这行 v6.54 字样，说明运行的是新版程序。")
     print("（左侧是地图、右侧是参数面板，才是本程序的界面）")
     try:
         webbrowser.open(url)

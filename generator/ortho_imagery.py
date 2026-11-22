@@ -51,6 +51,16 @@ def _px_of(lat, lon, meta):
     return px, py
 
 
+def _latlon_of(px, py, meta):
+    """_px_of 的逆：拼接图像素 → (lat, lon)。"""
+    n = 2.0 ** meta["z"]
+    lon = (px + meta["xa"] * 256) / (n * 256) * 360.0 - 180.0
+    y = (py + meta["ya"] * 256) / (n * 256)
+    lat = math.degrees(math.atan(
+        math.sinh(math.pi * (1.0 - 2.0 * y))))
+    return lat, lon
+
+
 def _fetch_tile(args):
     tx, ty = args
     url = TILE_URL.format(z=Z, y=ty, x=tx)
@@ -168,6 +178,274 @@ class OrthoImagery:
     def paved_fraction(self, poly_xy):
         return self._fraction(poly_xy, "_paved")
 
+    def interior_islands(self, plane_xy, min_area=25.0,
+                         rim_m=4.0):
+        """分窗包装（修复批 2，2026-11-19）：整面单窗
+        时影像掩膜借床带/树线连通全场（喷泉场三岛在
+        39371 m² 山顶合并面上被连成巨块误杀，调试定
+        案）——平面包围盒任一维 >150 m 时按 120 m 网
+        格切子面逐窗提取，结果拼接（跨格岛在格界相接
+        成两片，视觉无缝）。"""
+        try:
+            minx, miny, maxx, maxy = plane_xy.bounds
+        except Exception:
+            return self._interior_islands_one(
+                plane_xy, min_area, rim_m)
+        if maxx - minx <= 150 and maxy - miny <= 150:
+            return self._interior_islands_one(
+                plane_xy, min_area, rim_m)
+        from shapely.geometry import box as _box
+        out = []
+        x = minx
+        while x < maxx:
+            y = miny
+            while y < maxy:
+                cell = _box(x, y, x + 120.0, y + 120.0)
+                try:
+                    sub = plane_xy.intersection(cell)
+                except Exception:
+                    sub = None
+                if sub is not None and not sub.is_empty \
+                        and sub.area >= 400:
+                    parts = list(sub.geoms) \
+                        if hasattr(sub, "geoms") else [sub]
+                    for part in parts:
+                        if part.geom_type == "Polygon" \
+                                and part.area >= 400:
+                            out.extend(
+                                self._interior_islands_one(
+                                    part, min_area, rim_m))
+                y += 120.0
+            x += 120.0
+        return out
+
+    def _interior_islands_one(self, plane_xy, min_area=25.0,
+                              rim_m=4.0):
+        """平面内非铺装岛提取（v6.54 临摹三轮，Lijian
+        「广场上地貌消失」）：OSM 把广场记成一整片沥青
+        面、花坛/草坪岛不在数据里，融合后全被平面吞掉；
+        成图的床带/岛屿在卫星影像上清晰可辨——在平面
+        （外扩 rim_m）范围内取影像植被∪土色掩膜的连通
+        域，≥min_area 且主体在平面内的成岛返回。
+        返回 [(poly_xy, kind_hint, mean_bright)]：
+        kind_hint 亮绿草坪→"park"、其余→"garden"。
+        影像口径的已知边界（双源实验）：只能证有、
+        影子/深色铺装可能误报，故调用方须把岛记入
+        实勘清单核验，本函数只负责提取。"""
+        if not self.ok:
+            return []
+        try:
+            from scipy import ndimage as _ndi
+            from shapely.geometry import Polygon as _Poly
+            from shapely.ops import unary_union as _uu
+            self._classify()
+            im = np.asarray(self.img).astype(np.int16)
+            R, G, B = im[:, :, 0], im[:, :, 1], im[:, :, 2]
+            bright = (R + G + B) / 3.0
+            mx = np.maximum(np.maximum(R, G), B)
+            mn = np.minimum(np.minimum(R, G), B)
+            # 土色（覆土/花坛床面）：红>绿>蓝、有饱和、
+            # 中等亮度——与灰铺装（低饱和）分开
+            soil = (R > G) & (G > B) & ((R - B) > 35) \
+                & (bright > 70) & (bright < 175)
+            # 岛专用严口径植被（临摹三轮定案，喷泉场实
+            # 测）：通用 _veg（ExG>8）在喷泉场全军覆没
+            # ——星形纹铺装的灰绿面板 G 微超 R、秋季长
+            # 影又暗又绿，整场连成一个大连通域、三块草
+            # 岛全被吞进巨块后被重叠过滤误杀。岛提取改
+            # 用强绿优势（ExG>18 且 G−R>8）＋亮度下限
+            # 70（_shadow 压暗的伪绿出局），三岛实测可
+            # 分离；_classify 本体不动（平面第二证人另
+            # 有标定口径）。
+            exg = 2 * G - R - B
+            veg_isl = (exg > 18) & ((G - R) > 8) \
+                & (bright >= 70)
+            island_mask_full = veg_isl | soil
+            H, W = island_mask_full.shape
+            outer = plane_xy.buffer(rim_m)
+            pts = []
+            for x, y in outer.exterior.coords:
+                la, lo = self.proj.inverse(float(x), float(y))
+                pts.append(_px_of(la, lo, self.meta))
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            xa, xb = int(max(0, min(xs))), \
+                int(min(W, max(xs) + 1))
+            ya, yb = int(max(0, min(ys))), \
+                int(min(H, max(ys) + 1))
+            if xb - xa < 8 or yb - ya < 8:
+                return []
+            m = Image.new("1", (xb - xa, yb - ya), 0)
+            ImageDraw.Draw(m).polygon(
+                [(px - xa, py - ya) for px, py in pts], fill=1)
+            win_plane = np.asarray(m, dtype=bool)
+            win = island_mask_full[ya:yb, xa:xb] & win_plane
+            win = _ndi.binary_closing(win, np.ones((3, 3)),
+                                      iterations=1)
+            win = _ndi.binary_opening(win, np.ones((3, 3)),
+                                      iterations=1)
+            lab, n = _ndi.label(win)
+            if n == 0:
+                return []
+            # 平面本体（未外扩）掩膜——主体判定用
+            pts0 = []
+            for x, y in plane_xy.exterior.coords:
+                la, lo = self.proj.inverse(float(x), float(y))
+                pts0.append(_px_of(la, lo, self.meta))
+            m0 = Image.new("1", (xb - xa, yb - ya), 0)
+            ImageDraw.Draw(m0).polygon(
+                [(px - xa, py - ya) for px, py in pts0],
+                fill=1)
+            win_plane0 = np.asarray(m0, dtype=bool)
+            from matplotlib.figure import Figure as _Fig
+            out = []
+            for i in range(1, n + 1):
+                comp = lab == i
+                cnt = int(comp.sum())
+                if cnt < 40:
+                    continue
+                inside = float((comp & win_plane0).sum()) \
+                    / cnt
+                if inside < 0.5:
+                    continue
+                fig = _Fig()
+                ax = fig.add_subplot(111)
+                cs = ax.contour(comp.astype(float),
+                                levels=[0.5])
+                paths = [p for p in cs.get_paths()
+                         if len(p.vertices) >= 8]
+                if not paths:
+                    continue
+                path = max(paths,
+                           key=lambda p: len(p.vertices))
+                verts = path.vertices
+                xy = []
+                for vx, vy in verts:
+                    la, lo = _latlon_of(vx + xa, vy + ya,
+                                        self.meta)
+                    xy.append(self.proj(la, lo))
+                if len(xy) < 4:
+                    continue
+                try:
+                    poly = _Poly(xy)
+                    if not poly.is_valid:
+                        poly = poly.buffer(0)
+                except Exception:
+                    continue
+                if poly.is_empty or poly.area < min_area:
+                    continue
+                mb = float(bright[ya:yb, xa:xb][comp].mean())
+                mg = float(G[ya:yb, xa:xb][comp].mean())
+                hint = "park" if (mb > 118 and mg > 95) \
+                    else "garden"
+                out.append((poly, hint, mb))
+            return out
+        except Exception as e:
+            self.log(f"  影像：平面内岛提取跳过（{e}）")
+            return []
+
     def canopy_fraction(self, poly_xy):
         """冠层（暗绿）覆盖占比——仅参考，不参与定级。"""
         return self._fraction(poly_xy, "_veg_dark")
+
+    def veg_fraction(self, poly_xy):
+        """植被（ExG 口径）覆盖占比。"""
+        return self._fraction(poly_xy, "_veg")
+
+    def paved_patches(self, web_u, drawn_u, min_area=30.0):
+        """全图硬表面斑块提取（修复批 2026-11-19，圈注取
+        证定案）：路径交汇面、加宽面、圆盘平台这类面多
+        边形在 OSM 只有中心线、任何矢量源都没有面——
+        只能从影像提。硬表面 = 铺装 ∪ 压实土（土路交汇
+        口/加宽段是压实土面，铺装分类器测不到——土丘土
+        路交汇口取证实测；土色口径同岛提取）。在掩膜 2
+        倍降采样上取连通域，≥min_area 且主体贴路网/平
+        面网（web_u，调用方已外扩）者保留；扣除已落图
+        铺装与园艺面（drawn_u，调用方并入）后返回剩余
+        面 [poly]。影像口径边界同岛提取：只能证有、秋
+        季树影区漏检，调用方须记入实勘清单。"""
+        if not self.ok:
+            return []
+        try:
+            from scipy import ndimage as _ndi
+            from shapely.geometry import Polygon as _Poly
+            self._classify()
+            im = np.asarray(self.img).astype(np.int16)
+            R, G, B = im[:, :, 0], im[:, :, 1], im[:, :, 2]
+            bright = (R + G + B) / 3.0
+            soil = (R > G) & (G > B) & ((R - B) > 35) \
+                & (bright > 70) & (bright < 175)
+            m = self._paved | soil
+            del im, R, G, B, bright, soil
+            h2, w2 = m.shape[0] // 2 * 2, m.shape[1] // 2 * 2
+            ds = m[:h2, :w2].reshape(h2 // 2, 2, w2 // 2, 2) \
+                .mean(axis=(1, 3)) > 0.5
+            ds = _ndi.binary_closing(ds, np.ones((3, 3)),
+                                     iterations=1)
+            ds = _ndi.binary_opening(ds, np.ones((3, 3)),
+                                     iterations=1)
+            la0, lo0 = _latlon_of(100, 100, self.meta)
+            la1, lo1 = _latlon_of(110, 100, self.meta)
+            _p0 = self.proj(la0, lo0)
+            _p1 = self.proj(la1, lo1)
+            mpp = (( _p1[0] - _p0[0]) ** 2
+                   + (_p1[1] - _p0[1]) ** 2) ** 0.5 / 10.0
+            px_area = (2.0 * mpp) ** 2
+            min_px = max(40, int(min_area / px_area))
+            lab, n = _ndi.label(ds)
+            if n == 0:
+                return []
+            from matplotlib.figure import Figure as _Fig
+            out = []
+            objs = _ndi.find_objects(lab)
+            for i in range(1, n + 1):
+                sl = objs[i - 1]
+                if sl is None:
+                    continue
+                comp = lab[sl] == i
+                cnt = int(comp.sum())
+                if cnt < min_px:
+                    continue
+                fig = _Fig()
+                ax = fig.add_subplot(111)
+                cs = ax.contour(comp.astype(float),
+                                levels=[0.5])
+                paths = [p for p in cs.get_paths()
+                         if len(p.vertices) >= 8]
+                if not paths:
+                    continue
+                path = max(paths,
+                           key=lambda p: len(p.vertices))
+                xy = []
+                for vx, vy in path.vertices:
+                    la, lo = _latlon_of(
+                        (vx + sl[1].start) * 2.0,
+                        (vy + sl[0].start) * 2.0, self.meta)
+                    xy.append(self.proj(la, lo))
+                if len(xy) < 4:
+                    continue
+                try:
+                    poly = _Poly(xy)
+                    if not poly.is_valid:
+                        poly = poly.buffer(0)
+                except Exception:
+                    continue
+                if poly.is_empty or poly.area < min_area:
+                    continue
+                if web_u is not None and poly.intersection(
+                        web_u).area < 0.5 * poly.area:
+                    continue
+                rem = poly if drawn_u is None \
+                    else poly.difference(drawn_u)
+                if rem is None or rem.is_empty:
+                    continue
+                parts = list(rem.geoms) \
+                    if hasattr(rem, "geoms") else [rem]
+                for part in parts:
+                    if part.geom_type == "Polygon" \
+                            and part.area >= min_area:
+                        out.append(part)
+            return out
+        except Exception as e:
+            self.log(f"  影像：铺装斑块提取跳过（{e}）")
+            return []
