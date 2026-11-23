@@ -80,15 +80,20 @@ DOT_MIN_PART = float(_os_r113.environ.get("ORIMAP_R113_PART",
 SPECK_MAX = 40.0         # m²（与 r94 收官门同值，本轮为准）
 
 # trace v2 实测床区（帧坐标 m；fill 为成图实测底色 RGB）
+# BEDS（r121 重提）：四处床多边形由 labels_v3 class 16 簇
+# 在 r116 配准帧下重提（extract_beds.py）；旧表为 r116 前
+# 旧配准帧描摹，四处位置全错（bed1 偏 ~45 m、bed2 偏 ~59 m，
+# 与成图紫网簇零重叠）、填色亦错（仅 bed1 为淡紫），已废止。
+# 新表面积 3328 m² ≈ 簇像素 3196 m²。仅 QE 帧生效（见 restore_beds）。
 BEDS = [
-    {"fill": [244, 208, 245], "area": 1757.5, "centroid": [-143.0, 148.1],
-     "coords": [[-126.0, 171.5], [-136.5, 169.0], [-142.0, 170.0], [-147.5, 167.5], [-157.0, 168.5], [-166.0, 164.0], [-166.0, 153.5], [-164.0, 149.5], [-165.0, 143.0], [-162.5, 136.0], [-163.0, 129.0], [-156.0, 129.5], [-145.0, 122.5], [-138.0, 122.0], [-123.0, 137.0], [-120.0, 141.5], [-120.0, 152.0], [-123.5, 169.5], [-126.0, 171.5]]},
-    {"fill": [237, 152, 110], "area": 909.2, "centroid": [-194.7, 45.2],
-     "coords": [[-179.0, 76.0], [-187.0, 72.5], [-188.0, 67.5], [-192.0, 64.5], [-201.0, 62.0], [-205.5, 65.0], [-209.5, 62.5], [-207.5, 57.0], [-208.5, 54.0], [-216.0, 49.5], [-219.5, 50.5], [-220.5, 47.5], [-223.5, 46.5], [-222.5, 43.0], [-224.0, 39.5], [-220.5, 39.0], [-216.5, 32.0], [-211.5, 31.5], [-205.5, 21.0], [-194.5, 21.0], [-194.0, 26.5], [-186.0, 29.5], [-187.0, 33.0], [-185.5, 37.0], [-190.5, 38.0], [-194.0, 42.0], [-210.0, 38.0], [-214.5, 41.0], [-215.0, 46.5], [-210.5, 50.5], [-204.0, 51.5], [-198.5, 55.5], [-195.5, 55.5], [-191.5, 59.0], [-191.5, 63.0], [-188.0, 66.5], [-180.5, 66.0], [-178.0, 63.0], [-178.0, 60.0], [-170.0, 57.0], [-166.5, 49.0], [-162.5, 49.0], [-160.5, 46.5], [-157.0, 47.5], [-153.5, 45.0], [-150.0, 46.5], [-147.0, 45.5], [-150.0, 52.0], [-158.0, 50.5], [-163.5, 56.5], [-167.5, 56.5], [-170.0, 59.5], [-172.5, 60.0], [-174.0, 63.0], [-173.0, 66.5], [-176.5, 68.0], [-179.0, 76.0]]},
-    {"fill": [236, 148, 108], "area": 266.2, "centroid": [39.5, 13.1],
-     "coords": [[47.0, 27.5], [42.5, 25.5], [42.5, 21.5], [40.0, 19.5], [40.0, 16.0], [37.5, 12.0], [33.5, 11.5], [29.0, 8.5], [25.0, 9.5], [23.5, 11.5], [22.0, 6.0], [16.0, 2.5], [17.5, 1.5], [28.0, 6.5], [32.0, 3.5], [39.0, 6.0], [46.5, 5.0], [46.5, 14.0], [53.0, 17.5], [47.0, 27.5]]},
-    {"fill": [154, 122, 118], "area": 221.2, "centroid": [-38.4, 12.2],
-     "coords": [[-42.5, 27.0], [-45.5, 21.0], [-44.5, 14.5], [-46.0, 11.0], [-43.5, 10.5], [-39.0, 3.0], [-33.5, -1.0], [-28.5, 8.5], [-33.5, 11.0], [-38.5, 17.5], [-39.5, 20.5], [-38.0, 25.5], [-42.5, 27.0]]},
+    {'fill': [244, 208, 245], 'area': 1794.8, 'centroid': [-179.7, 103.1],
+     'coords': [[-171.0, 77.2], [-179.0, 79.8], [-191.0, 78.2], [-206.2, 110.5], [-198.5, 118.8], [-170.0, 131.8], [-155.8, 103.5], [-163.2, 83.5], [-171.0, 77.2]]},
+    {'fill': [244, 208, 245], 'area': 1018.7, 'centroid': [-192.9, -14.1],
+     'coords': [[-194.0, -40.8], [-200.0, -34.2], [-208.5, -33.8], [-217.5, -28.8], [-219.2, -22.0], [-217.8, -16.5], [-211.5, -15.2], [-208.2, -10.0], [-211.8, -2.0], [-208.5, 2.2], [-204.0, 0.8], [-195.8, 6.0], [-192.0, 18.2], [-187.5, 21.2], [-186.8, 14.5], [-179.5, 13.8], [-177.0, 7.8], [-161.5, 3.8], [-153.0, 6.8], [-148.2, 3.0], [-153.5, -0.8], [-167.5, -0.8], [-174.0, 5.8], [-181.5, 5.8], [-187.0, 10.8], [-192.5, 9.2], [-196.2, -3.5], [-211.2, -18.5], [-210.2, -23.5], [-205.5, -25.8], [-190.5, -16.8], [-180.8, -18.5], [-181.2, -23.5], [-177.8, -26.0], [-184.8, -31.0], [-184.2, -37.5], [-194.0, -40.8]]},
+    {'fill': [244, 208, 245], 'area': 291.2, 'centroid': [35.4, 31.3],
+     'coords': [[19.0, 12.8], [20.8, 23.5], [28.5, 24.2], [33.8, 29.0], [34.2, 44.5], [39.5, 47.2], [46.2, 40.5], [41.8, 34.0], [44.8, 26.0], [24.0, 18.8], [19.0, 12.8]]},
+    {'fill': [244, 208, 245], 'area': 223.5, 'centroid': [-36.1, 4.8],
+     'coords': [[-27.5, -6.2], [-43.2, 1.5], [-45.0, 18.2], [-40.2, 17.5], [-38.5, 10.2], [-25.2, 3.5], [-27.5, -6.2]]},
 ]
 
 _VEG = ("forest", "veg_slow", "veg_walk", "veg_fight",
@@ -124,9 +129,29 @@ def dot_screen(areas, canopy, points, grid, ident_u, protect_u,
                blockers_u, path_u, contour_pack, cov_xy,
                park_body_u=None, park_nbr_u=None,
                golf_u=None, belt_u=None, clu_u=None,
-               member_u=None):
+               member_u=None, turf_lock_u=None):
     stats = {"fields": 0, "field_area": 0.0, "converted": 0,
              "conv_area": 0.0, "dots": 0}
+
+    # 草坪硬锁（r121）：锁内（地面层判定的 turf）不得
+    # 整面转点屏/改色；v3/v4b 面内分出未逐块守卫（见
+    # 下终点按点过滤兜底）。
+    def _turf_locked(p):
+        try:
+            return (turf_lock_u is not None
+                    and not turf_lock_u.is_empty
+                    and p is not None and not p.is_empty
+                    and p.intersection(turf_lock_u).area
+                    >= 0.5 * p.area)
+        except Exception:
+            return False
+
+    # 草坪硬锁·先溶已撤（r121 修正二）：先溶用「与已退
+    # 地面几何重叠 ≥50%」二次审判 park_open_ground 已判
+    # 过的面，误溶草地基质里的真灌木斑块（NE 4 面 406
+    # 被溶，门数 NE 0.401→0.460）——OSM 草地是粗基质，
+    # 斑块仍是 406。锁的面级执法只在 park_open_ground
+    # 内（旁路），质地侧只滤点（下），不再溶面。
     if grid is None:
         print("  [r107 点屏] 无低带格，跳过（证据缺失不臆造）")
         return areas, canopy, points, stats
@@ -1083,6 +1108,9 @@ def dot_screen(areas, canopy, points, grid, ident_u, protect_u,
         except Exception:
             _mhigh_u = None
 
+    # r121 点屏域：手术切区登记为布点域（自由场不再布点，见下）。
+    surg_polys = []
+
     def _surgery(lst):
         out = []
         new_bases = []
@@ -1131,6 +1159,7 @@ def dot_screen(areas, canopy, points, grid, ident_u, protect_u,
             for part in _parts(hit):
                 if part.area >= 25.0:
                     new_bases.append(("park", part))
+                    surg_polys.append(part)
         return out, new_bases
 
     areas, bases_a = _surgery(areas)
@@ -1138,19 +1167,23 @@ def dot_screen(areas, canopy, points, grid, ident_u, protect_u,
     areas = areas + bases_a + bases_c
 
     # 布点：4.5 m 错行格，场内缩 1.0 m，避等高线 1.2 m
-    # （转换面同列布点域，先减切割集；原生 406 面先
-    # 从场域扣除——其上不布点，保林分内部 406 斑块
-    # 的干净实填读法，r108 追加 A）
+    # r121（Lijian 2026-11-22 点名点屏胡椒粉）：自由密度场
+    # 不再布点——标定（calib_dots.py，r121a 诊断场）证明任何
+    # (D,S,TD31) 门都选不出成图点屏（最好变体精度 0.12；
+    # 成图点屏内 D 中位 0.90、S 中位 0.294，门上限 D<0.85/
+    # S<0.30 反把成图点屏本身挡在外面；r108 注记的「D 中位
+    # 0.588/S 0.10」已证伪）。点只落在转换面（F1/v2/v4，
+    # conv_polys）与手术切区（veg_walk→黄底，surg_polys）——
+    # 按面身份的画法选择，非密度场。场仍计算（手术切的命中
+    # 检验用），只不再是布点域。
     dot_polys = []
-    for fp in field_polys:
-        r = fp
+    for sp in surg_polys:
+        r = sp
         try:
-            if kept_slow_u is not None:
-                r = r.difference(kept_slow_u)
-            if _mhigh_u is not None:
-                r = r.difference(_mhigh_u)
+            if cut_u is not None:
+                r = r.difference(cut_u)
         except Exception:
-            pass
+            continue
         for rr in _parts(r):
             if rr.area >= 100.0:
                 dot_polys.append(rr)
@@ -1192,10 +1225,34 @@ def dot_screen(areas, canopy, points, grid, ident_u, protect_u,
                 x += DOT_SPACING
             y += DOT_SPACING
             row += 1
+    # 草坪硬锁·按点过滤（r121）：v3/v4b 面内分出未逐块
+    # 守卫，此处兜底——锁内的 402 点一律滤除（草坪上
+    # 的树只许真实单树点/树群斑块，不许按密度铺点屏）。
+    if turf_lock_u is not None \
+            and not turf_lock_u.is_empty:
+        try:
+            from shapely.geometry import Point as _Pt_tl
+            _kept_pts = []
+            _n_drop = 0
+            for _pt in new_points:
+                if len(_pt) >= 3 and _pt[2] == "dot402" \
+                        and turf_lock_u.contains(
+                            _Pt_tl(_pt[0], _pt[1])):
+                    _n_drop += 1
+                    continue
+                _kept_pts.append(_pt)
+            if _n_drop:
+                stats["dots"] -= _n_drop
+                print(f"  [r107 点屏] 草坪锁滤除 {_n_drop} 点"
+                      f"（锁内不布点）")
+            new_points = _kept_pts
+        except Exception:
+            pass
     print(f"  [r107 点屏] 场片 {stats['fields']} 片/"
-          f"{stats['field_area']:.0f} m²，撤实填转 402 "
+          f"{stats['field_area']:.0f} m²（r121 起场仅供手术切"
+          f"命中检验，不布点），撤实填转 402 "
           f"{stats['converted']} 面/{stats['conv_area']:.0f} m²，"
-          f"布点 {stats['dots']}")
+          f"布点 {stats['dots']}（仅转换面＋手术切区）")
     return areas, canopy, new_points, stats
 
 
@@ -1278,16 +1335,21 @@ def restore_beds(areas, proj, blockers_u, path_u, protect_u):
     if proj is None or abs(proj.lat0 - QE_LAT) > 0.001 \
             or abs(proj.lon0 + 123.11240) > 0.001:
         return areas, stats
+    # r121：覆盖率只认 flowerbed 面（有格网的床面），不认
+    # garden 遮盖——园面盖住床不等于床已在图上（r120 采石场
+    # 花园：园面整张盖住床形，审计误判 present，床从未恢复；
+    # 恢复时 subbed 环本就把床形从 garden 面切出）。
     grid_faces = [p for k, p in areas
-                  if k in ("flowerbed", "garden")
+                  if k in ("flowerbed",)
                   and p is not None and not p.is_empty]
     grid_u = unary_union(grid_faces) if grid_faces else None
-    # 切割只认硬表面（铺装/水面/建筑）＋裁决保护：迭代一
-    # 用 _blockers（residential/construction）＋全路径走廊
-    # 切，床 1 被采石场施工面与园路切掉约六成——成图床
-    # 形为准、床内小径不切床（r106 迭代二实测修正）。
+    # 切割只认床物理上不能在的硬表面（水面/屋顶）＋裁
+    # 决保护（r121 修正）：铺装/校园不得切床——采石床
+    # 的基底本身就是山顶铺装巨面（重叠 97%），用铺装
+    # 切等于拿床自己的基底差分床（v6.56 紫床教训同源；
+    # 床 4 亦被铺装切掉 40%）。床内小径不切床（r106）。
     hard_ps = [p for k, p in areas
-               if k in ("paved", "campus", "water", "roof")
+               if k in ("water", "roof")
                and p is not None and not p.is_empty]
     cuts = []
     if hard_ps:
@@ -1479,7 +1541,7 @@ def _member_union(belt_st, clu_st):
 def apply_all(areas, canopy, points, grid, belt_st, clu_st,
               cov_xy, buildings, path_u, contour_pack, proj,
               style, half_w, half_h, park_body_u=None,
-              park_nbr_u=None, golf_u=None):
+              park_nbr_u=None, golf_u=None, turf_lock_u=None):
     stats = {}
     ident_u = _vx._identity_union(belt_st, clu_st)
     if os.environ.get("ORIMAP_R112_DUMP"):
@@ -1511,7 +1573,8 @@ def apply_all(areas, canopy, points, grid, belt_st, clu_st,
             golf_u=golf_u,
             belt_u=(belt_st or {}).get("domain"),
             clu_u=(clu_st or {}).get("domain"),
-            member_u=_member_union(belt_st, clu_st))
+            member_u=_member_union(belt_st, clu_st),
+            turf_lock_u=turf_lock_u)
     elif style != "sprint":
         print("  [r107 点屏] 森林场地不启用（公园语境质地，"
               "森林帧另议）")

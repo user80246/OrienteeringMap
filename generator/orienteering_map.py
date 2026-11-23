@@ -3795,66 +3795,21 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     lw=_lw(0.18),
                                     zorder=1.01))
                             elif kind == "garden":
-                                # 花园（v6.52 临摹修复，QE 大
-                                # 采石花园实证）：成图口径＝橄
-                                # 榄绿种植面打底＋内缩床芯紫格
-                                # 网（格网画法同 flowerbed 的
-                                # 斜纹交叉，单层 xx 纹）；旧版
-                                # garden 混入 park 平涂 401
-                                # 黄，与成图整面错位。内缩 6 m
-                                # 近似床芯；水面/园路后画覆盖，
-                                # 格网不压水、不压路；内缩后
-                                # <150 m² 的小花园只打底。
+                                # 花园（r121 修正，v6.52 口径
+                                # 废止）：只画橄榄绿种植面打底，
+                                # 不自动打格网。v6.52「内缩床芯
+                                # 紫格网」是误读——QE 采石场花
+                                # 园实测：足迹 5,572 m² 内成图紫
+                                # 网仅 884 m²（15.9%，中南部一
+                                # 簇），而内缩核打格约 3,000+ m²、
+                                # 整面铺格；园内芯 ≠ 花坛。紫格
+                                # 网只属于有花坛身份的面
+                                # （flowerbed / bed_lav，由紫格
+                                # 审计按 BEDS 表恢复）；园内路
+                                # 由面几何差分露出（见 G4）。
                                 ax.add_patch(_fill_patch(
                                     _rp, pal["garden"],
                                     0.4 if _under else 1))
-                                try:
-                                    _core = _rp.buffer(-12.0)
-                                    _core_min = 150.0
-                                    # 床芯自适应（修复批 1，
-                                    # 2026-11-19）：−12 m
-                                    # 腐蚀把 <24 m 宽的床带
-                                    # 整类吃光（餐厅南路边
-                                    # 带 55×6 m 实证）——
-                                    # 大面无芯时逐级浅蚀，
-                                    # 窄带留中线芯（成图床
-                                    # 带本就整带打格）。
-                                    if _core is None \
-                                            or _core.is_empty \
-                                            or _core.area < 150:
-                                        for _bd in (8.0, 5.0,
-                                                    3.0, 1.8):
-                                            _c2 = _rp.buffer(
-                                                -_bd)
-                                            if _c2 is not None \
-                                                    and not \
-                                                    _c2.is_empty \
-                                                    and _c2.area \
-                                                    >= 30:
-                                                _core = _c2
-                                                _core_min = 30.0
-                                                break
-                                except Exception:
-                                    _core = None
-                                    _core_min = 150.0
-                                if _core is not None \
-                                        and not _core.is_empty:
-                                    _cores = list(_core.geoms) \
-                                        if hasattr(_core, "geoms") \
-                                        else [_core]
-                                    for _cp in _cores:
-                                        if _cp.geom_type != "Polygon" \
-                                                or _cp.area < _core_min:
-                                            continue
-                                        for _hh in ("///", chr(92) * 3):
-                                            ax.add_patch(MplPolygon(
-                                                np.asarray(
-                                                    _cp.exterior.coords),
-                                                closed=True,
-                                                facecolor="none",
-                                                edgecolor=pal["flowerbed"],
-                                                lw=_lw(0.12), hatch=_hh,
-                                                zorder=1))
                             elif kind == "flowerbed":
                                 # 花坛（v6.44，QE 红圈 R5）：
                                 # 成图口径为紫格网禁入面——无
@@ -4015,8 +3970,13 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                         solid_capstyle="round")
             elif kind in ("forest", "veg_slow", "veg_walk", "veg_fight",
                           "open", "park", "sand", "orchard"):
-                ax.plot(rx, ry, color="#40642F", lw=0.7, alpha=0.5, zorder=2,
-                        linestyle=(0, (0.4, 1.8)), solid_capstyle="round")
+                # 416 植被界点线一律不画（Lijian 2026-11-22
+                # 20:26 定案：「这些一律去掉」——逐面描边、
+                # 林分并集外轮廓、内环全都不留；植被边界只
+                # 由色块本身的边缘表达。r121 初版的并集轮
+                # 廓方案亦按此裁定删除）。204 石块黑圆点是
+                # 真地物符号，不在此列。
+                pass
     # 未识别闭合环（v6.39 §三）：无标签单环无法定性，但不许
     # 静默丢弃——画细灰轮廓留痕，计数在运行日志（organize
     # 识别、main 打印）。地物本体待实勘/后续识别定性。
@@ -5315,6 +5275,64 @@ def _road_corridor_defence(areas, canopy_draw, road_plans,
     areas = _cut(areas, False)
     canopy_draw = _cut(canopy_draw, True)
     return areas, canopy_draw, stats
+
+
+def _garden_path_cut(areas, road_plans):
+    """园内路切开（r121 G4）：garden 面按园内步行线走廊差分，
+    让园内步道露出——成图采石场花园足迹内铺装路 1,192 m²
+    （21.3%），r120 仅 145 m²（路被整张园面埋掉）。
+    作用域：只切 garden 面；只认线走廊（footway/path/steps/
+    cycleway/pedestrian 中心线按记录半宽＋0.25 m 缓冲），
+    绝不切铺装面（床坐在铺装面上，切面会把床删掉——
+    batch-1 紫床事故的教训）。与路廊防御分工：防御切车行
+    廊、此处切步行廊；步行线压植被面属正常制图，故只切
+    garden、不切植被面。每次切除（≥1 m²）入治理变更日志。
+    返回 (areas, stats)。"""
+    from shapely.geometry import LineString as _LS
+    from shapely.ops import unary_union as _uu
+    from generalisation import _polygonal_parts as _pparts
+    _WALK = ("footway", "path", "steps", "cycleway",
+             "pedestrian", "bridleway", "corridor")
+    stats = {"n": 0, "total": 0.0, "list": []}
+    _ps = []
+    for _pl in road_plans or []:
+        if _pl.get("hw") not in _WALK:
+            continue
+        _w = _pl.get("width_m") or 2.5
+        _hw = max(float(_w) / 2.0, 1.25) + 0.25
+        for _pc in _pl.get("pieces") or []:
+            if len(_pc) >= 2:
+                _ps.append(_LS(_pc).buffer(_hw))
+    if not _ps:
+        return areas, stats
+    _mask = _uu(_ps)
+    out = []
+    for _k, _p in areas:
+        if _k != "garden" or _p is None or _p.is_empty:
+            out.append((_k, _p))
+            continue
+        try:
+            _d = _p.difference(_mask)
+        except Exception:
+            out.append((_k, _p))
+            continue
+        _lost = _p.area - _d.area
+        if _lost >= 1.0:
+            _gov.CHANGES.add(
+                "garden_path_cut", _k,
+                (_p.centroid.x, _p.centroid.y),
+                _p.area, _d.area,
+                "园内路切开（步行线走廊缓冲，r121 G4）",
+                stage="post_tex->final")
+            stats["n"] += 1
+            stats["total"] += _lost
+            stats["list"].append(
+                (round(_p.centroid.x), round(_p.centroid.y),
+                 round(_lost, 1)))
+        for _q in (_pparts(_d) if not _d.is_empty else []):
+            if _q.area >= 5.0:
+                out.append((_k, _q))
+    return out, stats
 
 
 def main():
@@ -9687,6 +9705,11 @@ def main():
                   f"、走廊内步行/骑行线吸收 "
                   f"{_div_st['absorbed']} 段"
                   f"（整幅成带，r103）：{_div_st['list']}")
+        if _div_st.get("wide_median"):
+            print(f"  综合：双幅路宽隔离带豁免 "
+                  f"{len(_div_st['wide_median'])} 对（隔离带"
+                  f"净宽 ≥6 m，成图画双带＋隔离带，不合并，"
+                  f"r121）：{_div_st['wide_median']}")
     except Exception as _e:
         print(f"  综合：双幅路合并跳过（{_e}）")
     # 路侧步行线吸收（r104）：贴 501 带走廊的人行道
@@ -12683,14 +12706,55 @@ def main():
             _r112_watch(areas, "地面判读前")
             _r112_stage_dump("pre_pg", areas, canopy_draw)
             _gov.TRACE.snapshot("pre_pg", areas, canopy_draw)
+            # 草坪硬锁·先定（r121，Lijian 2026-11-22
+            # 20:36「树冠和草坪分不清吗？」）：地面身份
+            # 先定且锁定——OSM 草地（open 面，制图员
+            # 的地面标注）并成锁并集；地面判读内重叠
+            # ≥50% 的面不得被冠层/低带证据留绿。锁的
+            # 全集（＋本次退地面）在判读后汇总，交下
+            # 游质地与冠层扫尾执法。正射影像草坪读数
+            # （方案二）落地后接入同一并集。
+            _turf_lock_u = None
+            try:
+                from shapely.ops import unary_union as _uu_tl
+                _tl_open = [_p for _k, _p in areas
+                            if _k == "open" and _p is not None
+                            and not _p.is_empty]
+                if _tl_open:
+                    _turf_lock_u = _uu_tl(_tl_open)
+                    print(f"  综合：草坪锁先定 OSM 草地 "
+                          f"{len(_tl_open)} 面/"
+                          f"{_turf_lock_u.area:.0f} m²")
+            except Exception as _tl_e:
+                _turf_lock_u = None
+                print(f"  综合：草坪锁先定失败（{_tl_e}）"
+                      "——锁未建，下游不执法")
             areas, _pg_st = _gen.park_open_ground(
                 areas, _gm103, protect_u=_prot_g,
                 exempt_u=_ident_g, to_park=True,
-                open_u=_bowl_g)
+                open_u=_bowl_g, turf_lock_u=_turf_lock_u)
             canopy_draw, _pg_st2 = _gen.park_open_ground(
                 canopy_draw, _gm103, protect_u=_prot_g,
                 exempt_u=_ident_g, to_park=False,
-                open_u=_bowl_g)
+                open_u=_bowl_g, turf_lock_u=_turf_lock_u)
+            # 锁全集：先定并集 ＋ 本次终局退地面。
+            try:
+                from shapely.ops import unary_union as _uu_tl2
+                _tl_all = []
+                if _turf_lock_u is not None:
+                    _tl_all.append(_turf_lock_u)
+                for _pg in (_pg_st, _pg_st2):
+                    _tl_all += list(
+                        _pg.get("turf_polys", []))
+                if _tl_all:
+                    _turf_lock_u = _uu_tl2(_tl_all)
+                    print(f"  综合：草坪锁全集 "
+                          f"{_turf_lock_u.area:.0f} m²"
+                          f"（先定＋退地 "
+                          f"{_pg_st.get('turf_locked', 0) + _pg_st2.get('turf_locked', 0)}"
+                          f" 面由锁直接退地）")
+            except Exception as _tl_e2:
+                print(f"  综合：草坪锁全集汇总失败（{_tl_e2}）")
             _r112_watch(areas, "地面判读后")
             if _pg_st["dissolved"] or _pg_st2["dissolved"]:
                 print(f"  综合：地面身份终局判读 退开阔地 "
@@ -13167,11 +13231,15 @@ def main():
     except Exception as _mse:
         print(f"  综合：林分镶嵌分裂跳过（{_mse}）")
 
-    # 坡度合成扩域（r111 F2，B-08）：带/崖下域外植被
-    # 面的坡度加深统一在此合成（作用域与豁免见
-    # generalisation.slope_composition 注）。
+    # 坡度合成扩域（r111 F2，B-08）：r121 起默认关闭。
+    # 其所实现的 2026-11-20「陡坡植被面按坡度加深等级」已于
+    # 2026-11-21 被 Lijian 废止（执行规则表为准：定级只估植被
+    # 单独造成的减速，坡度只触发核查，深绿须有植被减速证据）。
+    # r120 实测它加深 31 面 / 12,720 m²，是南窗 410 超成图约
+    # 3 倍的主因之一。环境变量 ORIMAP_R111_F2=1 可显式重开
+    # （A/B 复现用），默认 0。
     try:
-        if os.environ.get("ORIMAP_R111_F2", "1") != "0" \
+        if os.environ.get("ORIMAP_R111_F2", "0") != "0" \
                 and "_slope_sv" in dir() \
                 and "_lb_grid" in dir() \
                 and _lb_grid is not None:
@@ -13212,6 +13280,36 @@ def main():
                           f"{_fx2[4]} m² 坡 {_fx2[5]}")
     except Exception as _f2e:
         print(f"  综合：坡度合成扩域跳过（{_f2e}）")
+
+    # 面内镶嵌剖分（r121，ITEM A）：大植被面按低+中带占用
+    # 的面内双峰剖分（generalisation.split_face_mosaic）。
+    # 在坡度合成位之后、深级证据门之前：剖出的净部（park/
+    # forest）不再是深级面，证据门随后复核密部。
+    if os.environ.get("ORIMAP_MOSAIC_SPLIT", "1") != "0":
+        try:
+            import veg_exp_r105 as _vxMS
+            _identMS = _vxMS._identity_union(
+                _belt_st if "_belt_st" in dir() else {},
+                _clu_st if "_clu_st" in dir() else {})
+            _protMS = list(
+                _protect_pts) if "_protect_pts" in dir() else []
+            _protMS += [_Pt108(-99.0, 24.0),
+                        _Pt108(-258.0, -65.0)]
+            areas, _ms_st = _gen.split_face_mosaic(
+                areas, _lb_grid if "_lb_grid" in dir() else None,
+                ident_u=_identMS, protect_pts=_protMS)
+            if _ms_st.get("split") or _ms_st.get("regrade"):
+                print(f"  综合：面内镶嵌剖分 剖分 "
+                      f"{_ms_st['split']} 面、整面重定级 "
+                      f"{_ms_st['regrade']} 面（净部 "
+                      f"{_ms_st['area_clean']:.0f} m²、密部 "
+                      f"{_ms_st['area_dense']:.0f} m²）")
+                for _mx in _ms_st["list"][:12]:
+                    print(f"    [mosaic-split] "
+                          f"({_mx[0]:+.0f},{_mx[1]:+.0f}) "
+                          f"{_mx[2]}→{_mx[3]} {_mx[4]:.0f} m²")
+        except Exception as _mse:
+            print(f"  综合：面内镶嵌剖分跳过（{_mse}）")
 
     # 深级证据门（r114-B，执行规则表 B-06/07/08）：全部
     # 判级通道（坡度合成/崖下下限/带下限/伴生推定）之后
@@ -13371,7 +13469,13 @@ def main():
         park_nbr_u=(org_meta.get("park_neighbours")
                     if org_meta else None),
         golf_u=(org_meta.get("golf_u")
-                if org_meta else None))
+                if org_meta else None),
+        turf_lock_u=(_turf_lock_u
+                     if "_turf_lock_u" in dir() else None))
+    # 草坪硬锁·扫尾已撤（r121 修正二）：同先溶——用已退
+    # 地面几何二次审判 park_open_ground 已判过的冠层
+    # 记录，误撤真灌木斑块。锁的面级执法只在
+    # park_open_ground 内（旁路）；质地侧只滤点。
     _gov.PROCS.set("texture_r107", "changed",
                    f"质地通道统计 {len(_tex_st or {})} 项")
     # r114-A 硬面优先：植被判级面不压盖已观测硬表面
@@ -13467,6 +13571,38 @@ def main():
     else:
         _gov.PROCS.set("road_corridor_defence", "off",
                        "env ORIMAP_R117_ROADCUT=0")
+
+    # 园内路切开（r121 G4）：路廊防御之后、绘图之前。
+    if os.environ.get("ORIMAP_GARDEN_PATHCUT", "1") != "0":
+        try:
+            areas, _gp_st = _garden_path_cut(areas, road_plans)
+            if _gp_st["n"]:
+                print(f"  综合：园内路切开 {_gp_st['n']} 面、"
+                      f"露出 {_gp_st['total']:.0f} m²（r121 G4）")
+            _gov.PROCS.set(
+                "garden_path_cut",
+                "changed" if _gp_st["n"] else "nochange",
+                f"切 {_gp_st['n']} 面 "
+                f"{_gp_st['total']:.0f} m²")
+        except Exception as _gpe:
+            print(f"  综合：⚠ 园内路切开跳过（{_gpe}）")
+            _gov.PROCS.set("garden_path_cut", "failed", str(_gpe))
+
+    # r121 C2：平台边线短段过滤（<5.6 m 的残段不画——T 口径
+    # 最小成图长度；r120 山顶窗 16 段中有 1 段 0.4 m 残段）。
+    # 长台地环本身按 T 口径保留（环的泛化/合并是独立项）。
+    try:
+        from shapely.geometry import LineString as _LS_f
+        _pe0 = list(platform_edges or [])
+        platform_edges = [
+            _cs for _cs in _pe0
+            if len(_cs) >= 2
+            and _LS_f(_cs).length >= 5.6]
+        if len(platform_edges) != len(_pe0):
+            print(f"  综合：平台边线短段过滤 "
+                  f"{len(_pe0)} → {len(platform_edges)} 段")
+    except Exception:
+        pass
 
     if os.environ.get("ORIMAP_DEBUG_FACES"):
         try:
