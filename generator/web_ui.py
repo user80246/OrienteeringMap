@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-定向越野地图生成器 · 本地网页界面 v6.55
+定向越野地图生成器 · 本地网页界面 v6.56
 布局：左侧 MapLibre 互动地图（选制图范围），右侧参数面板。
 运行：python web_ui.py  然后浏览器打开 http://127.0.0.1:18765
 只监听本机，不对外开放。地图瓦片与数据均为全球服务，本软件全球可用。
@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-PORT = 32717
+PORT = 32917
 
 PAGE = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -164,9 +164,9 @@ PAGE = """<!DOCTYPE html>
     <circle cx="78" cy="31.5" r="1.8" fill="#1a1a1a"/>
     <line x1="5" y1="86" x2="78" y2="92" stroke="#7A4E22" stroke-width="4" stroke-linecap="round"/>
   </svg>
-  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.55 新版</span></h1>
-  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.55</p>
-  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.55 改进（第一批：护栏①＋南坡扶手＋两条追溯）</b>：①<b>带连接门</b>：绿化带整带合并改逐连接判定——每条拟新增连接独立查两侧长边与独立对象边界（铺装/床缘/维护线）的重合支撑（≥2/3）与身份同侧，已观测通道横穿即否决并登记；桥面已被植被覆盖的内部衔接豁免；②<b>路廊末端防御</b>：全部身份工序之后、绘图之前，判级植被面与身份地面统一让出车行路廊（按实绘带宽），路口与路廊不再被绿面封口；③<b>裁决点保护补全</b>：实勘裁决点宿主片按裁决级落图，带组中位推断不再翻实勘裁决；④<b>南坡扶手</b>：407/409 条纹只裁于实测路面之内，不外扩净空环；⑤<b>追溯入档</b>：fin#114 定为「基础定级与 2023 参考分歧」留实勘裁决；点屏↔410 互误完成逐簇归因（认对象错/取证错分布见包内残差清单）。含 v6.54 全部内容（身份层两步/硬面优先/深绿证据门/成图实测色板/质地通道/中带随包）。已知残差见包内 RESIDUALS-v6.55.md。</p>
+  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.56 新版</span></h1>
+  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.56</p>
+  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.56 改进（结构治理轮＋紫床修复；画法未动）</b>：①<b>紫床回归修复</b>：路廊末端防御的掩膜改为仅车行路廊缓冲，不再把花园床垫底的铺装面当路廊——采石场花园紫床恢复（v6.55 该步误切 garden 约 18,806 m²）；②<b>对象与元数据同行</b>：面对象带稳定 ID 与几何指纹过每一道交接，顺序错位/元数据缺失在首次交接即报错定位，不再静默错位（顺带修掉住宅取消三块只删面不删元数据的活事故）；③<b>工序状态与数据缺席可见</b>：每道关键工序登记状态（有变化/无变化/关闭/缺依赖/失败）随图导出 governance-trace.json，低带等必需数据损坏时明确报错、不再静默降级；④<b>阶段追溯常设化</b>：每次生成留 governance-changes.json 变更记录——任何面被哪道工序切了多少、依据什么，一查便知。本版不含画法改动：斑块/黑色细纹/道路画法与 v6.55 相同，属下一版（v6.57）画法轮。含 v6.55 全部内容。已知残差见包内 RESIDUALS-v6.56.md。</p>
 </header>
 <main>
   <div id="mapWrap">
@@ -1457,8 +1457,8 @@ if __name__ == "__main__":
         raise SystemExit(1)
     url = f"http://127.0.0.1:{port}"
     print("=" * 52)
-    print(f"定向地图生成器 v6.55 已启动：{url}")
-    print("看到上面这行 v6.55 字样，说明运行的是新版程序。")
+    print(f"定向地图生成器 v6.56 已启动：{url}")
+    print("看到上面这行 v6.56 字样，说明运行的是新版程序。")
     print("（左侧是地图、右侧是参数面板，才是本程序的界面）")
     try:
         webbrowser.open(url)

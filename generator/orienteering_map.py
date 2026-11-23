@@ -46,6 +46,8 @@ import requests
 from shapely.geometry import Polygon, LineString, MultiPolygon, Point
 from shapely.ops import unary_union
 
+import governance as _gov   # 结构治理（v6.56）：交接校验/变更记录/状态登记/阶段追溯
+
 UA = {"User-Agent": "orienteering-map-maker/1.0 (personal project)"}
 def _setup_cjk_font():
     """挑一个真有中文字形的字体（旧版只写了 Linux 字体名，Windows 上
@@ -1604,6 +1606,23 @@ def _r112_stage_dump(tag, areas, canopy):
         pass
 
 
+class OrgResult(tuple):
+    """organize() 的具名返回（治理 G1 适配层）：仍是 15 元组、
+    旧调用点可照常解包，新代码可按名取字段。"""
+    _fields = ("areas", "buildings", "roads", "waters_line",
+               "barriers", "feature_pts", "points", "railways",
+               "powerlines", "cliffs", "bridges", "peaks", "oob",
+               "aerialways", "meta")
+
+    def __new__(cls, items):
+        return super().__new__(cls, tuple(items))
+
+
+for _i, _f in enumerate(OrgResult._fields):
+    setattr(OrgResult, _f, property(lambda self, i=_i: self[i]))
+del _i, _f
+
+
 def organize(elements, proj, half_w, half_h):
     areas, buildings, roads, waters_line, barriers = [], [], [], [], []
     labels = []                  # 地名注记候选（v6.32）：(x, y, 名, 优先级, 面积)
@@ -2718,7 +2737,25 @@ def organize(elements, proj, half_w, half_h):
                 golf_u = None
     except Exception:
         golf_u = None
-    return (areas, buildings, roads, waters_line, barriers, feature_pts,
+    # 治理 G1：出口打稳定 ID＋指纹并校验平行契约（首次交接）。
+    # 破坏性自检（验收用）：ORIMAP_GOV_SABOTAGE=swap_meta /
+    # drop_meta 在打标后人为错位/删一条，校验必须在此定位。
+    _gov.stamp_pairs(areas, area_meta, prefix="org")
+    _sab = _gov.sabotage_mode()
+    if _sab == "swap_meta":
+        _di = [i for i, m in enumerate(area_meta)
+               if isinstance(m, dict)][:2]
+        if len(_di) == 2:
+            area_meta[_di[0]], area_meta[_di[1]] = \
+                area_meta[_di[1]], area_meta[_di[0]]
+            print(f"  [治理自检] 已人为交换 area_meta[{_di[0]}]"
+                  f"/[{_di[1]}] 两条证据元数据（swap_meta）")
+    elif _sab == "drop_meta" and area_meta:
+        area_meta.pop()
+        print("  [治理自检] 已人为删除 area_meta 末条（drop_meta）")
+    _gov.validate_pairs(areas, area_meta, "organise 出口")
+    return OrgResult((areas, buildings, roads, waters_line,
+            barriers, feature_pts,
             points, railways, powerlines, cliffs, bridges, peaks,
             oob, aerialways,
             {"area_meta": area_meta, "road_meta": road_meta,
@@ -2732,7 +2769,7 @@ def organize(elements, proj, half_w, half_h):
              "track_annuli": track_annuli,
              "parking_omitted": parking_omitted,
              "drinking_water_omitted": drinking_water_n,
-             "area_merge_stats": area_merge_stats})
+             "area_merge_stats": area_merge_stats}))
 
 
 # ---------------- 自动路线生成 ----------------
@@ -5137,7 +5174,151 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
 
 # ---------------- 主流程 ----------------
 
+def _road_corridor_defence(areas, canopy_draw, road_plans,
+                           mask_mode=None):
+    """护栏①路廊末端防御（r117；v6.56 治理 G2 化）。
+
+    工序声明（declaration）：
+      width_source：road_plans 的记录 width_m（缺失回退
+        7.0 m），半宽下限 0.7 m——物理记录宽，与纸面绘制
+        线宽无关：改显示线宽不改变本工序的任何切除；
+      geometry_layer：车行道路中心线 pieces 按记录半宽
+        缓冲构成路廊；
+      excluded_highways：步行类（footway/path/steps/
+        cycleway/bridleway/pedestrian/corridor）不入廊
+        （线符号压面属正常制图）；
+      cut_kinds：判级植被面＋身份地面（_CUT_K）；
+      mask_mode："road"（v6.56 修复：掩膜仅车行路廊
+        缓冲）或 "legacy"（r117–r119 旧口径：全部铺装面
+        并集 ∪ 路廊缓冲——把床体的铺装基底误当路廊，
+        身份地面被自身基底差分，见 batch1-r117/
+        purple-bed-trace.md；仅供行为保持回放）。
+        缺省读 env ORIMAP_R117_ROADCUT_MASK（默认 road）。
+    每次切除（损失 ≥1 m²）向治理变更日志留记录：对象
+    kind/质心/切前/切后面积，及损失与铺装面并集、与路廊
+    缓冲的重叠分解——无探针对象同样在册（治理 G2/G4）。
+    回归断言（road 模式）：身份地面类的损失必须全部由
+    路廊缓冲解释，否则 ⚠ 报警（防铺装并集再混入掩膜）。
+    返回 (areas, canopy_draw, stats)。"""
+    from shapely.geometry import LineString as _LS
+    from shapely.ops import unary_union as _uu
+    from generalisation import _polygonal_parts as _pparts
+    if mask_mode is None:
+        mask_mode = os.environ.get(
+            "ORIMAP_R117_ROADCUT_MASK", "road")
+    _CUT_K = ("veg_slow", "veg_walk", "veg_fight",
+              "under_slow", "under_fight", "park", "garden",
+              "flowerbed", "bed_lav", "bed_purple",
+              "bed_purple_base", "island")
+    _IDENT_K = ("park", "garden", "flowerbed", "bed_lav",
+                "bed_purple", "bed_purple_base", "island")
+    _EXCL_HW = ("footway", "path", "steps", "cycleway",
+                "bridleway", "pedestrian", "corridor")
+    _paved_ps = [p for k, p in areas
+                 if k == "paved" and p is not None
+                 and not p.is_empty]
+    _paved_u = _uu(_paved_ps) if _paved_ps else None
+    _road_ps = []
+    _width_src = {"recorded": 0, "default": 0}
+    for _pl in road_plans or []:
+        if _pl.get("hw") in _EXCL_HW:
+            continue
+        if _pl.get("width_m"):
+            _width_src["recorded"] += 1
+            _hw = max(_pl["width_m"] / 2.0, 0.7)
+        else:
+            _width_src["default"] += 1
+            _hw = max(7.0 / 2.0, 0.7)
+        for _pc in _pl.get("pieces") or []:
+            if len(_pc) >= 2:
+                _road_ps.append(_LS(_pc).buffer(_hw))
+    _road_u = _uu(_road_ps) if _road_ps else None
+    if mask_mode == "legacy":
+        _parts = list(_paved_ps) + list(_road_ps)
+    else:
+        _parts = list(_road_ps)
+    stats = {"mask_mode": mask_mode, "n": 0, "total": 0.0,
+             "canopy_n": 0, "canopy_total": 0.0,
+             "identity_lost": 0.0, "by_kind": {},
+             "width_source": _width_src,
+             "mask_area": 0.0, "road_area":
+             round(_road_u.area, 1) if _road_u else 0.0,
+             "paved_area":
+             round(_paved_u.area, 1) if _paved_u else 0.0,
+             "assert_alarms": []}
+    if not _parts:
+        return areas, canopy_draw, stats
+    _mask_u = _uu(_parts)
+    stats["mask_area"] = round(_mask_u.area, 1)
+
+    def _cut(lst, is_canopy):
+        out = []
+        for _k, _p in lst:
+            if _p is None or _p.is_empty or _k not in _CUT_K:
+                out.append((_k, _p))
+                continue
+            try:
+                _d = _p.difference(_mask_u)
+            except Exception:
+                out.append((_k, _p))
+                continue
+            _lost = _p.area - _d.area
+            if _lost >= 1.0:
+                _ov_paved = _ov_road = 0.0
+                try:
+                    _lost_g = _p.intersection(_mask_u)
+                    if _paved_u is not None:
+                        _ov_paved = _lost_g.intersection(
+                            _paved_u).area
+                    if _road_u is not None:
+                        _ov_road = _lost_g.intersection(
+                            _road_u).area
+                except Exception:
+                    pass
+                _gov.CHANGES.add(
+                    "road_corridor_defence", _k,
+                    (_p.centroid.x, _p.centroid.y),
+                    _p.area, _d.area,
+                    f"路廊末端防御（mask={mask_mode}；宽度来源"
+                    f"＝道路记录 width_m，缺失回退 7.0 m）",
+                    stage="post_tex->final",
+                    extra={
+                        "src": "canopy" if is_canopy
+                        else "areas",
+                        "overlap_paved_m2":
+                        round(_ov_paved, 1),
+                        "overlap_road_m2":
+                        round(_ov_road, 1)})
+                if is_canopy:
+                    stats["canopy_n"] += 1
+                    stats["canopy_total"] += _lost
+                else:
+                    stats["n"] += 1
+                    stats["total"] += _lost
+                stats["by_kind"][_k] = stats["by_kind"].get(
+                    _k, 0.0) + _lost
+                if _k in _IDENT_K:
+                    stats["identity_lost"] += _lost
+                    if mask_mode == "road" and \
+                            _ov_road < _lost - 0.5:
+                        stats["assert_alarms"].append(
+                            f"{_k}@({_p.centroid.x:+.0f},"
+                            f"{_p.centroid.y:+.0f}) 损失 "
+                            f"{_lost:.1f} m² 中仅 {_ov_road:.1f}"
+                            f" 由路廊解释")
+            for _q in (_pparts(_d)
+                       if not _d.is_empty else []):
+                if _q.area >= 5.0:
+                    out.append((_k, _q))
+        return out
+
+    areas = _cut(areas, False)
+    canopy_draw = _cut(canopy_draw, True)
+    return areas, canopy_draw, stats
+
+
 def main():
+    _gov.reset()
     ap = argparse.ArgumentParser(description="自动定向越野地图生成器")
     ap.add_argument("--place", help="地点名，如 'Pacific Spirit Park, Vancouver'")
     ap.add_argument("--lat", type=float)
@@ -5252,6 +5433,10 @@ def main():
      points, railways, powerlines, cliffs, bridges, peaks,
      oob, aerialways, org_meta) = organize(elements, proj,
                                                       half_w, half_h)
+    # 治理 G1/G4：首次交接复验（organise 出口已打标）＋阶段快照
+    _gov.validate_pairs(areas, org_meta["area_meta"],
+                        "main 入口（organise 首次交接）")
+    _gov.TRACE.snapshot("organise", areas)
     # 禁区走廊（v6.24）：小径类虚线穿越禁区时，从禁区面里
     # 减掉两侧走廊（数据层处理，渲染与 .omap 共用此几何）
     import generalisation as _gen
@@ -5271,6 +5456,13 @@ def main():
             _Path(__file__).with_name("field-feedback"))
         for _a in _fb_applied:
             print(f"  回灌：{_a['item']} {_a['detail']}")
+        # 治理 G1：回灌是合法改形点——验计数契约后刷新
+        # 指纹（_fid 保留），后续 carried 校验只抓真错位，
+        # 不误报实勘改形
+        _gov.validate_counts(areas, org_meta["area_meta"],
+                             "field-feedback 回灌后")
+        _gov.stamp_pairs(areas, org_meta["area_meta"],
+                         prefix="fb")
     except Exception as _e:
         print(f"  回灌跳过（{_e}）")
         _fb_applied = []
@@ -5389,6 +5581,11 @@ def main():
          _res_cancelled, _res_cancelled_faces) = \
             _gen.infer_sprint_residential(
                 areas, org_meta["area_meta"], buildings, _road_lines)
+        # 治理 G1：配对返回后携带校验＋新对象补标
+        _gov.validate_carried(areas, org_meta["area_meta"],
+                              "infer_sprint_residential 返回")
+        _gov.stamp_pairs(areas, org_meta["area_meta"],
+                         prefix="rs")
         _res_ctx += _res_cancelled_faces
         if _res_faces:
             print(f"  综合：建筑密度推定住宅地 {len(_res_faces)} 片"
@@ -5399,8 +5596,18 @@ def main():
         # OSM 直标住宅面同规（Lijian 2026-11-16）：内部有公共
         # 路穿行的整片不画禁入紫，按地面实况绘制（建筑、道路
         # 与其余地物照常上图）；无穿行证据的直标面照旧涂紫。
+        # 治理 G1（v6.56）：本块及紧随的公园否决/紫碎片两块
+        # 旧代码只重建 areas、不动 area_meta——其后
+        # grade_canopy_faces/osm_veg_records 按 zip 消费，
+        # 被删面之后的所有证据整体错位（平行契约活事故）。
+        # 修复：三块重建时同步 area_meta。env
+        # ORIMAP_GOV_META_SYNC=0 恢复旧口径，仅供 v6.55
+        # 行为保持回放（回放时校验相应放行并公告）。
+        _META_SYNC = os.environ.get(
+            "ORIMAP_GOV_META_SYNC", "1") != "0"
         _kept_areas, _osm_cancelled = [], 0
-        for _k, _p in areas:
+        _kept_meta = []
+        for (_k, _p), _m in zip(areas, org_meta["area_meta"]):
             if _k == "residential" and _road_lines and \
                     _gen.through_crossing_len(_p, _road_lines) \
                     >= 15.0:
@@ -5408,8 +5615,11 @@ def main():
                 _res_ctx.append(_p)
                 continue
             _kept_areas.append((_k, _p))
+            _kept_meta.append(dict(_m) if isinstance(_m, dict) else _m)
         if _osm_cancelled:
             areas = _kept_areas
+            if _META_SYNC:
+                org_meta["area_meta"] = _kept_meta
             print(f"  综合：OSM 直标住宅面 {_osm_cancelled} 片内部"
                   "有公共路穿行，取消禁入紫（Lijian 穿行规则）")
         # 公园语义否决（v6.39 §六）：推断紫面与 leisure=park
@@ -5437,8 +5647,15 @@ def main():
                              if id(_sp) in _veto_ids]
                 _res_faces = [_sp for _sp in _res_faces
                               if id(_sp) not in _veto_ids]
-                areas = [(_k, _p) for _k, _p in areas
-                         if id(_p) not in _veto_ids]
+                _pairs_v = [((_k, _p), _m)
+                            for (_k, _p), _m
+                            in zip(areas,
+                                   org_meta["area_meta"])
+                            if id(_p) not in _veto_ids]
+                areas = [_kp for _kp, _m in _pairs_v]
+                if _META_SYNC:
+                    org_meta["area_meta"] = \
+                        [_m for _kp, _m in _pairs_v]
                 print(f"  综合：公园语义否决推断紫 "
                       f"{len(_veto_ids)} 片（质心在公园内或与"
                       "公园交集 ≥50%，取消涂紫，v6.39）")
@@ -5457,7 +5674,9 @@ def main():
                 _frame_poly = _fbox(-half_w, -half_h,
                                     half_w, half_h)
                 _kept2, _frag_n, _frag_a = [], 0, 0.0
-                for _k, _p in areas:
+                _kept2_meta = []
+                for (_k, _p), _m in zip(
+                        areas, org_meta["area_meta"]):
                     if _k == "residential":
                         try:
                             _clip_a = _p.intersection(
@@ -5471,8 +5690,11 @@ def main():
                             _res_ctx.append(_p)
                             continue
                     _kept2.append((_k, _p))
+                    _kept2_meta.append(dict(_m) if isinstance(_m, dict) else _m)
                 if _frag_n:
                     areas = _kept2
+                    if _META_SYNC:
+                        org_meta["area_meta"] = _kept2_meta
                     _res_faces = [_sp for _sp in _res_faces
                                   if id(_sp) in
                                   {id(_p) for _k, _p in areas
@@ -5513,6 +5735,28 @@ def main():
     # 林地图式建成区画法（底色+主路、抑制逐栋）、为渲染后的
     # 核勘清单与地图质检准备带证据的植被记录。
     import generalisation as _gen
+    # 治理 G1：只读消费（按平行契约读证据）前携带校验。
+    # 回放模式（META_SYNC=0）下住宅取消三块保持旧口径、
+    # 平行契约已知失同步，校验放行并公告（仅回放可用）。
+    if os.environ.get("ORIMAP_GOV_META_SYNC", "1") != "0":
+        if style == "forest":
+            # forest 口径：前缀契约（见 forest_builtup 处注）
+            _cov_m = _gov.validate_prefix(
+                areas, org_meta["area_meta"],
+                "grade_canopy_faces 消费前")
+            _gov.PROCS.set(
+                "area_meta_coverage",
+                "degraded" if _cov_m < 1.0 else "changed",
+                f"area_meta 覆盖 {len(org_meta['area_meta'])}/"
+                f"{len(areas)} 面（forest 前缀口径：前缀后派生"
+                f"面无证据记录，zip 消费方按前缀读）")
+        else:
+            _gov.validate_carried(areas, org_meta["area_meta"],
+                                  "grade_canopy_faces 消费前")
+    else:
+        print("  治理：⚠ 回放模式 META_SYNC=0——住宅取消块"
+              "保持 v6.55 旧口径（areas/area_meta 失同步为"
+              "已知旧行为），消费前校验放行")
     canopy_records = _gen.grade_canopy_faces(
         canopy, areas, org_meta["area_meta"],
         [cs for _h, cs in roads]) if canopy else []
@@ -5588,6 +5832,14 @@ def main():
                    if "降为 408" in r["evidence"])
         print(f"  综合定级：林冠面 {len(canopy_records)} 个，"
               f"410 定级 {_n410} 个，410 候选缺佐证降级 {_ndn} 个")
+    if os.environ.get("ORIMAP_GOV_META_SYNC", "1") != "0":
+        if style == "forest":
+            _gov.validate_prefix(areas,
+                                 org_meta["area_meta"],
+                                 "osm_veg_records 消费前")
+        else:
+            _gov.validate_carried(areas, org_meta["area_meta"],
+                                  "osm_veg_records 消费前")
     osm_veg_records = _gen.osm_veg_records(areas,
                                            org_meta["area_meta"])
     # 植被知识库裁决（v6.37，Workstream B）：按 SCHEMA 查
@@ -5635,6 +5887,9 @@ def main():
                             f"{_veg_stats['ignition_rate']:.0%}"
                             f"（点火 {_veg_stats.get('ignition', 0)}"
                             f"/{_veg_stats['stands']} 面）")
+            _gov.PROCS.set(
+                "vegetation_db", "changed",
+                f"裁决 {_veg_stats['stands']} 面")
             print(f"  综合：植被库裁决 {_veg_stats['stands']} 面"
                   f"{_ign_txt}"
                   f"——先验一致 {_veg_stats['settled']}（同源"
@@ -5650,9 +5905,14 @@ def main():
         else:
             print("  综合：植被库不可用（vegetation.db 未找到），"
                   "林冠面按旧口径全量立项")
+            _gov.PROCS.set(
+                "vegetation_db", "degraded",
+                "vegetation.db 未找到（可选依赖缺席，已公告），"
+                "林冠面按旧口径全量立项")
     except Exception as _e:
         print(f"  综合：植被库裁决跳过（{_e}），林冠面按旧口径"
               f"全量立项")
+        _gov.PROCS.set("vegetation_db", "failed", str(_e))
     # 冠层面矢量综合（v6.40）：栅格阶梯边 → 保形平滑曲线
     # （抽稀去阶梯＋轻平滑，漂移 ≤0.3 mm 纸面、面积 ≤3%）。
     if canopy_records:
@@ -5746,6 +6006,58 @@ def main():
         try:
             import lidar_lowband as _lbm
             _lb_grid, _lb_err = _lbm.load_grid(proj, half_w, half_h)
+            # 治理 G3：低带数据缺席必须可见。随包边车锚点覆盖
+            # 本图框（<1000 m）而格未加载＝必需依赖损坏（v6.42
+            # –v6.51 静默降级事故类），响亮失败；无锚点覆盖＝
+            # 数据缺席降级，公告＋登记，不静默。
+            if _lb_grid is not None:
+                _gov.PROCS.set(
+                    "lidar_lowband", "changed",
+                    "低带格已加载，参与定级/簇化")
+            else:
+                _anchor_hit = None
+                try:
+                    import json as _json_lb
+                    for _base_lb in (
+                            Path(__file__).resolve().parent,
+                            Path.cwd()):
+                        _dd_lb = _base_lb / "lidar_data"
+                        if not _dd_lb.is_dir():
+                            continue
+                        for _sj in sorted(
+                                _dd_lb.glob("*.npz.json")):
+                            _meta_lb = _json_lb.loads(
+                                _sj.read_text(
+                                    encoding="utf-8"))
+                            _d_lb = math.hypot(
+                                (_meta_lb["lon0"] - proj.lon0)
+                                * proj.kx,
+                                (_meta_lb["lat0"] - proj.lat0)
+                                * proj.ky)
+                            if _d_lb < 1000.0:
+                                _anchor_hit = (
+                                    _sj.name, _d_lb,
+                                    _sj.with_suffix(
+                                        "").exists())
+                                break
+                        if _anchor_hit:
+                            break
+                except Exception:
+                    _anchor_hit = None
+                if _anchor_hit:
+                    raise SystemExit(
+                        f"  综合：⚠⚠ 低带必需依赖损坏：随包边车 "
+                        f"{_anchor_hit[0]} 锚点距帧心 "
+                        f"{_anchor_hit[1]:.0f} m（覆盖本图框），"
+                        f"但预计算格未加载（{_lb_err}）——"
+                        f"拒绝静默降级出图（治理 G3）")
+                _gov.PROCS.set(
+                    "lidar_lowband", "degraded",
+                    f"本图框无低带锚点覆盖：{_lb_err}；定级按"
+                    f"无低带口径（数据缺席，已公告）")
+                print(f"  综合：⚠ 低带数据缺席（本图框无覆盖）："
+                      f"{_lb_err}——定级按无低带口径，此为数据"
+                      f"缺席而非「无对象」（治理 G3）")
             if _lb_grid is not None:
                 _lb_stats, _lb_cands = _lbm.apply_lowband(
                     canopy_records, _lb_grid)
@@ -5774,7 +6086,14 @@ def main():
                             unary_union as _uu_cv
                         _foot_u = _uu_cv(_cv_foot)
                         _new_areas, _n_mask = [], 0
-                        for _k, _p in areas:
+                        _new_metas = []
+                        _sync_cv = (os.environ.get(
+                            "ORIMAP_GOV_META_SYNC", "1") != "0")
+                        for _ci, (_k, _p) in enumerate(areas):
+                            _m = (org_meta["area_meta"][_ci]
+                                  if _ci < len(
+                                      org_meta["area_meta"])
+                                  else None)
                             if _k in ("forest", "veg_slow",
                                       "veg_walk", "veg_fight") \
                                     and _p.intersects(_foot_u):
@@ -5783,9 +6102,20 @@ def main():
                                         _p.difference(_foot_u)):
                                     if _q.area >= 25.0:
                                         _new_areas.append((_k, _q))
+                                        _new_metas.append(
+                                            dict(_m) if isinstance(
+                                                _m, dict) else _m)
                             else:
                                 _new_areas.append((_k, _p))
+                                _new_metas.append(_m)
                         areas = _new_areas
+                        if _sync_cv:
+                            # 治理 G1：挖除同步携带 meta 并
+                            # restamp（切形保 _fid、刷新 _fp）
+                            org_meta["area_meta"] = _new_metas
+                            _gov.stamp_pairs(
+                                areas, org_meta["area_meta"],
+                                prefix="cv")
                         print(f"  综合：旧植被面足迹挖除 "
                               f"{_n_mask} 面（簇间露底图）")
                     except Exception as _e:
@@ -7627,6 +7957,19 @@ def main():
         (areas, org_meta["area_meta"], buildings, feature_pts,
          derived_builtup, _drawn_in) = _gen.forest_builtup(
             areas, org_meta["area_meta"], buildings, feature_pts)
+        # 治理 G1：forest 口径下 area_meta 只覆盖 organise
+        # 源面前缀（其后派生面无 meta）——按前缀契约校验
+        # （错位照样定位报错），新对象补标。回放模式下低带
+        # 挖除块保持旧口径（meta 漂移由下游几何重配守卫
+        # 兜底，与 v6.55 一致），校验放行并公告。
+        if os.environ.get("ORIMAP_GOV_META_SYNC", "1") != "0":
+            _gov.validate_prefix(areas, org_meta["area_meta"],
+                                 "forest_builtup 返回")
+        else:
+            print("  治理：⚠ 回放模式 META_SYNC=0——forest "
+                  "前缀校验放行（旧口径 meta 漂移已知）")
+        _gov.stamp_pairs(areas, org_meta["area_meta"],
+                         prefix="rs")
         if _drawn_in:
             print(f"  综合：林地建成区内建筑 {_drawn_in} 栋逐栋"
                   "绘制（Lijian 2026-11-16 定：林地框住宅逐栋画）")
@@ -9917,6 +10260,27 @@ def main():
     try:
         # v6.28：掩膜并集先净化（假海面曾让海岸图幅等高线全灭）
         _wu = _water_union_sanitised(areas, 4 * half_w * half_h)
+        # 治理 G3：break_half_m 缺键曾让本工序静默停摆数轮
+        # （KeyError 被外层 except 吞成普通回退）。先显式
+        # 预检：缺键＝missing-dep 公告＋登记，与真失败分开。
+        if _gov.sabotage_mode() == "drop_break_key" \
+                and road_plans:
+            road_plans[0].pop("break_half_m", None)
+            print("  [治理自检] 已人为删除 road_plans[0] 的 "
+                  "break_half_m 键（drop_break_key）")
+        _miss_bh = [(_hw, _pl) for (_hw, _cs), _pl
+                    in zip(roads, road_plans)
+                    if "break_half_m" not in _pl]
+        if _miss_bh:
+            _gov.PROCS.set(
+                "contour_generalisation", "missing-dep",
+                f"{len(_miss_bh)} 条道路计划缺 break_half_m 键"
+                f"（首例 {_miss_bh[0][0]}）——配置缺项，工序"
+                f"无法运行（治理 G3）")
+            print(f"  综合：⚠ 等高线综合配置缺项："
+                  f"{len(_miss_bh)} 条道路计划缺 break_half_m "
+                  f"键（首例 {_miss_bh[0][0]}）——此为配置缺席，"
+                  f"不是「无等高线可综合」（治理 G3）")
         _break_lines = []
         for (_hw, _cs), _plan in zip(roads, road_plans):
             # 断线半宽由绘制计划给出口径（成带符号 = 路面
@@ -9927,6 +10291,10 @@ def main():
             elev, args.interval, scale, _break_lines, _wu,
             min_loop_area=180.0 if style == "sprint" else None)
         _cst = contour_pack["stats"]
+        _gov.PROCS.set(
+            "contour_generalisation", "changed",
+            f"等高线 {_cst['lines_before']}→"
+            f"{_cst['lines_after']} 条")
         print(f"  综合：等高线 {_cst['lines_before']} 条 → "
               f"{_cst['lines_after']} 条，总长 "
               f"{_cst['length_before_m']} → "
@@ -9989,6 +10357,16 @@ def main():
     except Exception as e:
         contour_pack = None
         print(f"  综合：等高线综合失败、回退原始绘制（{e}）")
+        if "contour_generalisation" not in _gov.PROCS.states:
+            _gov.PROCS.set("contour_generalisation", "failed",
+                           str(e))
+        else:
+            _gov.PROCS.set(
+                "contour_generalisation",
+                _gov.PROCS.states["contour_generalisation"]
+                ["state"],
+                _gov.PROCS.states["contour_generalisation"]
+                ["detail"] + f"；随后回退原始绘制（{e}）")
 
     print("生成路线…")
     mode_label = ""
@@ -11058,6 +11436,7 @@ def main():
     # 3,000 m² 以下、天然豁免（路墙成带是裁决口径）。
     try:
         _r112_stage_dump("pre_split", areas, canopy_draw)
+        _gov.TRACE.snapshot("pre_split", areas, canopy_draw)
         if "_share_sv" in dir() and _share_sv is not None \
                 and not _wild:
             if "_fx0" not in dir() and "_lbv_field" in dir():
@@ -11310,6 +11689,7 @@ def main():
     except Exception as _vde:
         print(f"  综合：裁决点覆盖跳过（{_vde}）")
     _r112_stage_dump("post_verdict", areas, canopy_draw)
+    _gov.TRACE.snapshot("post_verdict", areas, canopy_draw)
     # 铺装面植被碎片清除（r92，Lijian「山顶广场太
     # 乱」）：大铺装平面（≥2,500 m²）上的小植被面
     # （<600 m² 且 ≥70% 压在铺装上）是 fringe/升面
@@ -11600,6 +11980,16 @@ def main():
                 (-246.0, 46.0): "veg_slow",
                 (-263.0, -85.0): "forest",
                 (-149.0, -145.0): "veg_walk"})
+        _gov.PROCS.set(
+            "unify_green_belts",
+            "changed" if (_belt_st.get("belts")
+                          or _belt_st.get("clusters"))
+            else "nochange",
+            f"认定带 {_belt_st.get('belts', 0)} 条、吞入碎片 "
+            f"{_belt_st.get('faces_in', 0)} 面、连接门逐条判定"
+            f"（接受 {_belt_st.get('gate_accept', 0)}／比率拒 "
+            f"{_belt_st.get('gate_reject', 0)}／硬面否决 "
+            f"{_belt_st.get('gate_veto', 0)}）")
         if _belt_st.get("belts") or _belt_st.get("clusters"):
             print(f"  综合：绿化带整带认定 "
                   f"{_belt_st['belts']} 条（景观带橄榄 "
@@ -11762,6 +12152,13 @@ def main():
             gate_slope_fn=_face_slope
             if "_face_slope" in dir()
             and _slope_arr is not None else None)
+        _gov.PROCS.set(
+            "unify_bed_clusters",
+            "changed" if _clu_st.get("clusters")
+            else "nochange",
+            f"床簇 {_clu_st.get('clusters', 0)} 簇、成员 "
+            f"{_clu_st.get('faces_in', 0)} 面、改色 "
+            f"{_clu_st.get('recoloured', 0)} 面")
         if _clu_st.get("clusters"):
             print(f"  综合：床带簇统合 "
                   f"{_clu_st['clusters']} 簇（橄榄 "
@@ -12285,6 +12682,7 @@ def main():
                                (-312.0, 138.0)])
             _r112_watch(areas, "地面判读前")
             _r112_stage_dump("pre_pg", areas, canopy_draw)
+            _gov.TRACE.snapshot("pre_pg", areas, canopy_draw)
             areas, _pg_st = _gen.park_open_ground(
                 areas, _gm103, protect_u=_prot_g,
                 exempt_u=_ident_g, to_park=True,
@@ -12311,6 +12709,7 @@ def main():
                           f"{_dy:+.0f}) {_dk} {_da} m² "
                           f"D={_dd} S={_ds}")
             _r112_stage_dump("post_pg", areas, canopy_draw)
+            _gov.TRACE.snapshot("post_pg", areas, canopy_draw)
             _fw_n = _pg_st.get("fwd_kept", 0) \
                 + _pg_st2.get("fwd_kept", 0)
             if _fw_n:
@@ -12863,8 +13262,20 @@ def main():
                               f"{_ex[2]}→{_ex[3]} "
                               f"{_ex[4]} m² lm={_ex[5]} "
                               f"gnd={_ex[6]}/m²")
+                _gov.PROCS.set(
+                    "deep_grade_evidence_gate",
+                    "degraded" if (_ev_st.get("no_mid")
+                                   or _ev_st2.get("no_mid"))
+                    else ("changed" if _ev_n else "nochange"),
+                    f"封顶 {_ev_n} 面"
+                    + ("；点云格无中带数组，深级未经低+中带复核"
+                       "（如实声明）"
+                       if (_ev_st.get("no_mid")
+                           or _ev_st2.get("no_mid")) else ""))
         except Exception as _eve:
             print(f"  综合：深级证据门跳过（{_eve}）")
+            _gov.PROCS.set("deep_grade_evidence_gate",
+                           "failed", str(_eve))
 
     # 带缘林片并入（r114-B）：带域贴边 forest 缘条并入带
     # 体，消除带南缘白色齿列（作用域/判据见
@@ -12924,6 +13335,7 @@ def main():
     # （与 r105 钩子同纪律）。
     import texture_r107 as _tex107
     _r112_stage_dump("pre_tex", areas, canopy_draw)
+    _gov.TRACE.snapshot("pre_tex", areas, canopy_draw)
     if os.environ.get("ORIMAP_R112_DUMP"):
         try:
             import pickle as _pk112d
@@ -12960,6 +13372,8 @@ def main():
                     if org_meta else None),
         golf_u=(org_meta.get("golf_u")
                 if org_meta else None))
+    _gov.PROCS.set("texture_r107", "changed",
+                   f"质地通道统计 {len(_tex_st or {})} 项")
     # r114-A 硬面优先：植被判级面不压盖已观测硬表面
     # （铺装/水面/建筑）——观测几何优先于推断几何（模型库
     # 总纲「保护关系」/C-05）。env ORIMAP_R114A_HARDCUT=0 关。
@@ -12971,6 +13385,7 @@ def main():
                         and p is not None and not p.is_empty]
             _hard_ps += [b for b in buildings
                          if b is not None and not b.is_empty]
+            _hc_n = 0
             if _hard_ps:
                 _hard_u = _uu_hc(_hard_ps)
                 areas, _hc_st = _gen.hard_surface_veg_cut(
@@ -12989,9 +13404,19 @@ def main():
                         print(f"    [hardcut] ({_hx[0]:+d},"
                               f"{_hx[1]:+d}) {_hx[2]} {_hx[3]}"
                               f" m² 交叠 {_hx[4]}")
+                _gov.PROCS.set(
+                    "hard_surface_veg_cut",
+                    "changed" if _hc_n else "nochange",
+                    f"切割 {_hc_n} 面")
         except Exception as _hce:
             print(f"  综合：硬面优先切割跳过（{_hce}）")
+            _gov.PROCS.set("hard_surface_veg_cut", "failed",
+                           str(_hce))
+    else:
+        _gov.PROCS.set("hard_surface_veg_cut", "off",
+                       "env ORIMAP_R114A_HARDCUT=0")
     _r112_stage_dump("post_tex", areas, canopy_draw)
+    _gov.TRACE.snapshot("post_tex", areas, canopy_draw)
     if os.environ.get("ORIMAP_TEX_DUMP"):
         try:
             import json as _json_td
@@ -13001,85 +13426,47 @@ def main():
         except Exception:
             pass
 
-    # 护栏①路廊末端防御（r117）：全部身份/定级工序
-    # 之后、绘图之前，植被判级面与身份地面让出车行
-    # 路廊（铺装面 ∪ 车行道按记录半宽＝成图实绘带
-    # 宽）。放在末端是为防任何单一身份工序腾空后被
-    # 后续工序再占（带域内扣除实证：床簇反手占领路
-    # 廊条）；步行线不入（线符号压面属正常制图）。
+    # 护栏①路廊末端防御（r117；v6.56 治理 G2 化＋紫床
+    # 修复）：全部身份/定级工序之后、绘图之前，植被判级
+    # 面与身份地面让出车行路廊。工序声明、变更记录与
+    # 回归断言见 _road_corridor_defence 函数头注。掩膜
+    # 默认仅车行路廊缓冲（road）；env
+    # ORIMAP_R117_ROADCUT_MASK=legacy 复现 r117–r119 旧
+    # 口径（铺装并集∪路廊）供行为保持回放。
     # env ORIMAP_R117_ROADCUT=0 关。
     if os.environ.get("ORIMAP_R117_ROADCUT", "1") != "0":
         try:
-            from shapely.geometry import \
-                LineString as _LS117
-            from shapely.ops import \
-                unary_union as _uu117
-            _rcut_ps = [p for k, p in areas if k == "paved"]
-            for _pl in road_plans or []:
-                if _pl.get("hw") in (
-                        "footway", "path", "steps",
-                        "cycleway", "bridleway",
-                        "pedestrian", "corridor"):
-                    continue
-                _hw117b = max((_pl.get("width_m") or 7.0)
-                              / 2.0, 0.7)
-                for _pc in _pl.get("pieces") or []:
-                    if len(_pc) >= 2:
-                        _rcut_ps.append(
-                            _LS117(_pc).buffer(_hw117b))
-            if _rcut_ps:
-                _rcut_u = _uu117(_rcut_ps)
-                _CUT_K = ("veg_slow", "veg_walk",
-                          "veg_fight", "under_slow",
-                          "under_fight", "park", "garden",
-                          "flowerbed", "bed_lav",
-                          "bed_purple", "bed_purple_base",
-                          "island")
-                _rcut_tot = 0.0
-                _rcut_n = 0
-                _new_areas = []
-                for _k, _p in areas:
-                    if _p is None or _p.is_empty \
-                            or _k not in _CUT_K:
-                        _new_areas.append((_k, _p))
-                        continue
-                    try:
-                        _d = _p.difference(_rcut_u)
-                    except Exception:
-                        _new_areas.append((_k, _p))
-                        continue
-                    _lost = _p.area - _d.area
-                    if _lost >= 1.0:
-                        _rcut_tot += _lost
-                        _rcut_n += 1
-                    for _q in (_gen._polygonal_parts(_d)
-                               if not _d.is_empty else []):
-                        if _q.area >= 5.0:
-                            _new_areas.append((_k, _q))
-                areas = _new_areas
-                _new_can = []
-                for _k, _p in canopy_draw:
-                    if _p is None or _p.is_empty \
-                            or _k not in _CUT_K:
-                        _new_can.append((_k, _p))
-                        continue
-                    try:
-                        _d = _p.difference(_rcut_u)
-                    except Exception:
-                        _new_can.append((_k, _p))
-                        continue
-                    for _q in (_gen._polygonal_parts(_d)
-                               if not _d.is_empty else []):
-                        if _q.area >= 5.0:
-                            _new_can.append((_k, _q))
-                canopy_draw = _new_can
-                if _rcut_n:
-                    print(f"  综合：护栏①路廊末端防御 "
-                          f"{_rcut_n} 面让出车行路廊 "
-                          f"{_rcut_tot:.0f} m²（身份工序"
-                          f"之后、绘图之前，r117）")
+            areas, canopy_draw, _rc_st = \
+                _road_corridor_defence(areas, canopy_draw,
+                                       road_plans)
+            _gov.TRACE.snapshot("post_roadcut", areas,
+                                canopy_draw)
+            if _rc_st["n"]:
+                print(f"  综合：护栏①路廊末端防御 "
+                      f"{_rc_st['n']} 面让出车行路廊 "
+                      f"{_rc_st['total']:.0f} m²（身份工序"
+                      f"之后、绘图之前，掩膜="
+                      f"{_rc_st['mask_mode']}，r117/v6.56）")
+            for _alm in _rc_st["assert_alarms"]:
+                print(f"  综合：⚠ 路廊防御回归断言：{_alm}"
+                      f"——身份地面损失未被路廊解释（治理 "
+                      f"G2）")
+            _gov.PROCS.set(
+                "road_corridor_defence",
+                "changed" if _rc_st["n"] else "nochange",
+                f"掩膜={_rc_st['mask_mode']}；切 {_rc_st['n']}"
+                f" 面 {_rc_st['total']:.0f} m²（冠层另 "
+                f"{_rc_st['canopy_n']} 面 "
+                f"{_rc_st['canopy_total']:.0f} m²）；身份地面"
+                f"损失 {_rc_st['identity_lost']:.0f} m²；变更"
+                f"记录已入 governance-changes.json")
         except Exception as _rce:
             print(f"  综合：⚠ 路廊末端防御跳过（{_rce}）")
+            _gov.PROCS.set("road_corridor_defence", "failed",
+                           str(_rce))
+    else:
+        _gov.PROCS.set("road_corridor_defence", "off",
+                       "env ORIMAP_R117_ROADCUT=0")
 
     if os.environ.get("ORIMAP_DEBUG_FACES"):
         try:
@@ -13911,6 +14298,45 @@ def main():
               "总计数，不逐项）")
     except Exception as _e:
         print(f"  要素出路台账跳过（{_e}）")
+    # 治理 G3/G4 导出：阶段追溯＋变更记录＋工序状态随图
+    # 落盘（governance-trace.json / governance-changes
+    # .json 与地图同目录）；未登记的关键工序标 not-run，
+    # 与「运行了但无变化」严格区分。
+    try:
+        _gov.TRACE.snapshot("export", areas, canopy_draw)
+        for _kp in ("lidar_lowband", "vegetation_db",
+                    "contour_generalisation",
+                    "unify_green_belts", "unify_bed_clusters",
+                    "deep_grade_evidence_gate", "texture_r107",
+                    "hard_surface_veg_cut",
+                    "road_corridor_defence"):
+            if _kp not in _gov.PROCS.states:
+                _gov.PROCS.set(_kp, "not-run",
+                               "本轮未执行到该工序")
+        for _ln in _gov.PROCS.summary_lines():
+            print(_ln)
+        _all_changes = list(_gov.CHANGES.records) \
+            + list(_gov.TRACE.derived)
+        (out_dir / "governance-changes.json").write_text(
+            json.dumps({"n": len(_all_changes),
+                        "explicit": len(_gov.CHANGES.records),
+                        "derived": len(_gov.TRACE.derived),
+                        "records": _all_changes},
+                       ensure_ascii=False, indent=1),
+            encoding="utf-8")
+        (out_dir / "governance-trace.json").write_text(
+            json.dumps({"stages": _gov.TRACE.summary(),
+                        "procs": _gov.PROCS.states},
+                       ensure_ascii=False, indent=1),
+            encoding="utf-8")
+        print(f"  治理：阶段追溯 {len(_gov.TRACE.snaps)} 个"
+              f"快照、变更记录 {len(_all_changes)} 条"
+              f"（显式 {len(_gov.CHANGES.records)}＋派生 "
+              f"{len(_gov.TRACE.derived)}）已写入 "
+              f"governance-trace.json / "
+              f"governance-changes.json")
+    except Exception as _ge:
+        print(f"  治理导出跳过（{_ge}）")
     print(f"完成：{base}.png / .pdf / -controls.txt")
 
 
