@@ -1,0 +1,30 @@
+{
+ "method": "isolated crowns, disc inside LAS window, uniform near ring, darkest near band + far-band recovery + open corridor; lot window excluded",
+ "n_crowns": 2,
+ "azimuth_deg_from_north": 14.999999999999998,
+ "azimuth_unit_vec": [
+  0.25881904510252074,
+  0.9659258262890683
+ ],
+ "k_len_per_height": 0.5366464407794056,
+ "per_crown": [
+  {
+   "E": -199.0,
+   "N": -164.5,
+   "top_h": 15.2,
+   "az": 10.0,
+   "contrast": 0.6197853327577078,
+   "L": 7.559537945889915,
+   "k": 0.49733802275591543
+  },
+  {
+   "E": -192.0,
+   "N": -152.0,
+   "top_h": 12.7,
+   "az": 20.0,
+   "contrast": 0.40736107694384827,
+   "L": 7.3146267067967745,
+   "k": 0.5759548588028957
+  }
+ ]
+}

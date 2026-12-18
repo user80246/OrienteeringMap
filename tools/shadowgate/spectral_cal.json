@@ -1,0 +1,21 @@
+{
+ "rho_range": [
+  0.5496679543279483,
+  0.95
+ ],
+ "gcorr_min": 0.3,
+ "dexg_max": 10.0,
+ "real_n": 40,
+ "shadow_n": 25,
+ "real_med": [
+  0.8328732828686054,
+  0.02124772769218499,
+  7.4934220447627276
+ ],
+ "shadow_med": [
+  0.8853377079914094,
+  0.034030071097111224,
+  5.206873089662508
+ ],
+ "note": "graded: shadow_positive needs dimming+gcorr; dimming_consistent alone is weak evidence"
+}

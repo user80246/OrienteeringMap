@@ -1,0 +1,15 @@
+# v6.57 发布验收实测（2026-12-03）：库版本直接决定几何结果。
+# shapely 2.0.x（GEOS 3.11）在 QE 标准帧上出现阈值翻转、判级
+# 格漂移与组织阶段病理卡顿；shapely 2.2（GEOS 3.13）与生产代
+# 逐行一致。numpy 2.x 为生产代验证组合。故设下限，勿降级。
+matplotlib
+shapely>=2.2
+requests
+numpy>=2
+pyproj
+rasterio
+scipy
+laspy
+# v6.64 补：grading_chain.py 依赖 skimage.measure（v6.57/v6.63 两包
+# requirements 皆缺，Claude 补遗点明；验收环境 venv 实测 0.26.0）。
+scikit-image
