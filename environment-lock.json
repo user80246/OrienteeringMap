@@ -1,0 +1,411 @@
+{
+  "schema": "orienteering-map/environment-lock/v1",
+  "generated_at_utc": "2026-12-04T17:10:39Z",
+  "generated_from": "production venv (actual installed environment)",
+  "venv_python": "/home/hatch/workspace/tools/orienteering-venv/bin/python",
+  "pip_version": "pip 24.0 from /home/hatch/workspace/tools/orienteering-venv/lib/python3.12/site-packages/pip (python 3.12)",
+  "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+  "machine": "x86_64",
+  "system": "Linux",
+  "runtime_versions": {
+    "python": "3.12.3",
+    "python_full": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "shapely": "2.2.0",
+    "geos": "3.14.1",
+    "numpy": "2.5.4",
+    "gdal": "3.12.2",
+    "gdal_source": "rasterio.__gdal_version__ (bundled GDAL used by engine)",
+    "rasterio": "1.5.2",
+    "gdal_osgeo_bindings": null,
+    "proj": "9.8.1",
+    "pyproj": "3.8.0"
+  },
+  "runtime_versions_na": {
+    "gdal_osgeo_bindings": "n/a - osgeo (GDAL python bindings) not installed in this venv; engine reads GDAL through rasterio, whose bundled GDAL version is recorded as runtime_versions.gdal"
+  },
+  "packages_pip_freeze_exact": [
+    {
+      "name": "CairoSVG",
+      "version": "2.9.1"
+    },
+    {
+      "name": "ImageIO",
+      "version": "2.38.2"
+    },
+    {
+      "name": "PyYAML",
+      "version": "6.0.3"
+    },
+    {
+      "name": "affine",
+      "version": "3.0.1"
+    },
+    {
+      "name": "aiohappyeyeballs",
+      "version": "2.7.1"
+    },
+    {
+      "name": "aiohttp",
+      "version": "3.14.5"
+    },
+    {
+      "name": "aiosignal",
+      "version": "1.4.0"
+    },
+    {
+      "name": "attrs",
+      "version": "26.1.0"
+    },
+    {
+      "name": "cairocffi",
+      "version": "1.7.1"
+    },
+    {
+      "name": "certifi",
+      "version": "2026.10.23"
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.1"
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.5.2"
+    },
+    {
+      "name": "click",
+      "version": "8.5.1"
+    },
+    {
+      "name": "cloudpickle",
+      "version": "3.1.2"
+    },
+    {
+      "name": "contourpy",
+      "version": "1.4.0"
+    },
+    {
+      "name": "cryptography",
+      "version": "50.0.2"
+    },
+    {
+      "name": "cssselect2",
+      "version": "0.10.1"
+    },
+    {
+      "name": "cycler",
+      "version": "0.12.1"
+    },
+    {
+      "name": "defusedxml",
+      "version": "0.7.1"
+    },
+    {
+      "name": "donfig",
+      "version": "0.8.1.post1"
+    },
+    {
+      "name": "flatbuffers",
+      "version": "25.12.19"
+    },
+    {
+      "name": "fonttools",
+      "version": "4.68.0"
+    },
+    {
+      "name": "frozenlist",
+      "version": "1.8.0"
+    },
+    {
+      "name": "fsspec",
+      "version": "2026.9.0"
+    },
+    {
+      "name": "geojson",
+      "version": "3.3.0"
+    },
+    {
+      "name": "geopandas",
+      "version": "1.2.0"
+    },
+    {
+      "name": "google-crc32c",
+      "version": "1.9.0"
+    },
+    {
+      "name": "greenlet",
+      "version": "3.5.6"
+    },
+    {
+      "name": "idna",
+      "version": "3.20"
+    },
+    {
+      "name": "joblib",
+      "version": "1.6.0"
+    },
+    {
+      "name": "kiwisolver",
+      "version": "1.5.1"
+    },
+    {
+      "name": "laspy",
+      "version": "2.7.0"
+    },
+    {
+      "name": "lazrs",
+      "version": "0.9.0"
+    },
+    {
+      "name": "lazy-loader",
+      "version": "0.6"
+    },
+    {
+      "name": "llvmlite",
+      "version": "0.50.0"
+    },
+    {
+      "name": "looseversion",
+      "version": "1.3.0"
+    },
+    {
+      "name": "matplotlib",
+      "version": "3.11.2"
+    },
+    {
+      "name": "msgspec",
+      "version": "0.22.0"
+    },
+    {
+      "name": "multidict",
+      "version": "7.2.1"
+    },
+    {
+      "name": "narwhals",
+      "version": "2.29.0"
+    },
+    {
+      "name": "networkx",
+      "version": "3.7"
+    },
+    {
+      "name": "numba",
+      "version": "0.68.1"
+    },
+    {
+      "name": "numcodecs",
+      "version": "0.17.1"
+    },
+    {
+      "name": "numpy",
+      "version": "2.5.4"
+    },
+    {
+      "name": "onnxruntime",
+      "version": "1.32.0"
+    },
+    {
+      "name": "opencc-python-reimplemented",
+      "version": "0.1.7"
+    },
+    {
+      "name": "packaging",
+      "version": "26.3"
+    },
+    {
+      "name": "pandas",
+      "version": "3.1.1"
+    },
+    {
+      "name": "piexif",
+      "version": "1.1.3"
+    },
+    {
+      "name": "pillow",
+      "version": "13.0.0"
+    },
+    {
+      "name": "playwright",
+      "version": "1.65.2"
+    },
+    {
+      "name": "propcache",
+      "version": "0.5.4"
+    },
+    {
+      "name": "protobuf",
+      "version": "7.36.2"
+    },
+    {
+      "name": "psutil",
+      "version": "7.2.2"
+    },
+    {
+      "name": "py-spy",
+      "version": "0.4.4"
+    },
+    {
+      "name": "pycparser",
+      "version": "3.12"
+    },
+    {
+      "name": "pymupdf4llm",
+      "version": "2.1"
+    },
+    {
+      "name": "pymupdf",
+      "version": "2.1"
+    },
+    {
+      "name": "pymupdf_layout",
+      "version": "2.1"
+    },
+    {
+      "name": "pyogrio",
+      "version": "0.13.0"
+    },
+    {
+      "name": "pyparsing",
+      "version": "3.3.3"
+    },
+    {
+      "name": "pypdf",
+      "version": "7.1.1"
+    },
+    {
+      "name": "pyproj",
+      "version": "3.8.0"
+    },
+    {
+      "name": "pysheds",
+      "version": "0.5"
+    },
+    {
+      "name": "python-dateutil",
+      "version": "4.0.0"
+    },
+    {
+      "name": "qrcode",
+      "version": "8.2"
+    },
+    {
+      "name": "rasterio",
+      "version": "1.5.2"
+    },
+    {
+      "name": "reportlab",
+      "version": "5.1.0"
+    },
+    {
+      "name": "requests",
+      "version": "2.34.2"
+    },
+    {
+      "name": "scikit-image",
+      "version": "0.26.0"
+    },
+    {
+      "name": "scikit-learn",
+      "version": "1.9.1"
+    },
+    {
+      "name": "scipy",
+      "version": "1.18.1"
+    },
+    {
+      "name": "shapely",
+      "version": "2.2.0"
+    },
+    {
+      "name": "tabulate",
+      "version": "0.10.0"
+    },
+    {
+      "name": "threadpoolctl",
+      "version": "3.8.0"
+    },
+    {
+      "name": "tifffile",
+      "version": "2026.11.16"
+    },
+    {
+      "name": "tinycss2",
+      "version": "1.5.1"
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0"
+    },
+    {
+      "name": "tzdata",
+      "version": "2026.6"
+    },
+    {
+      "name": "urllib3",
+      "version": "2.8.0"
+    },
+    {
+      "name": "webencodings",
+      "version": "0.6.1"
+    },
+    {
+      "name": "yarl",
+      "version": "1.25.1"
+    },
+    {
+      "name": "zarr",
+      "version": "3.4.2"
+    }
+  ],
+  "key_package_hashes": {
+    "shapely": {
+      "installed_files_sha256": "2ce6101c88f20cd196d67531e6b6cf85cf5b42a722dcd533886a3af16a54d287",
+      "files": 277,
+      "bytes": 9190757,
+      "version": "2.2.0"
+    },
+    "numpy": {
+      "installed_files_sha256": "0089e2b193e7bed66eb5fe45956fa41f2ad6911a1c9861b229f9ccbafe1850b4",
+      "files": 1336,
+      "bytes": 68425745,
+      "version": "2.5.4"
+    },
+    "rasterio": {
+      "installed_files_sha256": "241d2d105563bea59ff0b5e12fda6b9937b4fc687f526c5129773908ed5f89a3",
+      "files": 316,
+      "bytes": 122434813,
+      "version": "1.5.2"
+    },
+    "pyproj": {
+      "installed_files_sha256": "e7d6790fcf05b7051effe71d3d5e0aea8426daa52150525eb3dad9979211c431",
+      "files": 108,
+      "bytes": 35413161,
+      "version": "3.8.0"
+    },
+    "scipy": {
+      "installed_files_sha256": "d8394f7dafe39a2f45e9b53946fd0e50d9c6b1377fcf46754f21f3abc89d6ea6",
+      "files": 2422,
+      "bytes": 139094220,
+      "version": "1.18.1"
+    },
+    "matplotlib": {
+      "installed_files_sha256": "637d9cc905dfd78a80bdc9d1f8e8b9b077b9f3dd3b48b2f0bcac9052543ea60a",
+      "files": 892,
+      "bytes": 35496072,
+      "version": "3.11.2"
+    },
+    "laspy": {
+      "installed_files_sha256": "f2b1e9e991cd91b0b4214758a75184772868013bf2e02e91e95f2320dc46afcf",
+      "files": 87,
+      "bytes": 729531,
+      "version": "2.7.0"
+    },
+    "requests": {
+      "installed_files_sha256": "7f7ba187cdd6ac16beb4bdd6c90d73970c15dac1a55c2a49e3b0e0cbe2d10a6f",
+      "files": 47,
+      "bytes": 478804,
+      "version": "2.34.2"
+    }
+  },
+  "hash_basis": "pip freeze --require-hashes is not feasible for this environment: it was not installed from a hashed requirements file and no per-artifact hashes are recorded locally (pip 24.0 would need index access to resolve them). Instead, each key package carries installed_files_sha256: SHA-256 over the sorted list of 'relative-path<TAB>per-file-SHA-256' for every file the distribution installed (importlib.metadata dist.files), computed in the production venv at generation time. This fingerprints the actually-installed files, not the upstream wheel; the upstream wheel hash is n/a (not recorded at install time)."
+}

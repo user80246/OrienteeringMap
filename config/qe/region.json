@@ -1,0 +1,21 @@
+{
+  "region_id": "qe",
+  "name": "Queen Elizabeth Park, Vancouver",
+  "anchor": {
+    "lat": 49.24211,
+    "lon": -123.1124
+  },
+  "bbox": {
+    "lat_min": 49.23611,
+    "lat_max": 49.24811,
+    "lon_min": -123.1214,
+    "lon_max": -123.1034
+  },
+  "defaults": {
+    "ORIMAP_HRDEM_BASELINE": "datasets/hrdem-baseline-qe/manifest.json",
+    "ORIMAP_OSM_SNAPSHOT": "config/qe/frozen-osm-r7.json",
+    "ORIMAP_STAGE_H_SCOPE": "win",
+    "ORIMAP_ROAD_TIER_CONFIG": "config/qe/road-tier.json"
+  },
+  "note": "QE 钉扎配置：HRDEM 基线 qe-hrdem-baseline-v1 锁定重放、OSM 冻结快照 r7、阶段 H 窗口。图心落入 bbox 且 env 未显式设置时由引擎自动套用；显式将 env 设为空字符串可绕过（如改走实时 OSM / 实时 HRDEM）。阶段 H 作用域 v6.64 由 full 改 win（Lijian 2026-12-12 定案：盲读五窗全部无差别，窗口版 21/32 高于全幅版 20/32，第 09 项窗口版翻转通过为预期有意改动）。"
+}
