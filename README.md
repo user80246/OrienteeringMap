@@ -1,196 +1,1042 @@
-# farm-ts
+# 自动定向越野地图生成器 v6.36
 
-Minimal split backend/frontend starter: **FastAPI + MongoDB** behind a
-**Vite + React 19 + TypeScript** frontend, joined by a small typed fetch layer
-over `/api`. This is a bare skeleton — no app features are implemented. Build on
-top of it.
+输入任意地点，自动从公开地理数据生成一张可打印的定向越野风格地图，
+并自动设计一条比赛路线（起点三角、检查点、终点双圆）。
 
-## Layout
+## 样例成品（在 output/ 或程序包内）
 
-```
-farm-ts/
-  backend/   FastAPI + motor (async MongoDB) + Pydantic v2 — python, /root/.venv
-  frontend/  Vite + React 19 + Tailwind v4 + shadcn/ui (TypeScript strict)
-  tests/     Playwright e2e workspace (pre-scaffolded)
-```
+- `orienteering-pacific-spirit-park-s7.png / .pdf`：Pacific Spirit Park（温哥华），
+  1:7500（林地 ISOM 图式），8 个检查点，全长约 1.23 km，参考爬升约 27 m；另附 UBC 1:4000（短距离 ISSprOM 图式）样图，10 个检查点，全长约 1.45 km
+- `...-controls.txt`：同一条路线的文字检查点说明
 
-## Running
+## 图形界面（推荐用法）
 
-Two separate processes, managed by supervisor in the pod (see "Pod conventions"
-below); to run them by hand from two terminals instead:
+不想敲命令的话，双击 `start_webui.bat`（或运行 `python web_ui.py`），
+浏览器会自动打开本地页面（端口 32917 起，被占时自动顺延）：
 
-```bash
-cd backend && uvicorn server:app --host 0.0.0.0 --port 8001 --reload   # http://localhost:8001
-cd frontend && yarn dev                                                # http://localhost:3000
-```
+- **左侧是 MapLibre 互动地图**（OpenStreetMap 瓦片，全球范围）：左上角搜索框
+  输入地名跳转定位（全球地名），也可直接拖动/缩放地图；图上的**紫色虚线框
+  就是出图范围**，框的中心有十字标记，左下角实时显示中心坐标与范围尺寸；
+  换比例尺时框会跟着变大变小；「让地图适配出图范围」按钮一键把视野对准框
+- **右侧是参数面板**：地图标题、比例尺、检查点数量、等高距、图式风格、
+  路线种子；点「生成地图」，约一分钟后在面板下方预览成品并下载
+  PNG / PDF / 检查点说明
+- **竞赛项目预设**：面板顶部可选短距离/中距离/长距离/接力赛，按 IOF 竞赛
+  规则自动设定比例尺、等高距、点数与点位间距取向（长距离偏好长路段）
+- **自己点选检查点**：路线方式切到「自己点选检查点」后，在左侧地图上依次
+  点击放点（3–20 个），点位自动吸附到 80 米内最近的地物，起点/终点自动
+  设在首尾点附近的小径交汇处
+- **范围框可缩放**：紫色框四角有白色方块手柄，拖动即可改变出图范围；
+  长宽比锁定纸面形状，左下角实时显示范围尺寸与当前实际比例尺，生成时
+  严格按框的范围出图（选比例尺/项目只是把框设回标准大小）
 
-## The `/api` proxy convention
+界面只监听本机 127.0.0.1，不对外开放；地图瓦片与地名搜索需要联网。
+本软件全球可用：瓦片、地名、OSM 地物、SRTM 高程均为全球服务，
+数据完整度因地区而异（发达地区公园/校园通常很完整）。
 
-Every backend route lives under `/api` (the backend mounts one
-`APIRouter(prefix="/api")`), and the frontend dev server
-(`frontend/vite.config.ts`) proxies `/api/*` to `http://localhost:8001`. So
-frontend code always calls a **relative** path — `apiGet("/status")` →
-`/api/status` — and never an absolute backend URL. The same code works in dev
-(via the Vite proxy) and in production (once both are served behind a single
-origin).
+## v3 新增（向竞赛水平靠拢，依据 ISOM 2017-2 / ISSprOM 2019-2 与 IOF 检查点说明规范 2018）
 
-## Backend
+- **符号体系按官方规范重做**：林地改为**白色**（ISOM 的核心约定：白 = 可跑林地，
+  绿色深浅代表可跑性，需要实测数据，自动图统一按普通林地处理）；
+  开阔地黄、植被浅绿；短距离图式下建筑为深灰、铺装路面浅棕
+- **双图式**：`--style auto|forest|sprint`，自动模式按比例尺选（≤1:5000 用短距离）
+- **点地物**：OSM 的独立树画成 ISOM 突出树木符号（绿圈），且独立树、长凳、
+  饮水点都可成为检查点特征
+- **计曲线高程注记**：每 25 米一条计曲线并标高程值
+- **检查点说明栏改为 IOF 图形符号表**：八栏网格（A 序号、B 代码、C 同类、
+  D 特征、E 外观、F 组合、G 旗位、H 其他），D 栏画特征符号，F 栏放交汇/拐弯
+  组合符号（这是官方规范里这两类符号的位置），G 栏用方框+点位表示旗位置
+  （如建筑北东角），表头两行是图名与「路线·全长·爬升」
+- **图例只列图上实际出现的符号**，不再罗列没用到的
 
-FastAPI, async throughout. `python` is the app venv interpreter
-(`/root/.venv/bin/python`); backend deps are pip-installed from
-`backend/requirements.txt`.
+## v2 新增（对照正式比赛图的版式）
 
-- **Entry point**: `backend/server.py` — creates `app = FastAPI()`, creates
-  `api_router = APIRouter(prefix="/api")`, registers routes **on the router**,
-  and calls `app.include_router(api_router)` at the bottom. CORS middleware is
-  added from `CORS_ORIGINS`. Never hang a route directly off `app` — it would
-  land outside `/api` and the Vite proxy would not reach it.
-- **The route pattern** (copy `status` in `server.py`):
-  1. a Pydantic model per request body and per response
-     (`StatusCheckCreate` / `StatusCheck`);
-  2. an `async def` handler decorated with
-     `@api_router.post("/status", response_model=StatusCheck)`;
-  3. `await` the motor call inside it.
-  FastAPI validates the request against the Pydantic model before your handler
-  runs — a malformed body never reaches your code, it gets an automatic `422`
-  with a `{"detail": [...]}` body.
-- **Growing the backend**: as `server.py` gets crowded, move models to
-  `backend/models/` and routers to `backend/routers/` (one module per resource,
-  each exporting its own `APIRouter`, mounted from `server.py` via
-  `api_router.include_router(...)` or `app.include_router(...)` with the `/api`
-  prefix preserved).
-- **MongoDB**: import the shared handle — `from lib.db import client, db`
-  (`backend/lib/db.py` self-loads `.env` before reading env). Use it from
-  `server.py`, every router, and standalone scripts like `seed.py`; never
-  construct another `AsyncIOMotorClient`. Collections are attributes:
-  `await db.status_checks.insert_one(...)`, `await db.status_checks.find().to_list(1000)`.
-  Motor connects lazily, so importing `server` never blocks on Mongo. `pymongo`
-  is installed too if you need a sync client in a script.
-- **Ids**: documents use a string `id` (`uuid4`) field, not Mongo's `ObjectId`
-  — `ObjectId` is not JSON-serializable and leaks into response bodies. Keep the
-  `uuid4` default-factory pattern from `StatusCheck`.
-- **Config**: `backend/.env` — `MONGO_URL` (connection string), `DB_NAME`
-  (database name), `CORS_ORIGINS`. `server.py` loads it with `python-dotenv`
-  above its local imports, and `lib/db.py` self-loads it so standalone scripts
-  inherit it too. The pod runs `mongod` locally, so `MONGO_URL` points at
-  `localhost`. Add new secrets/config here; read them with `os.environ`.
-- **Dates**: `backend/lib/dates.py` — `today_iso(tz=None)`. The pod clock is
-  UTC; anchor "today" server-side with this, never with client-side date math.
-- **Interactive check**: `cd /app/backend && python -c 'import server'` catches
-  syntax/import errors without waiting for the supervisor log.
+- 右侧边栏：**比例尺块**（大字 1:7500、等高距、路线全长、参考爬升）
+- **检查点说明表**：每点带检查点代码（101 起）、地物特征、距上一点距离；
+  特征已细化——建筑按方位写「建筑北东角」，小径按几何写「交汇处 / 拐弯处 / 旁」
+- **双列图例**：16 种符号（等高线、计曲线、林地、灌木、开阔地、草坪、沙地、
+  水体、河流、道路、小径、土路、建筑、起点、检查点、终点）
+- **指北线**：图上每 30mm 一条浅蓝竖线 + 顶部小三角（对照 Kent State 与
+  格鲁吉亚 O-Week 两张正式图的做法）
+- 代价：边栏占去版面，地图区改为 208×180mm，同比例尺下覆盖范围略小于 v1
 
-## Frontend
+## 数据来源（全部公开）
 
-- Vite + React 19 + TypeScript strict, dev server on port `3000`.
-- Tailwind CSS v4 (via the `@tailwindcss/vite` plugin — no separate
-  `tailwind.config.js` needed) + shadcn/ui, initialized with the `base-nova`
-  style and `neutral` base color, `@` path alias (`@/*` → `src/*`) wired in both
-  `tsconfig.app.json`/`tsconfig.json` and `vite.config.ts`.
-- `react-router-dom` and `motion` are preinstalled — don't re-add them. `src/App.tsx`
-  is the `<Routes>` table and nothing else; screens live in `src/pages/*.tsx` and are
-  imported as `@/pages/<Name>`. `src/pages/Home.tsx` ships as the worked example. Add
-  a `<Route>` for every page you write, in the same edit that creates the page — a
-  page with no route is unreachable, and any URL without a matching `<Route>` renders a
-  **blank page** — `<Routes>` matches nothing and mounts nothing.
-- Components installed under `src/components/ui/`: button, card, input, label,
-  select, dialog, sheet, tabs, badge, calendar, sonner, textarea, table, popover,
-  dropdown-menu, checkbox. Add more with `npx shadcn@latest add <component>`.
-- `src/lib/api.ts` — the typed fetch layer: `apiGet<T>`, `apiPost<T>`,
-  `apiPut<T>`, `apiPatch<T>`, `apiDelete<T>`, all relative to base `/api`,
-  throwing `ApiError` (with `status` and the parsed body) on any non-2xx.
-  **Nothing infers across the Python boundary** — you declare the response type
-  yourself as a TS interface mirroring the endpoint's Pydantic model, and keeping
-  the two in sync is a manual discipline. When you change a Pydantic model,
-  change its TS interface in the same edit.
-- `src/pages/Home.tsx` is a minimal example of the wiring: TanStack Query's `useQuery`
-  with `apiGet<StatusCheck[]>("/status")` as the `queryFn`. It is a **non-blocking
-  connectivity probe**, not a proof of the round trip — the result is deliberately
-  discarded so the splash renders identically with no backend. `apiGet<T>` does no
-  runtime validation either; `T` is your assertion, not a check. See the
-  static-preview rule in `TEMPLATE.md` §4 for why no page may be gated on a fetch.
+| 数据 | 来源 | 说明 |
+|---|---|---|
+| 道路、小径、建筑、水系、植被 | OpenStreetMap（经 Overpass API） | © OSM contributors，ODbL 许可 |
+| 高程（等高线） | 加拿大境内优先 HRDEM（NRCan 机载 LiDAR 1 米 DTM，开放许可）；其余地区 SRTM，via OpenTopoData | HRDEM 经官方 STAC 目录 + COG 读取（rasterio/GDAL）；无覆盖自动回退 SRTM，图脚会注明实际来源 |
+| 地名定位 | OSM Nominatim | 地名 → 经纬度 |
 
-## TypeScript
+可替换的政府数据源（v2 升级路径）：加拿大联邦 CanElevation 高分辨率 DEM（HRDEM）、
+BC 省 LidarBC 点云、温哥华市 Open Data 的等高线/建筑数据——精度高于 SRTM，
+换上后等高线质量会有明显提升，程序的高程接口就是为替换预留的。
 
-`frontend/tsconfig.app.json` / `tsconfig.node.json` have `strict: true`. In the
-pod:
+## 怎么用
 
 ```bash
-cd frontend && yarn typecheck
+pip install -r requirements.txt
+
+# 按地名生成
+python orienteering_map.py --place "Pacific Spirit Park, Vancouver"
+
+# 按经纬度生成，指定比例尺/检查点数/等高距
+python orienteering_map.py --lat 49.2537 --lon -123.2152 --scale 7500 --controls 8 --interval 5
+
+# 换一条路线：改随机种子
+python orienteering_map.py --place "Stanley Park, Vancouver" --seed 21 --controls 10
 ```
 
-— plain `tsc --noEmit` run from `frontend/` checks ZERO files (root tsconfig uses
-project references with `"files": []`) and exits 0 even with type errors. Always
-use `-b` for the frontend. Lint with `cd frontend && yarn lint` (oxlint).
+输出（`output/` 目录）：PNG（300 dpi）+ PDF（可直接打印，A4 横向）+ 检查点说明 txt。
 
-## Data fetching
+参数：`--scale` 比例尺分母（短距离赛常用 7500/4000，林地长距离 10000/15000）；
+`--controls` 检查点数量；`--interval` 等高距米；`--seed` 路线随机种子。
 
-TanStack Query is wired: `QueryClientProvider` in `src/main.tsx`, `useQuery` demo
-in `src/pages/Home.tsx` (see above). Use `useQuery`/`useMutation`, not
-fetch-in-`useEffect`.
+## 它怎么工作
 
-## Completion gate (tier 1)
+1. 按「纸张尺寸 × 比例尺」算出图幅，拉取该范围的 OSM 地物（服务器忙时自动重试）
+2. 对范围做高程网格采样，画 5 米等高距的棕色等高线（每 5 条一条计曲线加粗）
+3. 按定向地图的简化符号体系着色：林地浅绿、灌木中绿、开阔地黄、水系蓝、
+   建筑近黑、道路白面黑边、小径黑色虚线
+4. 检查点优先落在**真实地物**上：小径交汇点、建筑角、水边；
+   选点时保持点间距，再用最近邻 + 2-opt 优化成一条顺畅的环线，避免横穿全图的长线段
+5. 按 IOF 符号习惯绘制：起点等边三角（尖朝 1 号点）、检查点紫圆圈 + 序号、终点双圆
 
-When the build is complete, run tier 1 once, all in the same turn: a curl smoke
-over the key `/api` endpoints (assert status AND a response field, plus one
-negative case), `cd frontend && yarn typecheck`, and ONE happy-path browser pass
-through the core user journey. Clean on all three → finish; any failure is a real
-bug — fix it, re-run the failed check, and escalate to the testing subagent.
-No routine typecheck/lint/smoke passes during the build — tier 1 runs exactly once.
+## 局限（请如实看）
+
+- **不是正式比赛地图**：正式定向地图要实地勘测（OCAD 制图），本图未经实测，
+  只适合训练、练习、教学和活动策划草案；图上已印注此声明。
+- OSM 数据完整度因地而异：有的公园小径画得很全，有的缺失，生成前可先在
+  openstreetmap.org 上看一眼目标区域。
+- 植被只按 OSM 的土地覆盖分类，**不区分可跑性**（正式图的绿度分级靠实测）。
+- SRTM 高程约 90 米分辨率，等高线偏粗糙；平坦地区可能几乎没有等高线，属正常。
+- 自动路线是算法生成的顺畅环线，没有人类设计师的「路线选择」考题设计；
+  办正式活动请由有经验的设线员复核，并核实土地使用许可。
 
 
-## Testing
+## 依据的标准与参照（v4.2–v4.3）
 
-Two lanes.
+- IOF《Competition Rules for Foot Orienteering Events》（2024/2025）§15.2：
+  长距离比例尺必须 1:15000，中距离与接力必须 1:10000，短距离必须 1:4000；
+  项目预设的胜出时间取向：短距离 12–15 分钟、中距离 30–35 分钟、
+  长距离男 90–100 / 女 70–80 分钟、接力每棒约 30–40 分钟
+- ISOM 2017-2 Rev.6（林地图式）与 ISSprOM 2019-2 Rev.6（短距离图式，
+  2025 年起强制）：短距离等高距 2 或 2.5 米，林地等高距 5 米
+- ISOM 2017-2 §3.7 路线符号尺寸：以基准比例尺毫米数定义、随比例尺等比
+  放大（林地检查点圆直径地面恒 75 米；短距离恒 24 米），起点三角形顶点
+  指向第一个检查点，点号高 4mm 非粗体
+- ISCD 2024《International Specification for Control Descriptions》
+  （替代 2018 版）：八栏 A–H、表头含赛事名/全长/爬升、说明表黑色印刷、
+  每 4 个检查点一条粗分隔线、末行注明末点至终点距离
+- 实图参照：温哥华定向俱乐部 GVOC 公开地图库（Pacific Spirit Park
+  1:15000、UBC 1:4000 等）——据此改进了短距离图的铺装地覆盖
+  （ISSprOM 501：城市用地、停车场、广场面）、指北线样式（浅蓝细线
+  无箭头）与版面细节。注意 GVOC 的 Pacific Spirit 图为 ISOM2000 老图，
+  其林地浅绿底色是旧规范，现行 ISOM 2017-2 林地为白色，本程序按现行
+  规范保持白色
 
-**Backend (pytest)** — specs in `backend/tests/` as `test_*.py`, run with:
+## 已知限制（与正式比赛图的差距）
 
-```bash
-cd /app/backend && pytest
-```
+- 植被的可跑性分级（绿的深浅）、小径的通行细节、墙/栅栏的可跨越性等
+  只能来自实地勘测，公开数据没有，本程序无法生成
+- OSM 中以关系（relation）形式存储的大型面状地物（如整个校园用地）
+  暂未解析，个别区域底色覆盖不完整
+- 等高线来自 SRTM 30 米高程，沟壑等微地形表现有限；正式赛事应使用
+  LiDAR 高程与 OCAD 精修，并由持证制图员复核
+- 本程序出图定位：俱乐部训练、教学、活动预演；不是 IOF 认证比赛图
 
-`backend/pytest.ini` is canonical: `addopts = -n 2 --dist loadscope` (pytest-xdist,
-already parallel — do not pass your own `-n`) and `asyncio_mode = auto` (so
-`async def test_...` needs no marker). Serial is `-n 0`, **never**
-`-p no:xdist` (that errors, because `addopts` still passes `-n`/`--dist`).
-`backend/tests/conftest.py` is pre-scaffolded — a sync `client` fixture
-(`httpx.Client` rooted at `/api`), an async `aclient`, and an `api_url()` helper,
-all pointed at `BACKEND_URL` (default `http://localhost:8001`). Tests hit the
-live uvicorn process, so the app under test is the one the browser sees. Add
-app-specific fixtures below the marker; do not re-create the file.
 
-**Frontend (Playwright)** — `/app/tests/` is pre-scaffolded:
-`playwright.config.ts` (canonical — edit the marked lines only; runs desktop
-on one worker, `PW_MOBILE=1` switches to mobile),
-`fixtures/helpers.ts`, and a `package.json` that resolves
-`@playwright/test@1.62.0` (node_modules baked into the image). Write specs into
-`tests/e2e/`. Do NOT re-create the config/helpers or install/upgrade playwright —
-matching Chromium browsers live at `/pw-browsers`.
+## 识图与设点（v4.4，参照 Facebook 定向群组与社区实践）
 
-The backend lane is pytest: this template's backend is Python, so `vitest` does
-not apply to it.
+参照了 Orienteering Technical Training、NE Ohio Orienteering Club、
+Urban Orienteering UK、Orientierungslauf 等群组里反复出现的设点理念：
+先认符号、再选点位；检查点要落在图上一眼能认出的显著地物上，点位附近
+要有能"截停"跑过头的参照（catching feature）。据此本版升级：
 
-## Pod conventions
+- 候选地物扩充：新增泉、巨石、门、野餐桌、喷泉、水塔（OSM 点地物），
+  以及小径与溪流交汇处（线状地物求交）
+- 地形特征：从高程网格识别小丘与凹地作为候选点（SRTM 推测，图注与
+  说明文件里会注明，实地使用前需核对）
+- 选点偏好：显著地物加权优先、同种地物递减降权——避免一串检查点全
+  挂在同一条小径上（本次测试曾出现该问题，已用多样性权重修正）
+- 说明表 C 栏启用：当同类地物在 90 米内还有另一个时，用 3x3 位置点
+  标出"同类中的哪一个"（ISCD 2024 的 C 栏用法）；D 栏补齊了泉、巨石、
+  小丘、凹地、门、野餐桌、喷泉、水塔的符号
 
-This template runs under supervisord in the Emergent agent pod — supersedes any
-local-run instructions above.
 
-- Backend, frontend, and `mongod` are each a supervisor program. After code or
-  config changes, restart and wait for readiness:
+## 说明表可编辑（v4.5）
 
-  ```bash
-  sudo supervisorctl restart frontend backend
-  until curl -sf -o /dev/null http://localhost:3000; do sleep 2; done
-  ```
+生成完成后，结果下方会出现一张「IOF 检查点说明表」，行数与检查点
+数量一致（含起点 S 与终点 F），每行可直接填写/修改：
 
-- Status, only after a restart you triggered:
-  `sudo supervisorctl status frontend backend`. Logs:
-  `/var/log/supervisor/backend.err.log`, `backend.out.log`,
-  `frontend.err.log`.
-- App in a browser: the pod's preview URL (frontend, port `3000`). Backend API
-  directly at port `8001`.
-- `mongod` runs locally in the pod (`--bind_ip_all`); `MONGO_URL` in
-  `backend/.env` points at `localhost`, no separate Mongo container.
-- Both dev servers hot-reload on file edits (uvicorn `--reload` for the backend,
-  Vite HMR for the frontend); no rebuild step needed for normal iteration. A
-  restart is still needed after changing `.env`, `requirements.txt`, or
-  `vite.config.ts`.
+- 代码：检查点旗的编号（默认 101 起）
+- C 栏：同类地物中的哪一个（九宫格位置或"无"）
+- D 栏特征：地物类型（有候选词表，也可自由填写；决定说明表上的符号）
+- 方位：点旗在地物的哪一侧（写入说明表 G 栏与说明文件）
+
+改完点「按修改重新出图」，程序按相同参数重新生成（约一分钟）：
+点位位置不变，只更新说明表与检查点说明文件；改后的表格会再次显示，
+可以反复修改。
+
+
+## 精细化渲染（v4.6）
+
+- 等高线：高程网格加密 4 倍 + 高斯平滑后再绘线——线条圆润，
+  消除了原先的折角与菱形伪闭合圈（爬升与地形识别仍用原始网格）
+- 线条平滑：小径、道路、溪流、边界统一做切角平滑，端点不变，
+  交汇关系不受影响；道路接头改为圆角
+- 地物描边：植被/开阔地边界按 ISOM 画点线界，水岸加细线收口
+- 线状障碍按类型绘制：墙=粗黑线、栅栏=细线带刺（ISOM 524）、
+  树篱=绿线，并进图例
+- 路径分级：小径与步道的虚线规格分开；土路改为双线（边线+浅色路面）
+- 短距离图建筑加细黑描边，轮廓更 crisp
+- 仍需说明：底层高程是 SRTM 90 米数据，平滑改善的是线条观感，
+  微地形的真实精度要靠 LiDAR 数据，公开数据暂时替代不了
+
+
+## 范围框缩放修复（v4.7）
+
+修复紫色范围框"只能放大、不能缩小"的问题：旧算法取四个角中的最大
+缩放比，没被拖动的角把比例钉在 1 以上。现改为只按被拖动的角计算
+（指针偏移沿对角线方向投影），往里拖缩小、往外拖放大，水平/垂直
+单向拖动同样有效；最小 150 米、最大 30 公里，长宽比仍锁定纸面。
+（手动检查点的「撤销上一个 / 清空全部」按钮一直在自选模式面板里。）
+
+
+## 指定起点/终点（v4.8）
+
+自选检查点模式下，点位类型多了「起点 ▲」和「终点 ◎」：选中后在地图上
+点一下即指定该位置（三角=起点、双圆=终点），位置会吸附到 80 米内最近
+的地物；再点一次即改到新位置。起终点可以不指定（保持自动：设在首尾
+检查点附近的小径交汇处）。「撤销上一个」对检查点、起点、终点的放置
+都有效，按放置顺序逐步撤销。本版同时包含 v4.7 的紫框缩放修复，
+生成结果下方的可编辑说明表（v4.5 起）也在。
+
+
+## 中文字体修复（v4.9）
+
+旧版字体名单只写了 Linux 的 Noto Sans CJK，在 Windows 上找不到，
+matplotlib 退回没有中文字形的字体，图上所有汉字变成方框（?）。
+本版改为跨平台自动选字：优先微软雅黑、黑体、等线、宋体（Windows）、
+苹方（macOS）、Noto Sans CJK（Linux），并逐个做中文字形覆盖自检；
+生成完成提示里会带上实际用到的字体名（如"（字体 Microsoft YaHei）"），
+一眼可确认。
+
+
+## 右侧填表生成 + Finch 徽标（v5.0）
+
+- 检查点说明表搬进右侧参数面板（生成按钮下方），不再单独一张卡片：
+  自选模式下在地图上放点，表格行数立刻跟着点数出现（起点行+各点+终点行），
+  代码 / C 栏 / 特征 / 方位都可以先填好，点「生成地图」就按这张表出图
+  （留空或"自动" = 按吸附到的地物自动填写）；自动模式生成后，
+  同一张表显示实际结果，可改后按「按修改重新出图」。
+- Finch 徽标：一只莓红色头的小鸟（house finch 的标志色）站在树枝上，
+  深绿身、橙色喙。出现在两个地方——网页页眉左侧，以及每张生成地图的
+  右上角标题行（下方有 FINCH 字样），像正式比赛地图上的主办方标志。
+
+
+## 生成后自动开始新路线（v5.1）
+
+自选模式下，上一条路线的点在生成后会保留（方便对照结果），过去要开始
+下一条路线得自己一个个撤销。现在改为：一张图生成成功后，下一次在
+地图上点选时，程序会自动清掉上一条路线的全部点（检查点、起点、终点
+和预填表一起清），新点从 1 号重新编号、代码从 101 重新开始。
+随时手动重来也可以点「清空点位，重新开始」（一键清空，不必逐个撤销）。
+生成失败时旧点会保留，方便改完再生成。
+
+
+## 只留自选检查点 + ISOM 对照升级（v6.0）
+
+- **去掉自动设线**：网页端不再有"自动生成路线 / 竞赛项目预设"，
+  只保留自己点选检查点（应 Lijian 要求简化）。点位规则不变：
+  地图上点选、自动吸附地物、可指定起点 ▲ / 终点 ◎、右侧先填说明表。
+- **不选也能出图**：0 个检查点直接生成无路线底图（边栏标注"无路线
+  （底图）"，不带说明表）；选 1–2 个点也能成线（起终点自动就近安排）。
+- **按 IOF 官方 O-Map Wiki 的 ISOM 2017-2 原始尺寸图核对修正**
+  （omapwiki.orienteering.sport，各符号页附官方标注图）：
+  - 路线符号原本就对：检查点圆 Ø5.0mm、起点三角边 6.0mm、终点
+    Ø4.0/6.0mm、线宽 0.35mm（林地基准 1:15000，地面尺寸恒定）；
+  - 等高线线宽改回规范值：普通 0.14mm、计曲线 0.25mm（原偏粗）；
+  - 磁北线（601）：林地图间距改为代表地面 300 米（1:10000 时图上
+    30mm、1:15000 时 20mm），蓝色细线；
+  - 小径虚线（505/506）：人行路 线宽 0.25mm、划长 2.0mm；小路
+    线宽 0.18mm、划长 1.0mm 量级；
+  - 独立树（417）：林地图按地面直径 13.5 米绘制。
+- **补齐符号**（数据来自 OpenStreetMap，图上出现才进图例）：
+  铁路（509 黑线白分段）、输电线（510 细线+横杆）、高塔（524）、
+  果园/葡萄园（413/414 黄底绿点阵）、农田（401 开阔地）；同时补拉
+  泉、巨石、门、野餐桌、喷泉、水塔等点地物（旧版查询漏了这些节点，
+  导致它们很少出现，现已修复）。
+- 圆明园比赛图（PWT 2013）对照：磁北方向标、磁北线、等高线、
+  比例尺+等高距块、紫色路线、检查点说明表六大件本图都有；说明表
+  按现行 ISCD 2024 用黑印（该 2013 年图为紫色套印，是当时的惯例）。
+
+
+## 水体补全（v6.1）
+
+- **大湖、河面不再漏画**：湖泊、宽河面、整片林地/公园在 OSM 里常以
+  multipolygon 关系存储，旧版只读 way，这类水体会整片空白（实测
+  Burnaby 的 Deer Lake 湖面完全没画出来）。现已解析关系：outer 成员
+  拼环成面、inner 成员作洞扣除。
+- **海面推导**：海洋在 OSM 里不是面数据、只有海岸线（natural=
+  coastline）。现按 OSM 约定（水体在海岸线行进方向右侧）由海岸线加
+  图框边界围出海面；闭合海岸环按岛屿（陆地）从海面扣除。临海出图
+  （如 UBC 西侧）左边缘的海不再是白色。
+- **水体蓝对齐图例**：水面与水系线改用 ISOM 标准蓝 #009EE0
+  （原 #5FB4E6 偏浅），与图例色块一致。
+
+
+## 植被按疏密分级（v6.2）
+
+- **四级可跑性绿色**（ISOM 2017-2 Rev.6）：林地·易跑 405 = 白色
+  （速度约 100%）；植被·慢行 406 = 绿 30%（60–80%）；植被·难行
+  408 = 绿 60%（20–60%）；植被·不可通行 410 = 绿 100%（<20%）。
+  绿色越深 = 植被越密、越难跑。图例按图上实际出现的级别列出。
+- **分级依据（公开数据能给到的类别级区分）**：普通林地（natural=
+  wood / landuse=forest）默认易跑（白）；石楠地（natural=heath）
+  慢行；灌木丛（natural=scrub）难行；OSM 若标了 density 标签则
+  据此升降级（林地 dense→难行、sparse→慢行，灌木 dense→不可通行）。
+- **诚实边界**：同一片林子内部的疏密分级靠实地勘测或 LiDAR/林业
+  库存数据，OSM 只给到类别级——所以均匀林分仍以白色呈现，绿色
+  斑块出现在灌木、石楠等类别不同的地块上，与真实比赛图的画法一致。
+
+
+## 标志补全（v6.2）
+
+审计发现有几类点以前只收进检查点候选、从没画到图面上，现已补齐
+（ISOM 符号简化）：长凳（小黑矩形）、饮水点（蓝点）、喷泉（蓝圈+
+圆心）、野餐桌（棕色矩形框）、水塔（T 形+水箱圈）；高塔取数放宽到
+man_made 的 tower/mast/chimney；新增悬崖（natural=cliff：黑线+下坡
+侧齿线，齿朝行进方向右侧即下坡侧）、裸岩（灰）、碎石地（浅灰）；
+建筑的 multipolygon 关系也纳入（带庭院的大型建筑不再漏）。
+仍只作候选不单独成图的：门（栅栏线上的缺口，本是线的一部分）、
+电力杆（power=pole，数量极多且非 ISOM 点符号）。
+
+
+## 对照 ISOM 符号表核对（v6.2）
+
+按用户提供的 ISOM 徒步定向符号表逐项核对本生成器：
+
+已对上：等高线/计曲线及高程注记；水体标准蓝、泉；植被四级绿
+（405 白 / 406 绿30% / 408 绿60% / 410 绿100%）及开阔地黄、半开
+阔地；栅栏（线+斜齿）、输电线（线+横齿）、铁路（黑线白段）；果园
+（开阔地底色+绿点阵）；沙地、露岩地灰；建筑、高塔、巨石、独立树；
+起点▲/检查点○/终点◎与连线（紫色套印）；磁北线。
+
+本版按表新增：沼泽（natural=wetland：浅蓝底+蓝色横线纹）；山顶/
+高程点（natural=peak：黑点+高程数字，并作检查点候选）；人行桥/
+车行桥（bridge 标记：桥面+两侧边线，如 Lynn Canyon 吊桥）；间断
+性水道（intermittent/seasonal：蓝色虚线）；山洞（cave_entrance：
+棕色 ∧ 形）；短距离图式人行路改实线（ISSprOM），林地图式小径
+仍为虚线（ISOM 505）。
+
+表里有、但公开数据给不了的（不编造）：细节等高线、示坡线、冲沟、
+土坎/土坑/洼地等微地貌需 LiDAR 或实地测绘（SRTM 为 90 米数据）；
+石墙点线、破坏房屋、坟、管道、靶场、饲料架等在本地 OSM 基本无
+标注，有数据才画。后续若引入 LiDAR，可再补微地貌一层。
+
+
+## 重要修复（v6.2）：齿线相位 bug
+
+悬崖齿线与输电线横杆的等距标记循环里，跨段相位（nxt）从未随段
+推进：走过约 18 米后相位变负，标记开始沿每段反方向"喷洒"——
+1.7 公里长的悬崖线会产生 3471 个标记（正常约 98 个），整张图
+（包括海面）布满黑色短线。旧版在悬崖短的图上不明显（Lynn
+Canyon），在 UBC 这种长悬崖线图上全面爆发。已修复两处循环
+（nxt = acc + d），并给所有线状要素加了按图框裁剪：长 way 反复
+进出图框时不再用直线弦横穿图面；悬崖另裁掉落入水面的部分。
+
+
+## 版式精简（v6.3，按用户在截图上的标注）
+
+- 图面不再印：标题、Finch 徽标、检查点说明表、图例。侧栏只保留
+  顶部的紧凑信息块（比例尺一行 + 等高距/图式一行 + 路线概况一行）。
+  说明表仍在网页右侧面板填写/修改，controls.txt 与 -table.json
+  照常生成；图内比例尺条与指北针保留；页脚数据出处保留。
+- 网页右侧面板删去长说明段与底部提示段，只保留状态行、结果卡
+  （PNG/PDF/说明文件下载）与说明表编辑区。
+
+
+## 指北标志与磁北线（v6.4，按用户要求）
+
+- 指北针改醒目版：图内右上角粗黑箭头 + 大号粗体 N，带白色描边，
+  压在任何底色上都清晰（旧版箭头太小，在城区图上容易看不见）。
+- 磁北线改红色 #E30613（用户指定；ISOM 惯例多为蓝色，红色在
+  白/绿底图上更醒目）。间距不变：林地图地面 300 米、短距离图上
+  25mm。
+
+
+## 磁北方向标（v6.5，按圆明园 PWT 比赛图样式）
+
+- 撤掉图内角落的小箭头，改为边栏独立标志（仿用户提供的圆明园
+  定向图 1 号标注）：红色圆角框 + 上红下灰细长箭头 + 绿色粗体 N，
+  位于侧栏信息块下方。磁北线仍为红色（v6.4 起）。
+
+
+## 方向标位置（v6.6，按用户要求）
+
+- 方向标去掉红框，从侧栏移到地图内右上角（红灰箭头 + 绿 N 不变，
+  带一圈薄白描边打底，繁忙图面上也可读）。
+
+## 高程升级与底色修正（v6.7）
+
+本版按 2026-11-09 与 GVOC 成品图（Queen Elizabeth Park，1:4000）的同地点
+对照拆解与 LiDAR 验证结果制作（拆解与验证细节见程序包外的项目文档）：
+
+- **数据层**：加拿大范围内改用 HRDEM 1 米地面模型出等高线（本地处理约数秒，
+  不再逐点调用 SRTM 接口）。同地点实测：高程数值与 SRTM 一致，但地形形状
+  fidelity 完全不同——平顶、采石坑、台地、冲沟都能表达；无覆盖地区自动
+  回退 SRTM，图脚与控制台都会注明本次实际使用的数据源。
+- **底色分类修正**：短距离图式里公园（leisure=park）原先误铺浅绿
+  （#C9E69E），改为与开阔地一致的标准黄（#FFE97A）；森林图式不变。
+- **疏林点阵**：公园与开阔地按 ISOM/ISSprOM 402 画法加绿色圆点网屏
+  （散布树木），已有独立树符号处不重复加点。
+- **峰值标注改用高程实测**：山峰高度标注以图幅高程网格实测为准，
+  OSM 的 ele 标签仅作参考（实测纠正过 152 米 → 约 127 米的案例）。
+- 依赖新增 rasterio（内置 GDAL 的轮子包，Windows 一键安装）；缺失时
+  程序自动回退 SRTM，不影响出图。
+
+## 比例尺为准 + 图框转角（v6.8）
+
+- **预设比例尺为准**：此前版本以选框大小反算比例尺，在网页里把框拉大，
+  印出的图会变成 1:10207 这类非标准比例尺（用户 2026-11-09 指出）。
+  现在：比例尺下拉框选多少就印多少；拖动四角缩放选框，松手自动吸附到
+  最近的标准比例尺（4000/5000/7500/10000/15000）并同步回下拉框；
+  生成器端比例尺与范围冲突时同样以比例尺为准（命令行只给 --extent-w
+  时仍按范围反算，保持旧兼容）。
+- **图框转角**：右侧「图框转角」滑杆（-45°~+45°）把出图框在地面上
+  旋转，斜长走向的范围（如沿海岸、山谷、斜街区）可以转进 A4 图幅，
+  不必放大比例尺。生成图上北向线与右上角北标仍指向真北（随转角
+  倾斜），侧栏信息块注明转角。注意：正式比赛图要求北向线平行于
+  图边，转角图主要用于训练与教学。
+  （v6.17 注：图框转角已整体移除，本段作废，见 v6.17 章节。）
+
+## 范围与比例尺双准 + 北向图面正北（v6.9）
+
+用户 2026-11-09 两条新规，取代 v6.8 的吸附行为：
+
+- **范围与比例尺都以用户划定/选定的为准**：整片选定范围按选定比例尺
+  出图，不再缩小范围（v6.8 的拖框吸附已取消），也不改比例尺；
+  图幅纸面尺寸由「范围 × 比例尺」推导（范围恰为 A4 对应大小时版式
+  与旧版一致）。网页改比例尺不再联动选框，选框信息行会显示推导出的
+  纸面毫米数。
+- **转角时北向线与北标保持图纸正南正北**：图框内容可转，但红色磁北线
+  在图纸上保持竖直、右上角北标保持正立，不随转角倾斜；侧栏注记改为
+  「北向线与北标保持图面正北」。注意这意味着转角图上北线与地面真北
+  相差一个转角，属图面排版取向，使用时以侧栏注明的转角为准。
+  （v6.17 注：本章转角与「图面正北」规则全部作废——旋转功能整体
+  移除、出图恒北上，见 v6.17 章节。）
+
+## 冠层植被 + 禁区紫纹 + 索道线 + 黄色校准 + 7.5 米等高距（v6.10）
+
+2026-11-09 五组同地点对照（QE、UBC、西摩山、McCartney Creek、
+Silver Valley，我方图 vs 下载的成品图）后定的三项修复，依次落地：
+
+- **冠层植被分级（最大差距）**：成品图全域按植被疏密上色，我方此前只
+  在 OSM 有植被面时才上色，BC 山区大片留白（Silver Valley 近乎全白）。
+  现在加拿大境内额外取 HRDEM 的 DSM（地表模型），与 DTM 相减得冠层
+  高度：>2.5 米判树冠，按约 30 米块统计覆盖率分三级（≥85% → 410、
+  60–85% → 408、25–60% → 406），只作背景层。两条护栏：块中心落在
+  建筑面或城区用地内的块剔除（建筑同样有高度差，实测曾把居民区
+  街区染绿，补齐城区 way 级 landuse 查询后解决）；未标密度的 OSM
+  林地面（405 白）画在冠层之下——它只说明"有林"，疏密以冠层为准，
+  其余 OSM 土地覆盖照旧压在冠层之上。无 DSM 覆盖（如西摩山一带
+  镶嵌图采样失败）时自动跳过、只用 OSM，控制台会注明植被来源。
+  已知近似：冠层覆盖率 ≠ 林下可跑性，BC 针叶林冠层普遍 ≥85%，
+  故大面积落 410 是预期结果（与 lidar-o 的公开结论一致：高度
+  数据只能近似植被分级）。
+- **禁区紫色**：OSM 的施工区（landuse=construction）、军事区与标了
+  access=no/private 的土地/休闲面，按 ISOM 画紫色轮廓 + 45° 紫斜纹
+  （QE 公园西侧地块、UBC 两处工地实测命中）。**索道线**：Overpass
+  新增 aerialway，要素按 ISOM 511 画黑线 + 等距短垂线（西摩山缆车
+  线实测连通塔点成线）。
+- **黄色校准**：短距离图式公园/开阔地黄由 #FFE97A 加深到 #FFC94D
+  （对 GVOC QE 成品图的饱和橙黄），林地图式开阔地微暖到 #FFD873。
+- **等高距 7.5 米**：网页下拉新增 7.5（原有 2 / 2.5 / 5 / 10 不变）；
+  命令行 --interval 本就接受小数。
+
+## 图形版检查点说明表（v6.11）
+
+带路线的任务（≥1 个检查点）现在多产出两个文件，与地图、文字说明并列：
+
+- `...-descriptions.png`（300 dpi）/ `...-descriptions.pdf`：一张独立的
+  **IOF 图形符号说明表**（A–H 八栏网格、起点三角行、终点 14.1 导航
+  指示行 + 末段距离），可单独打印或发给选手。地图本体依旧不印说明表
+  （既定版式不变），这张是分开下载的附件；网页结果区有它的两个下载
+  链接。无路线底图不产出。
+- 符号几何来自共用符号包（Purple Pen © Peter Golde 的 symbols.xml
+  机械转换，BSD 条款；包内 `iof_symbols.py` + `symbols.json`，署名见
+  说明表页脚）。渲染器 `desc_sheet.py` 做「说明表数据 → 符号」的映射：
+  C 栏 3×3 格位 9/9 全映射；D 栏已知词表 24 项中 16 项有图形符号
+  （含建筑X角的 D+G 组合、小径交汇/拐弯的 F 栏组合符号），其余 8 项
+  （长凳、饮水点、门、野餐桌、喷泉、山顶、水边、标记点）与用户自填
+  文本在 D 栏居中打印中文——IOF 并无对应符号，文字格不是缺失；
+  G 栏旗侧八方位 → 11.1 系列，「中心」走文字。E/H 栏生成器暂无
+  数据来源，留空（IOF 表的正常形态）。
+
+## IOF XML v3 赛道导出（v6.12）
+
+带路线的任务（≥1 个检查点）再多产出一个文件：
+
+- `...-course.xml`：**IOF 数据标准 3.0（CourseData）**赛道文件，可直接
+  导入 Purple Pen、OCAD、赛事计时系统等。网页结果区有「IOF 赛道 XML」
+  下载链接（无路线底图不产出，也不显示链接）。导出器为 `course_xml.py`，
+  失败被隔离，不影响地图生成。
+- 内容口径：`<Control>` 含点代码（起/终点 Id 为 S/F、type 标注
+  Start/Finish）、WGS84 经纬度 `<Position>`（由渲染同套投影逆变换
+  还原）、`<MapPosition>` 图面坐标；`<Course>` 含全长、参考爬升与
+  逐段 `<LegLength>`（从上一点到本点的直线距离，与文字说明同一
+  口径，逐段取整）。
+- **MapPosition 基准**：IOF v3 规范口径——原点在地图范围（图框）
+  左上角，x 向右、y 向下，单位毫米；图框带转角时坐标在旋转后的
+  图面坐标系里，与打印图面一致。
+
+## 海面溢出 / 泳池成片 / 树冠方格 / 高尔夫细化 / 人造地标（v6.13）
+
+对照成品图（GVOC 的 UBC 图）逐项修的渲染正确性版本：
+
+- **海面不再淹上陆地（根因修复）**：由海岸线推导海面时，图框四角
+  的拼接顺序、以及「哪侧是水」的判定，在图框转角较大、海岸线绕过
+  图框原点时会翻转，整幅图被判成海、只剩有 landuse 的地块露出，
+  表现为住宅区/校园成片蓝色、角落出现直边蓝色三角。现改为角点按
+  路径弧长排序拼接 + 沿海岸线多点投票判水侧；任意 −45°…+45° 转角
+  下海水都只待在海岸线的海侧。同幅 UBC 图（49.2630,−123.2423，
+  1:4000，转角 +20°）实测：被淹的住宅区与球场全部回到陆地。
+- **泳池成片不再刷蓝**：OSM 把住宅区逐户后院池逐个标成
+  `leisure=swimming_pool`（本地图幅周边 93 个、每个 27–140 m²），
+  逐个画蓝会把住宅区点成蓝斑。规则：150 m 内（含自身）≥5 个池
+  且单个 ≤250 m² → 判定为后院池区，按铺装面画；单个 >2500 m²
+  的「池」同样不按水体；孤立的社区池/酒店池仍为蓝色水体。
+- **沙地/沼泽不再压海**：沙地面先与海面+全部水面求差再画（落在
+  海里的潮滩部分不画，陆侧沙滩/球场沙坑原样保留）；沼泽几乎全
+  落在海里（≥92%）时整块丢弃，部分重叠的海岸沼泽保留原样。
+- **树冠去棋盘格**：HRDEM 冠层覆盖率改为在采样格上先做约 30 m
+  滑窗统计、再高斯平滑覆盖率场，然后才按 0.85/0.60/0.25 分级；
+  多边形化后做简化与轻度圆角，<120 m² 碎斑剔除。同任务同掩膜
+  实测：冠层总面数 772→720，球场窗口覆盖 86,286→97,073 m²、
+  平均面 5,745→6,583 m²；视觉上方形棋盘格消失、边缘呈有机
+  曲线（同框裁切对照确认）。OSM 已有植被优先、建成区掩膜
+  两条规则不变。
+- **高尔夫球场细节**：新增抓取 OSM `golf=*` 明细：球道/果岭/发球
+  台画开阔地，沙坑画沙地，边界关系本身不单独成面（让底下明细
+  说话）。本地图幅实测 86 条球道/果岭明细可用。
+- **点状人造地标上图**：新增抓取 `historic=monument/memorial`、
+  `man_made=cairn/statue`、`tourism=artwork` 点地物，画黑色小方柱
+  地标符号（0.9×1.1 mm），并可作检查点吸附特征（说明为纪念碑/
+  石堆/雕像）。例：UBC Main Mall 的 Engineering Cairn。
+
+## 路线一致性检查（v6.14）
+
+规则源自 Purple Pen 的 Event Audit（赛事审计），按生成器数据
+裁剪为九条。**只提示、永不拦图**：检查失败或发现问题，地图照常
+生成，问题以三种形式给出——同名 `-audit.txt` 报告文件、网页端
+结果区的「一致性检查报告」块（无问题时一行「一致性检查：未
+发现问题」）、命令行摘要。带路线（≥1 点）时才生成。
+
+- **错误**：`CODE_LOW` 检查点代码 <31（IOF 规定须 ≥31）；
+  `CODE_DUP` 同一代码被多个检查点重复使用；`NO_START` /
+  `NO_FINISH` 有检查点却未指定起点/终点（自选模式下生成器自动
+  补位的起终点不算「指定」，会被指出）。
+- **警告**：`TOO_CLOSE` 两检查点相距 <30 米；`SIMILAR_CLOSE`
+  两检查点特征相同（说明表 D 栏）且相距 <60 米（特征为空时
+  跳过）；`LEG_SHORT` 某段段长 <30 米（含起点→首点、末点→
+  终点）；`OFF_MAP` 点位超出图幅范围；`DESC_MISSING` 检查点
+  未填写特征说明（D 栏为空）。
+- **提示**：`CLIMB_MISSING` 全长 >1 km 但爬升数据为 0/不可用
+  （数据质量提示，非路线错误）。
+
+实现在 `course_audit.py`（纯函数，可独立调用）；结构化结果同时
+写入 `-audit.json` 供网页端读取。
+
+## 积分赛 Score 模式（v6.15）
+
+仿 Allerdale 2026 Score-O 成品图的积分赛制（Purple Pen 六件套
+的最后一件）。与普通模式同一套点位与说明数据，只是赛制不同：
+
+- **开启方式**：网页端「赛制模式」选「积分赛 Score」（可另填
+  限时分钟数）；命令行 `--mode score [--time-limit 60]`。模式
+  与限时写入 `-table.json`（`mode` / `timeLimit`），各产物一致。
+- **分值由代码派生**（不手填）：代码 110–199 按十位定分——
+  11x=10、12x=20、13x=30、14x=40、15x=50……19x=90；区间外为
+  0 分。网页说明表多一列只读「分值」，改代码即实时刷新；总
+  分值显示在生成结果与各表头。
+- **地图画法**：全部检查点同时上图，紫圈旁标**代码**（不标
+  序号）、**不画连接线**；起点三角照常（无「第一检查点」，
+  三角朝北）、终点双圆照常；侧栏信息行改印「积分赛 · N 个
+  检查点 · 总分值 X 分 · 限时 Y 分钟」。
+- **说明表**：图形版说明表在 B（代码）栏后多一列「分值」，
+  表头印总分值与限时（未设限时则不印），不再印全长/爬升；
+  `-controls.txt` 逐点列代码、特征与分值，末尾给总分值。
+- **一致性检查**：积分赛下 `LEG_SHORT` 不适用（无段长概念，
+  跳过）、`CLIMB_MISSING` 同理跳过；`CODE_LOW` 换成警告级
+  `SCORE_CODE`——代码不在 110–199 的点分值为 0，会被逐个
+  指出；`TOO_CLOSE` / `SIMILAR_CLOSE` / `CODE_DUP` /
+  `NO_START` / `NO_FINISH` 照常。
+- **IOF XML**：照常导出全部检查点（结构与普通模式一致）；
+  分值**不写进 XML**——IOF v3 的 CourseControl 没有存分值/
+  备注的标准字段，硬加非规范元素有被导入软件拒绝的风险，
+  分值以说明表与 controls.txt 为准。
+- 赛事管理（超时罚分、成绩计算）不在本模式范围内。
+
+## 网页说明表符号选择器（v6.16）
+
+落实「要用符号建立检查点说明」（网页编辑器 Phase G 已先行，
+本版补齐生成器网页侧）。网页右侧说明表从「文字优先」升级为
+「图形优先」：
+
+- **点格选符号**：C/D/E/G/H 五栏每格有符号按钮，点开弹出该
+  栏的符号盘（宫格 = 图形 + 中文名，当前符号高亮，首项
+  「清除（空）」）。符号盘构成与编辑器 Phase G 完全同口径：
+  C 栏 11 个（kind C）；D 栏 73 个（kind D，重复编号 1.10
+  取 2018 版）；E 栏两组——外形 11（kind E）+ 第二特征 73
+  （kind D 全集）；G 栏 72 个（kind G）；H 栏 4 个
+  （12.1–12.4）。F 栏保持尺寸文本输入（新增，对应 F 栏原
+  语义；填了尺寸时优先于特征派生的组合符号）。
+- **双写入**：点选符号同时写两处——显式符号 id 存进
+  `-table.json` 的 `c_sym/d_sym/e_sym/g_sym/h_sym` 字段，
+  词表文字按「双胞胎」规则回写（有对应词写词，如选 2.4 →
+  特征写「巨石」；无对应词写符号中文名，如选 2.10 → 写
+  「壕沟」），图形说明表、文字版 controls.txt、网页回显三者
+  永远一致。手改特征文字或方位后，先前点选的显式符号自动
+  失效、回落到新文字的词表映射，不会出现图文两张皮。
+- **渲染优先级**（`desc_sheet.py`，与编辑器同规矩）：显式
+  符号 id ＞ 词表映射 ＞ 文字；显式 id 在符号数据中不存在
+  （失效）时回落词表映射，绝不空格。E/H 两栏此前在图形表
+  里从不渲染，本版起按 `e/h` 文字 + `e_sym/h_sym` 渲染；
+  G 栏文字字段 `g`（如「顶部」）也可经词表映射出符号。
+- **数据流**：生成前预填表与生成后改表（POST /apply-edits）
+  都走同一套字段，经主程序原样透传进 `-table.json`；旧任务
+  的表没有这些字段时行为与 v6.15 逐像素一致（普通与积分赛
+  两种版式均已回归比对）。积分赛的分值栏与表头逻辑不变。
+
+## 旋转功能移除（恒北上）+ 海岸与禁区修正（v6.17，端口 24917）
+
+起因：用户用 UBC 对照图指出图框旋转后磁北线与指北针方向全错，
+并定下原则「出图时地图可以转角度放置，但磁北线和指北针永远是
+地图的正方向」。复盘确认病根：北向线/北标画在图面坐标里，与
+地形是两套坐标系，转框后脱钩。定版（2026-11-10）：不在两种
+约定之间取舍，从根上消除问题——**图框旋转功能整体移除，
+出图恒北上**，杜绝旋转出图时北向出错这一类问题。
+
+- 网页端删除转角滑杆；选框恢复正南北向矩形（拖角缩放逻辑
+  同步简化，点选落点判定也回到精确矩形）。
+- CLI `--rotate` 不再生效：为兼容旧脚本保留参数解析，传入时
+  一律按 0 处理并在日志注明「旋转已取消」；网页端若有旧客户
+  端仍传 rotate，完成消息里同样注明。
+- 渲染管线清干净、不留死代码：Projector 去掉转角（投影即
+  北上投影）、侧栏转角行删除、北标的倾斜补偿辅助函数删除。
+  北向线图面竖直、北标竖直朝上即地面北向，天然正确。
+- 防回归测试 `test_north_up.py`（随包留档）：断言北向线与
+  图面竖直夹角 ≤1°、北标轴线竖直且与北向线平行、Main Mall
+  相对北向线的夹角等于其真方位角、传入 `--rotate -28` 的
+  产物与不传逐像素一致且日志有注明，防止旋转被重新加回。
+  本版实测：北向线偏竖直 0.02°、北标 0.61°、Main Mall 真
+  方位角 28.4°、--rotate 产物差异像素 0.000%。测量注意：
+  北向线须逐条量（取单条线竖条内像素做主轴分析）——整片
+  海面像素一起量会被斜岸线的包络带偏（曾假出 26°）；结果
+  同时写入 test-output/north-results.txt 存档。
+- v6.8/v6.9 的旋转规则（拖框吸附、图框转角、北向图面正北）
+  全部作废，相关章节仅作历史存档。
+
+同一对照图查出的渲染问题（P1）一并修复：
+
+- **海水**：面状水色由 #009EE0 换 ISSprOM 浅蓝 #66CCF5——
+  对照 GVOC 三张成品图海面采样（UBC (0,252,252)、QE
+  (11,249,255)、Seymour (12,180,255)）取的平静浅蓝；点状
+  水符号色 C_WATER 不动。
+- **海中杂线（两处）**：① 等高线穿水——渲染时把全部水面
+  并集内的高程网格点置 NaN，等高线在岸线自然终止（DEM 在
+  海面的噪声/水深值原先会在海里画出细褐色闭合圈）；② 水岸
+  描边改描「全部水面并集」的轮廓、且不做 Chaikin 平滑——
+  逐个水面描边时重叠水面的内边界会穿过水体，海面多边形在
+  图框角上的直角被平滑切成大弧斜穿图角，两个毛病一并消除。
+- **潮滩与沙带**：沼泽（潮滩）与海重叠时只保留陆侧剩余
+  部分（原先整面保留，横纹浮在海中成孤立斑块）；沙带保留
+  陆侧部分并向海延伸 ≤25 米补住岸线缝，消除沙带与海之间
+  的白色空缝，横纹与岸线连成一体。
+- **岸边林冠**：冠层块上图前先与全部水面求差，岸线/水域
+  边缘不再有方块切进水里；陆侧边缘保留 v6.13 的平滑轮廓。
+- **禁区按图种分**：短距离 ISSprOM = 实心浅紫 #D191FF
+  （对照 GVOC UBC 成品图采样定值）；森林 ISOM = 紫色竖
+  条纹 #CC00FF（对照 GVOC Silver Valley 图例「Out of
+  bounds」条纹式样，地形透出条纹间隙）。取代原先一律紫色
+  45° 斜纹。判定只用既有图式（style），不新增开关。
+- **一排「T」符号查清**：不是高尔夫 tee（tee 在 OSM 是面
+  要素，本来就只作开阔地渲染）；实为球场旁运动场的泛光
+  灯杆——节点 `man_made=mast` + `tower:type=lighting`，
+  UBC 一带实测 21 根成排，被按 ISOM 535 高塔画成 T。处理：
+  `tower:type` 含 lighting 的灯杆不渲染；通讯塔（实测含
+  45 米 Telus/Rogers 塔）、输电塔、烟囱、水塔照常保留。
+  取舍：改画小圆点也考虑过，但 21 个点成排仍是噪声，且
+  灯杆多在围栏场内（多为禁区）、无设点价值，故不渲染。
+
+验证：UBC 北上全图（侧栏无转角行、北标正立）、海岸图幅
+（49.2700,-123.2580）裁图（海面干净无弧线无褐圈、沙带贴
+岸无白缝、林冠不切水）、运动场图幅（灯杆 T 消失、两根真
+塔保留）、合成禁区两式裁图、QE 公园普通 + 积分赛回归
+（产物九件齐全、审计与说明表正常）、test_north_up 全过、
+净室解压起服务 24917 出图。
+
+附带修复（净室实测发现的旧版同病）：网页产物下载路径未做
+URL 解码，地图标题含中文时产物文件名在请求里是百分号
+编码、服务器按字面找文件而 404（预览图同样加载不出来）。
+`/files/` 处理器已加 unquote，中文标题产物可正常预览与
+下载（解码后仍有 resolve + 目录前缀校验兜底）。
+
+## 磁偏角建模：竖直磁北是算出来的（v6.18，端口 25317）
+
+来历：外部评审第 3 条指出——磁北线必须按磁偏角计算，不能
+把图面竖直直接定义成磁北。评审说得对：v6.17 之前投影按
+真北，磁北线画成图面竖直，等于把竖直「定义」成磁北；温哥华
+一带磁偏角约 +15°，图面上的「磁北」实际差了 15°。用户批准
+按此修正（2026-11-10），北线颜色/线宽/间距同时改为可调。
+
+**口径（本版定版）**：磁偏角 δ 按图心经纬度 + 出图当天日期
+自动计算（世界磁场模型 WMM2025，离线实现，见下）；渲染时
+投影把全部地形内容绕图心旋转 −δ（等值：图面方位 = 真方位
+− δ），图幅即磁北坐标框——取数范围按旋转后图框的外接框
+自动扩抓、渲染裁回图幅。磁北线照旧画图面竖直，但此时竖直
+指的确实是磁北：**竖直磁北是算出来的，不是定义出来的**，
+纸上量到的地物方位即磁方位，可直接与指北针读数对齐。
+
+**与 v6.17 移除的手动转角的区别**：手动转角是用户任意拨的
+版面角度，与地面方向无数据关系，曾导致北线/北标与地形
+脱钩出错，已整体移除且不得恢复（--rotate 仍按 0 处理，
+防回归测试继续钉住）；磁偏角不是版面选项，而是由地点与
+日期唯一确定的物理量，自动计算、只可覆盖数值（填错自担），
+UI 上没有任何转角入口。
+
+- **计算模块** `declination.py`：WMM2025 球谐合成（12 阶，
+  系数嵌自官方 WMM.COF 文件，Epoch 2025.0）+ 长期变化外推，
+  接口 `magnetic_declination(lat, lon, date=None)`，东偏为
+  正，日期缺省当天。全离线、不联网。
+- **三地核对**（2026-11-10 出图日期口径）：温哥华 UBC
+  +15.37°、北京奥林匹克森林公园 −7.58°、伦敦 +1.22°。交叉
+  验证两路：① 与 NOAA 官方 geomag C 代码的 Python 移植
+  pygeomag（其自身对 WMM2025 官方测试值验证）在全球 5° 网格
+  与三地逐点比对，差值 0.000°；② 温哥华与公开的 NOAA
+  WMM2025 城市磁偏角表（2026 年）+15.4°E 一致。三地对权威
+  值误差均 ≤0.5°（实测最大 0.03°，北京按 WMM2025 计算器
+  口径 −7.6°）。防回归测试 [0] 把这组数值钉死。
+- **UI/参数**：网页新增「磁偏角」行——按图心实时显示自动
+  值（如 +15.4°，后端 /declination 接口），输入框可手填
+  覆盖（留空 = 自动）；CLI `--declination` 同口径。出图
+  日志打印实际采用值与来源（自动/手动）。侧栏信息块新增
+  一行「磁偏角 +15.4° · 磁北线竖直（磁北）」，如实表述。
+- **北线样式可调**：网页 + CLI 新增磁北线颜色
+  （`--north-color`，默认 #E30613）、线宽（`--north-width`，
+  默认 0.45 pt）、间距（`--north-spacing`，短距离按图面
+  毫米、林地按地面米，默认现行 25 mm / 300 m）。三项默认
+  值即用户定下的现行红色家规矩，不动默认值产物不变。
+- **δ=0 回归锁**：显式 `--declination 0` 时 UBC 同图幅图面
+  区域与 v6.17 逐像素一致（实测差异 0.000%）；整幅仅差
+  侧栏新增的磁偏角一行（0.169%）。
+- **防回归测试升级**（test_north_up.py）：[0] 三地磁偏角对
+  权威值 ≤0.5°；[1] δ=+15.4° 时海岸图幅磁北线偏竖直实测
+  0.00°；[2a] 北标偏竖直 1.03°（窗口须贴飞镖本体量——窗口
+  放大时旋转后的地形浅灰像素混入会假出 10°，教训已记入
+  测试注释）；[2b] Main Mall 图面方位 = 真方位 − δ，几何
+  实测差 0.00°（无向方位、模 180° 比对；同一份几何双投影
+  器各投一次——abs() 吞符号 + 两次查询拿不同路段曾假出
+  「真方位 + δ」，教训已记入测试注释）；[3] --rotate 仍
+  被忽略且产物逐像素一致（0.000%）。
+- 验证：QE 公园普通 + 积分赛回归（自动磁偏角）、净室解压
+  起服务 25317 出温哥华图。自本版起生成器端口 25317
+  （25117 已被编辑器本地包在用户电脑上占用，避免同机相撞）。
+
+## 植被与通行性重构 + 核勘清单 + 地图质检（v6.19，端口 25517）
+
+本版落实 2026-11-10 McCartney Creek 同图对比后定下的三个
+P0（用户评审一、二、三节）与林地建成区画法修正，并把取舍
+逻辑组织为独立的制图综合阶段。背景：v6.18 的 McCartney 图
+北林区实测 98% 绿色、几乎全部塌成 410 一级——根因是把
+HRDEM 林冠覆盖率直接当通行性分级，BC 针叶林覆盖率普遍
+≥85%，整片林子必然同级。这是分级口径错误，不是数据错误。
+
+- **架构**：流水线改为 取数 → 综合/质检 → 渲染。新模块
+  `generalisation.py`（综合定级、证据记录、建成区判定、
+  核勘清单组装）与 `map_qc.py`（地图级质检）；主流程在
+  渲染前完成全部取舍，渲染器只画已定级的结果。
+- **植被四层分离**：覆盖（OSM 边界）/ 密度（林冠覆盖率、
+  OSM 密度标签）/ 可通行性 / 数据可信度分开建模。每个
+  植被面内部带 `confidence`（系统上限 medium——没有任何
+  实测数据时谁也不许自称 high）与 `evidence`（证据来源
+  字符串），供核勘清单与质检使用。
+- **硬规则（写死在 generalisation.grade_canopy_faces）**：
+  ① 没有通行性证据的森林默认 405 白——OSM 只有边界、
+  无密度标签的林地不推定任何绿色等级；② 林冠覆盖率只作
+  密度证据、保守映射：候选阈值下调为 ≥20% → 406 候选、
+  ≥50% → 408 候选、≥97% → 410 候选（v6.18 为
+  25%/60%/85% 直达定级）；③ **仅凭覆盖率最高定到 408**；
+  410 必须有佐证，二选一：(a) 与 OSM 显式密标签面
+  （scrub/wood 且 density=dense）重叠 ≥ max(100 m², 该面
+  5%)；(b) 规则推定——覆盖率 ≥97%、面积 ≥20,000 m²、
+  且无任何道路/小径穿过（深山密林、无路可达，推定不可
+  通行；此类在核勘清单里标「优先核实」）。无佐证的 410
+  候选一律降为 408，降级原因写进 evidence。
+- **核勘清单**（新产物 `<base>-survey.txt` / `-survey.json`，
+  网页结果区有下载）：列出低可信地物供实勘逐项核实——
+  林冠推断定级的植被面（≥1,000 m² 逐项列出位置/面积/
+  定级/证据；更小的面汇总计数）、仅凭 OSM 弱标签绘制的
+  线状物（小径类 highway 且无 surface/width/
+  trail_visibility 任一标签、长度 ≥30 m）、DEM 推测的
+  地形特征（小丘/凹地）、建筑密度推定的建成区。清单只
+  记录、不改变图面符号。文件头注明用途。
+- **地图质检**（新产物 `<base>-mapqc.txt` / `-mapqc.json`）：
+  必要元素核对（比例尺/等高距/磁北线与北标/磁偏角注记/
+  数据来源/生成日期；标题按定版省略、说明表按有无路线
+  记有/不适用）；符号使用清单（本图实际绘制的
+  ISOM 2017-2 / ISSprOM 2019-2 代码、计数与图框内面积，
+  个别代码为近似对应、已在报告中注明）；冲突告警：410
+  占植被面积 >30%、单一植被等级 >70%、等高线图面间距
+  <0.35 mm 的密区 >15%（由高程网格坡度推算）；备注含
+  林冠推断覆盖率与弱标签小径数。面积口径：OSM 大多边形
+  一律按图框裁剪后计（首版曾出现 405 面积虚增至图幅
+  7 倍的口径错误，已修正）；OSM 面与林冠记录合并统计、
+  跨层重叠未做并集扣除，报告中如实标注为近似口径。
+  只报告、不拦截出图；既有 course_audit 不动、分工不变
+  （QC 查整图，audit 查路线）。
+- **林地建成区画法**（style=forest 时）：居民区改画建成区
+  底色 + 主路网，抑制逐栋建筑——建成区范围 = OSM 铺装/
+  建成类面 ∪ 建筑密度推定面（100 m 网格内 ≥8 栋建筑的
+  格、向外缓冲 15 m）；建成区内单体 <400 m² 的建筑不画、
+  其建筑角特征点一并撤下；≥400 m² 的大地物保留逐栋。
+  推定面进核勘清单。短距离（sprint）维持逐栋不变。
+- **McCartney 固定测试**（参数见
+  reference/mccartney-benchmark.md；同要素同高程口径）：
+  林冠定级面积 v6.18 → v6.19：410 由 3,933,090 m²
+  （89%）→ **0**；408 由 254,838 → 4,224,228 m²；406
+  约持平（217,775 → 216,612 m²）。北林区样本框像素：
+  410 色族占比约 90% → 约 2.5%，白色（405) 3.9% →
+  19.0%，主导色由 #008040（410）变为 #60A080（408 量化
+  色），主导色占绿色比 60% → 45%。建筑 1,403 栋 →
+  抑制 1,372 栋、保留大地物 31 栋 + 推定建成区 5 片。
+  道路 475 段、水系 48 条、峭壁 6 处与 v6.18 逐项相同
+  （数据未动）；核勘清单 217 项、弱标签小径 105 条。
+- **诚实边界**：① 406 浅绿在本区仍不成带（样本框约
+  0.6%）——实测林冠面积 81.6% 的覆盖率 ≥97%，覆盖率
+  信号在成熟针叶林里饱和，任何覆盖率阈值都分不出
+  406 带；进一步的白/绿分化只能来自实勘通行性数据，
+  这正是核勘清单的用途，本版不靠编造证据换分布。
+  ② 408 上限仍是密度推断，不是实测通行性——图上每一
+  片 408 都在核勘清单里挂着。③ 岩石/峭壁候选提取
+  （DTM 坡度/曲率）是 v6.20 的 P1，本版未做；本版
+  峭壁仍只有 OSM 已标的（McCartney 6 处）。④ 质检面积
+  为近似合并口径（见上）。⑤ test_north_up 的 [1][2a]
+  [2b] 三项因 Overpass 全量查询超时中断、后以同口径
+  缓存要素断点补跑通过（磁北线 0.00°、北标 1.58°、
+  Main Mall 方位差 0.00°）；自动磁偏角 +15.4 与 δ=0
+  像素回归（[0][3]）在原跑中直接通过。
+- **追加（同日）：建筑填充一致性检查 + 网页可见性**。
+  用户在旧版 UBC 中心区图上指出同为建筑有的深灰有的
+  纯白。排查结论：当前管线建筑只有一种填充（调色板
+  建筑色），UBC 中心区 245 栋逐栋采样（图框内）为
+  0 栋白色；管线里唯一能产生「建筑形白斑」的机制是
+  渲染时静默跳过无效几何、footprint 露出白色底图。
+  处理两件：① 渲染器改用共用函数 building_draw_parts
+  ——无效建筑几何先经 make_valid 修复再按建筑色绘制，
+  不再静默露底（对有效几何零影响：UBC 同图改前改后
+  逐像素差异 0.000%）；② map_qc 新增「建筑填充一致
+  性」段：统计建筑色填充（正常/修复后）与露底（修
+  复失败）栋数，露底 >0 时告警并计数，修复数进备注。
+  网页首页同步增补可见性：标题旁加「v6.19 新版」徽标、
+  页头加本版新功能提示行、下载区的核勘清单/地图质检
+  链接标「★新」并补地图质检 JSON 链接——打开页面即
+  可见新版标识与新产物入口。验收含网页端全流程实跑
+  （净室起服务后网页提交林地 McCartney 基准任务与
+  短距离任务各一，产物逐个下载验 200 与内容）。
+
+## 地形综合 + 岩石峭壁候选 + 道路六级分类（v6.20，端口 25717）
+
+三个 P1 引擎项，全部在综合层（generalisation.py）实现，
+渲染器只画综合后的结果。植被规则未动（v6.19 口径）。
+
+- **地形综合（等高线）**。管线：显示网格（细网格双线性
+  放大 + 高斯平滑，与 v6.19 渲染平滑同口径，另加一级按
+  比例尺的平滑，1:15000 约 0.12 mm 纸面 σ）→ 按层提取
+  线 → Douglas–Peucker 抽稀（容差 0.10 mm 纸面）→ 偏离
+  校验 → 碎线抑制 → 陡坡避让断开 → 输出向量线由渲染器
+  绘制（计曲线注记沿最长线布放、白描边压线）。
+  **保形靠硬上限，不靠感觉**：每条抽稀线与「同一显示
+  网格、未抽稀」的基线等高线比对，最大偏离超过上限
+  **0.30 mm 纸面**即整条回退基线（计 fallbacks）；同时
+  报告基线顶点保留对应率（基线顶点落在上限距离内的
+  比例）。碎线抑制阈值（写死）：闭合圈面积 <50 m² 且
+  周长 <40 m 剔除；开放线长 <8 m 剔除。**陡坡避让**：
+  仅当等高线在道路符号边缘 0.25 mm 内的区段、其走向
+  与前后等高线间距 <0.60 mm（即密到要糊）时才断开，
+  断口 = 道路半宽 + 0.25 mm，保留段 <12 m 的碎段一并
+  丢弃。只做等高线让道路这一层，不做全面符号避让。
+  统计（条数/总长/剔除/断口/偏离均值·p95·最大/回退数）
+  进地图质检报告与日志。
+- **岩石/峭壁候选（只进核勘清单，绝不绘制）**。HRDEM
+  区：DTM 以 4 m 步长细采样 → 坡度（梯度）+ 曲率
+  （拉普拉斯）→ 候选掩膜 = 坡度 ≥**45°**；连通域过滤：
+  面积 ≥60 m²、落差（p95−p5）≥4 m，且（峰值坡度 ≥55°
+  或面积 ≥300 m²）；峰值 ≥60° 或面积 ≥1,000 m² 标
+  「高」优先。阈值定标依据：McCartney 全图 DTM 坡度
+  p99 = 44.2°，45° 约取最陡 1%；OSM 已标峭壁点位处
+  DTM 坡度中位仅 27.9°——窄沟壁被 DTM 平滑，DTM 候选
+  与 OSM 峭壁是两个总体，不可互证。核勘项含位置、面积、
+  峰值坡度、落差与证据说明（坡度构成 + 凸破占比）。
+  SRTM 回退区跳过提取并在清单文件头注明。OSM 已有
+  cliff/rock 照旧绘制（有来源）。
+- **道路与小径六级分类**。organise 阶段补采标签
+  （surface/width/trail_visibility/access/tracktype/
+  sac_scale/disused/abandoned），综合阶段定级，判定
+  顺序（先命中先定级）：
+
+  | 级 | 名称 | 判定（OSM 标签组合） | 图面线型 |
+  |---|---|---|---|
+  | ① | 汽车道路 | motorway…unclassified 等机动车 highway | 既有道路式样（白芯黑边/灰面）不变 |
+  | ② | 宽阔步道 | pedestrian；或 path 类 width ≥2 m；或 track 且 tracktype=grade1–3（非弱标签） | ISOM 504 系：宽黑边白芯通路（2.6/1.8 pt） |
+  | ③ | 普通小径 | 其余有通行证据的小径类（有 surface/width/visibility 等任一非弱标签） | ISOM 505：0.75 pt 长虚线 |
+  | ④ | 不明显的小径 | trail_visibility=bad/horrible/no；或 tracktype=grade4/5；或 sac_scale 属 demanding/alpine 级 | ISOM 506：0.6 pt 短虚线 |
+  | ⑤ | 可能无法通行 | disused/abandoned=yes，或 access=no/private（优先于其他判定） | 506 式短虚线、灰（ISOM 中性灰，不发明新色） |
+  | ⑥ | 疑似路径（待核勘） | 小径类且 surface/width/trail_visibility 全缺（= v6.19「弱标签」口径） | 0.6 pt 点线（点距加密，与 505/506 可辨） |
+
+  ⑥级与 v6.19 弱标签小径是同一集合（同口径合并，不
+  重复计数），进核勘清单；唯一口径变化：带 access=
+  no/private 的弱标签段按优先级改判 ⑤（不再进清单，
+  图上以 ⑤ 灰虚线表达其通行存疑）。线型全部取自既有
+  ISOM/ISSprOM 体系，不发明新颜色（⑤的灰为既有调色板
+  中性灰）。
+- **McCartney 固定测试**（v6.19 → v6.20，同要素同口径）：
+  等高线 314 条 → 263 条、总长 244,595 → 242,859 m
+  （−0.7%）；剔除小闭合圈 5、碎线 50；陡坡避让断开
+  9 处（共让出 404 m）；抽稀偏离均值 0.04 m / p95
+  0.11 m / 最大 0.71 m（上限 3.0 m 地面当量），超限
+  回退 0 条，基线保留对应率 99.92%。等高线极密区
+  （<0.35 mm）占比：原始地形口径 0.46% → 0.46%
+  （同口径持平）；图面口径（综合后显示网格）**0.39%**
+  ——较 v6.19 的 0.5% 再降。道路六级：①63 ②14 ③261
+  ④21 ⑤13 ⑥103，总段数 475 与基线一致（小径类 405
+  段按证据重分布：含 7 段机动车道因 access 改判 ⑤）。
+  岩石候选 **7 处**：全部沿西侧溪谷陡壁带分布（距水系
+  ≤50 m），其中 2 处贴合 OSM 已标峭壁线（11 m / 36 m）；
+  与 GVOC 成品图定性对照——GVOC 峭壁集中在中部主沟
+  与东北侧，我们的候选集中在西支沟：同为「溪谷陡壁」
+  地貌，但主沟沟壁 DTM 坡度仅约 28°、低于 45° 阈值
+  而未被捕获（见诚实边界）。核勘清单 217 → 223 项
+  （+7 岩石候选；⑥级项 63 → 62，一段弱标签因 access
+  改判 ⑤）。**植被零回归**：定级面积逐项与 v6.19 相同
+  （410 = 0、408 = 4,224,228 m²），样本框白色 19.2%
+  → 20.1%、主导色仍 408（#60A080）。QE 短距离回归：
+  普通与积分赛 controls.txt 与 v6.19 逐字一致，
+  audit/course.xml 仅时间戳不同；QE 等高线 19 → 15
+  条（剔小圈 3、碎线 1，偏离最大 0.21 m），岩石候选
+  0 处（平坦公园，符合预期）。test_north_up：[0][*][3]
+  原跑通过（δ 模型差 ≤0.03°、rotate 忽略像素差
+  0.000%）；[1][2a][2b] 因海岸图幅全量查询两次卡死在
+  代理连接上，按 v6.19 同法以同口径拆分抓取缓存断点
+  补跑通过（磁北线 0.00°、北标 0.80°、Main Mall 方位
+  差 0.00°），补跑口径已记入 test-output/north-results.txt。
+- **诚实边界**：① DTM 坡度是 4 m 网格上的量，窄于
+  约 8 m 的沟壁/岩壁会被平滑低估——OSM 峭壁点位坡度
+  中位 27.9° 即证据；候选清单是「陡坡面」清单，不是
+  「峭壁」清单，名称与条目都按候选口径，实勘确认后
+  才可成符号。② 等高线避让只处理「密区等高线 × 道路」
+  一种冲突；建筑、水系、文字注记的避让未做。③ 道路
+  定级的证据来自 OSM 标签完备度：同一条路在 OSM 里
+  标签越全等级越「实」，⑥级多寡首先反映数据完备度，
+  不是实地通行性的直接测量。④ 等高线注记改为手工
+  布放（每高程 ≤5 处、只在 ≥60 m 的线上），注记数量
+  较 v6.19 的 clabel 全量布放减少，属可读性取舍。
+  ⑤ 406 仍不成带等 v6.19 已记边界不变。
+
+## OOM 工程导出（v6.21，端口 25917）
+
+路线定案（2026-11-10）：四工位编辑器主用 + OpenOrienteering
+Mapper（OOM，OCAD 的免费开源替代）做最后精修，.omap 是两者
+之间的**单向桥**。每次生成在原有产物之外多出一份与地图同名
+的 `<名>.omap`（网页端在「生成结果」下载区获取），底图与带
+路线任务都产出；导出的只是**地形内容**，不含检查点与线路
+（OOM 本就不管线路设计，那是编辑器/Purple Pen 的事）。
+
+- **打开就是可编辑的真图**。在 OOM（0.9.6 稳定版，官网
+  https://www.openorienteering.org/apps/mapper/ ，Windows
+  x64 安装版：https://github.com/OpenOrienteering/mapper/
+  releases/download/v0.9.6/OpenOrienteering-Mapper-0.9.6-
+  Windows-x64.exe）中打开 .omap：等高线、植被、道路、水系、
+  建筑、点地物全部是矢量对象，可逐点逐面编辑、改符号、移
+  位，不是贴一张底图描图。每个对象带 `finch` 来源标签
+  （如 road:L3、veg:408、contour:index），在 OOM 里可按
+  标签筛选，本程序的原分类不因符号映射而丢失。
+- **符号集策略（论证结论）**：整份内嵌 Mapper 官方符号集，
+  不自建。林地按比例尺选 ISOM 2017-2 的 1:10000 集
+  （≥1:12500 用 1:15000 集），短距离用 ISSprOM 2019
+  1:4000 集；对象按 ISOM 编号（code）在所选集内现查内部
+  id 引用——id 只在单份文件内有效、绝不硬编码。符号集在
+  `omap_data/`（含 GPLv3 全文 COPYING-GPLv3.txt）：符号集
+  随 Mapper 项目按 **GPLv3** 授权、本包原样附带并注明出
+  处；复制进产物时剥离了各符号的说明文字（那是 IOF 规范
+  原文，不转载）与图标（OOM 可再生），只保留图形定义。
+  用符号集画出的地图产物本身不受 GPL 约束，约束只在符号
+  集文件的再分发上（正式商用分发前请再核授权口径）。
+- **逐类映射**（编号 = ISOM 2017-2 / ISSprOM 2019-2）：
+  等高线 101 / 计曲线 102；植被 405/406/408/410 与冠层
+  定级面同口径，开阔地/公园 401、果园 413、沙地 213、
+  裸岩 213、碎石地 211、沼泽 308、水体 301、铺装面
+  501、建筑 521；水系线常年 305 / 间断 306；铁路 509、
+  输电线与索道 510；墙 513（短距离 513.1）、栅栏 516、
+  树篱短距离 410.1 / 林地 416、悬崖 201；点地物：独立
+  树 417、巨石 204、泉 312、饮水点/喷泉 311、山洞
+  214、高塔 524、纪念碑/石堆 526、长凳/野餐桌 531（标
+  准集无此二者专用符号——与编辑器侧查证一致——用 531
+  特殊人造地物兜底，标签记原 kind）；山顶：林地 603.0
+  高程点 + 603.1 高程注记，短距离集无 603 → 115 点 +
+  ele 标签记高程。道路六级：林地 ①502/503、②504、
+  ③505、④506、⑤⑥507；短距离 ①501.19/501.8（铺装面宽
+  度线）、②505.2、③505.1、④506、⑤⑥507——标准集小径
+  只有三级，⑤⑥在 OOM 里同为 507，原级别靠 finch 标签
+  区分（见诚实边界）。
+- **地理配准**：投影 = UTM 分带（按图心自动选带），参考
+  点 = 图心（纸面参考点取原点），比例尺 = 本图标称比例
+  尺，combined 比例因子写入 UTM 在图心处的实测点比例因
+  子。**磁偏角按 v6.18 的 δ 写入**：declination 记 δ、
+  grivation = δ − 格网收敛角（pyproj 在图心实测）——OOM
+  的图面旋转以 grivation 为准，只写 declination 会被它
+  判不一致并自动改写；两者自洽时 OOM 里的磁北与成图一
+  致。坐标同源：顶点走与渲染同一条数据链（管线坐标 →
+  还原经纬度 → pyproj 精确投影 → 按 OOM 变换公式逆算纸
+  面坐标），不另起取数；等高线用综合成品线、建筑用渲
+  染同口径的可绘部分、面与建筑按图框裁剪（与图面范围
+  一致）。桥不单独成对象（桥段几何本就是道路的一部
+  分）；图框外的点地物不导（渲染同样不画）。
+- **验收实测（McCartney 固定基准 + QE）**：独立验证器
+  （只读 .omap 文件 + OSM 要素缓存真值）两地全过——
+  XML 计数逐项相符、符号引用零悬空、类型零不兼容；
+  绝对定位：McCartney 25 个 OSM 节点最大误差 0.007 m、
+  QE 364 个节点最大 0.003 m；两点距离：McCartney
+  2,125.42 m 真值 vs 反算差 0.005 m（0.0002%）、QE
+  990.86 m 差 0.001 m。对象数：McCartney 1,388 个、QE
+  1,225 个；管线→对象逐类对照与差额归因见
+  reference/mccartney-benchmark.md 的 v6.21 结果日志
+  （差额全部来自图框外 part 与裁剪切分，零无名丢失）。
+  回归：两地 PNG 与 v6.20 逐字节一致、QE 普通/Score 的
+  controls.txt 逐字节一致、test_north_up 全过（[0] 离线
+  直测 + [1][2a][2b] 缓存同口径补跑 + [3] 双跑像素一
+  致）。**真打开验证已做**：本机装上 Mapper 0.9.5
+  （Ubuntu 包）以 Xvfb 无头方式打开两地的 .omap，均被
+  Mapper 登记进最近文件列表（加载成功口径）；对照实验
+  ——截断损坏的同名文件不被登记，判据有效。目标版本
+  0.9.6 更新于 0.9.5，兼容方向无虞。
+- **诚实边界**：① 无头验证看不到 Mapper 的窗口内部：
+  declination/grivation 不一致警告是否弹框、符号在画布
+  上的实际显形，未能直接目验——配准自洽是按源码公式构
+  造并经独立反算验证的（误差毫米级），警告触发的可能
+  性很低但不为零；Windows 上首次打开时请瞥一眼有无警
+  告弹窗、光标读数是否合理。② 禁区：
+  短距离按 ISSprOM 口径给 520 实填禁入面；林地给 709
+  紫线纹禁区面——本生成器渲染为竖条纹、官方集只有斜线
+  纹，是最接近的标准表达，纹向不同。③ 道路 ⑤⑥ 级在
+  OOM 里同为 507（标准集小径只有三级），靠标签区分；
+  ⑤ 的灰色（渲染器口径）在标准集里没有对应符号，OOM
+  里按 507 黑虚线显示。④ retaining_wall 渲染器从简按
+  栅栏画、OOM 里按语义给墙符号——刻意的一处不一致，
+  标签记原 kind。⑤ .omap 里的图面几何是真 UTM 几何，
+  印刷 PNG 是本地近似投影（kx/ky 线性近似）的渲染，
+  两者在图框边缘可有亚米至数米级的口径差（本地近似本
+  身的误差带），.omap 内部自洽、以真实坐标为准。⑥ 单
+  向桥：OOM 里改过的图不回流；流程 = 生成与实勘修正
+  在本生成器/编辑器完成，最后一步才过桥精修。
