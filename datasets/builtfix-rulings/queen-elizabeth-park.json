@@ -1,0 +1,72 @@
+{
+ "anchor": {
+  "lat": 49.24211,
+  "lon": -123.1124
+ },
+ "name": "builtfix-rulings",
+ "provenance": "builtfix 轮（2026-12-01）存疑 9 件正射判读处置（builtfix-work/doubtful9-verdicts.md，CoV 2022 正射 0.075 m/px 逐件量测）。仅含须主动处置的 4 件；其余 5 件处置：522-020 设计弧保留（roof 通道不动）、501-080 差分碎片只规整不并入（保条目对齐，见 builtfix 报告）、501-186 直边＋端弧由分段拟合器处理、东侧前庭 501.1 线保留（真实车道边线）、RF-004 矩形已在 ruling-faces 侧车替换。",
+ "rulings": [
+  {
+   "action": "delete",
+   "id": "BF-DEL-028",
+   "kind": "paved",
+   "max_area": 8.0,
+   "reason": "OMAP-501-028（bays2 序号 27）：2.6×2.0 m 残余三角片落在草地/岩石灌木上，无任何铺装边可指回，删除。",
+   "window_stage": [
+    -3.0,
+    3.0,
+    -19.0,
+    -13.0
+   ]
+  },
+  {
+   "action": "arc_expand",
+   "buffer": 3.5,
+   "centre_stage": [
+    -382.5,
+    273.5
+   ],
+   "id": "BF-ARC-093",
+   "kind": "paved",
+   "radius": 36.9,
+   "reason": "OMAP-501-093：设计弧（正射白弧 5 点 Kasa R36.9 RMS 0.07），现行轮廓内缩 1.0–3.0 m，按弧外扩重描。",
+   "window_stage": [
+    -428.0,
+    -418.0,
+    258.0,
+    274.0
+   ]
+  },
+  {
+   "action": "arc_expand",
+   "buffer": 2.0,
+   "centre_stage": [
+    211.5,
+    -119.1
+   ],
+   "id": "BF-ARC-123",
+   "kind": "paved",
+   "radius": 15.8,
+   "reason": "OMAP-501-123：设计弧（Kasa R15.8 RMS 0.03），现行轮廓在弧内侧 0–1.5 m，按弧外扩重描。",
+   "window_stage": [
+    205.0,
+    232.0,
+    -128.0,
+    -100.0
+   ]
+  },
+  {
+   "action": "clip_west",
+   "id": "BF-CLIP-115",
+   "keep_E_min": -533.5,
+   "kind": "paved",
+   "reason": "OMAP-501-115：真实西路缘为直边 E≈−533.5，现行轮廓西摆 ~1.7 m 且西南尖刺（尖端 −539.5,−24.3）压相邻屋面无边可指；窗内 E<−533.5 部分切除。",
+   "window_stage": [
+    -545.0,
+    -525.0,
+    -32.0,
+    -14.0
+   ]
+  }
+ ]
+}

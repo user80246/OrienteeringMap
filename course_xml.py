@@ -32,6 +32,8 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
+from version import ENGINE_VERSION  # creator 版本号单一出处，禁止硬编码
+
 NS = "http://www.orienteering.org/datastandard/3.0"
 ET.register_namespace("", NS)
 
@@ -56,7 +58,7 @@ def export_course_xml(out_path, seq, codes, proj, half_w, half_h,
         "version": "3.0",
         "iofVersion": "3.0",
         "createDateTime": now,
-        "creator": "Finch Orienteering Map Generator v6.35",
+        "creator": f"Finch Orienteering Map Generator {ENGINE_VERSION}",
     })
     event = _el(root, "Event")
     _el(event, "Name", name)
