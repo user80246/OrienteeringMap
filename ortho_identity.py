@@ -39,8 +39,9 @@ UNK, PAVED, LAWN, VEGD, SOIL, WATER = 0, 1, 2, 3, 4, 5
 
 _TILE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "datasets", "cov-ortho-2022", "geotiff")
-_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                          "datasets", "cov-ortho-2022", "grid-cache")
+_CACHE_DIR = os.environ.get("ORIMAP_GRID_CACHE_DIR") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "datasets", "cov-ortho-2022", "grid-cache")  # v668 fix: cache out of PR
 _TILE_CRS = "EPSG:3157"  # BC Albers（CoV 2022 瓦片实测）
 
 
@@ -71,30 +72,55 @@ def _classify_rgb(R, G, B):
 
 
 class OrthoIdentity:
-    """帧级正射身份格（1 m，EPSG:3157 对齐）＋落界成面。"""
+    """帧级正射身份格（1 m，EPSG:3157 对齐）＋落界成面。
+
+    正射获取通用回退链（2026-12-21，v6.70）：本地 CoV tif
+    → 随包预计算身份格（grid-cache，按帧覆盖匹配＋清单
+    SHA 校验，1 m RGB 约 6 MB/帧，替代 677 MB tif 随包）
+    → City of Vancouver 官方 ArcGIS REST 2022 正射瓦片
+    （tiles.arcgis.com Orthophotos_2022，LOD11-21，z19
+    0.30 m/px 取样入 1 m 格，Export Tiles Allowed，
+    OGL-Vancouver 署名 City of Vancouver）→ Esri z19
+    → CoV 门户下载（403 时具名失败）。
+    全链失败记 LAST_STATUS，交付门具名 FAIL，不静默跳过。
+    旧签名把瓦片清单编进缓存签名：无 tif 时随包格签名
+    永不匹配、整层陪葬——处理中丢失，本轮修复。
+    """
+
+    LAST = None
+    LAST_STATUS = {"ok": False, "source": None,
+                   "known_frac": None, "failure": "not run"}
 
     def __init__(self, proj, half_w, half_h, log=print, esri=None):
+        OrthoIdentity.LAST = None  # v668: no cross-run stale grid
         self.ok = False
+        self.tile_errors = []
+        self.known_frac = None
         self.log = log
         self.proj = proj
         self._esri = esri
         self._esri_lawn_cache = None
+        self._esri_cls_cache = None
         try:
             self._build(proj, half_w, half_h, esri)
-        except Exception as e:  # 数据不可用：大声失败
-            log(f"  正射身份层：⚠ 初始化失败（{e}），本轮跳过")
+        except Exception as e:  # 数据不可用：大声失败＋入账
+            log(f"  正射身份层：⚠ 初始化失败（{e}），本轮跳过；"
+                "交付门将具名 FAIL。补救：把 CoV 2022 正射 tif "
+                "放入 datasets/cov-ortho-2022/geotiff/，或联网后"
+                "重跑（Esri/CoV 下载），或为该帧预计算身份格"
+                "放入 datasets/cov-ortho-2022/grid-cache/")
             self.ok = False
+            OrthoIdentity.LAST_STATUS = {
+                "ok": False, "source": None, "known_frac": 0.0,
+                "failure": str(e)[:300]}
 
-    def _esri_lawn_mask(self):
-        """Esri 夏季影像草坪证据（同格）：CoV 2022 是
-        落叶季，草坪欠检（第四轮实测 park 仅 560 m²）；
-        Esri 夏季影像上草坪＝亮绿＋低纹理，与 _classify_
-        rgb 同口径判 LAWN。双源分工：CoV 定界（1 m 格、
-        几何准），Esri 补季相（只补草坪一类、且 CoV 判
-        VEGD 处不覆盖——落叶季的深绿是常绿灌木/林地，
-        夏季同处读绿不作草坪）。不可用返回 None。"""
-        if self._esri_lawn_cache is not None:
-            return self._esri_lawn_cache
+    def _esri_cls(self):
+        """Esri 夏季影像同格分类（缓存）；不可用返回 None。
+        草坪补证与 green_ground 夏照佐证共用同一夏照读数
+        （2026-12-20 合并轮自 lawn-priority 支线嫁接）。"""
+        cache = getattr(self, "_esri_cls_cache", None)
+        if cache is not None:
+            return cache
         esri = self._esri
         if esri is None or getattr(esri, "img", None) is None:
             return None
@@ -106,16 +132,118 @@ class OrthoIdentity:
             pts = np.stack([XX.ravel(), YY.ravel()], 1)
             rgb = self._sample_esri(pts, esri)
             if rgb is None:
+                self.log("  正射身份层：⚠ Esri 夏季影像"
+                         "无可用采样（影像残缺/缺失），"
+                         "夏照证据不可用")
                 return None
             cls_e, _ = _classify_rgb(
                 rgb[:, 0].reshape(H, W), rgb[:, 1].reshape(H, W),
                 rgb[:, 2].reshape(H, W))
-            self._esri_lawn_cache = (cls_e == LAWN)
-            return self._esri_lawn_cache
-        except Exception:
+            self._esri_cls_cache = cls_e
+            return cls_e
+        except Exception as _ece:
+            self.log(f"  正射身份层：⚠ Esri 夏季影像分类"
+                     f"失效（{_ece}），夏照证据不可用")
             return None
 
+    def _esri_lawn_mask(self):
+        """Esri 夏季影像草坪证据（同格）：CoV 2022 是
+        落叶季，草坪欠检（第四轮实测 park 仅 560 m²）；
+        Esri 夏季影像上草坪＝亮绿＋低纹理，与 _classify_
+        rgb 同口径判 LAWN。双源分工：CoV 定界（1 m 格、
+        几何准），Esri 补季相（只补草坪一类、且 CoV 判
+        VEGD 处不覆盖——落叶季的深绿是常绿灌木/林地，
+        夏季同处读绿不作草坪）。不可用返回 None。"""
+        if self._esri_lawn_cache is not None:
+            return self._esri_lawn_cache
+        cls_e = self._esri_cls()
+        if cls_e is None:
+            return None
+        self._esri_lawn_cache = (cls_e == LAWN)
+        return self._esri_lawn_cache
+
     # ---------- 格构建 ----------
+    def _cache_valid(self, cache, sig):
+        if not os.path.exists(cache): return False
+        try:
+            z=np.load(cache)
+            if "sig" not in z.files or str(z["sig"])!=sig:
+                self.log("  正射身份层：格缓存无签名/不符，重建"); return False
+            return True
+        except Exception as e:
+            self.log(f"  正射身份层：格缓存损坏（{e}），重建"); return False
+
+
+    def _shipped_grid(self, x0, y0, x1, y1):
+        """随包预计算身份格：扫 grid-cache 全部 npz，凡范围
+        完整覆盖请求帧（EPSG:3157，1 m）者裁剪使用；清单
+        MANIFEST.json 在场时逐文件 SHA-256 校验，不符跳过
+        并公告。返回 (R,G,B,src) 或 None。通用机制：任何
+        区域只要预计算格随包/入缓存即可离线工作。"""
+        import glob as _glob
+        manifest = {}
+        _mp = os.path.join(_CACHE_DIR, "MANIFEST.json")
+        if os.path.exists(_mp):
+            try:
+                manifest = {e["file"]: e for e in
+                            json.load(open(_mp)).get("grids", [])}
+            except Exception as e:
+                self.log(f"  正射身份层：⚠ 身份格清单损坏（{e}），"
+                         "按无清单校验继续")
+        best = None
+        for path in sorted(_glob.glob(os.path.join(_CACHE_DIR,
+                                                   "*.npz"))):
+            name = os.path.basename(path)
+            ent = manifest.get(name)
+            if manifest and ent is None:
+                continue
+            if ent and ent.get("sha256"):
+                h = hashlib.sha256()
+                with open(path, "rb") as fh:
+                    for chunk in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(chunk)
+                if h.hexdigest() != ent["sha256"]:
+                    self.log(f"  正射身份层：⚠ 随包身份格 {name} "
+                             "SHA 校验不符，跳过")
+                    continue
+            try:
+                z = np.load(path)
+                R, G, B = z["R"], z["G"], z["B"]
+                gx0, gy1 = float(z["x0"]), float(z["y1"])
+                src = str(z["src"]) if "src" in z.files else "grid"
+            except Exception as e:
+                self.log(f"  正射身份层：⚠ 随包身份格 {name} "
+                         f"不可读（{e}），跳过")
+                continue
+            H, W = R.shape
+            if gx0 <= x0 and gy1 >= y1 and \
+                    gx0 + W >= x1 and gy1 - H <= y0:
+                c0, c1 = int(x0 - gx0), int(x1 - gx0)
+                r0, r1 = int(gy1 - y1), int(gy1 - y0)
+                Rc, Gc, Bc = (R[r0:r1, c0:c1], G[r0:r1, c0:c1],
+                              B[r0:r1, c0:c1])
+                known = float(((Rc | Gc | Bc) > 0).mean())
+                if best is None or known > best[0]:
+                    best = (known, Rc, Gc, Bc,
+                            f"{src}（随包身份格 {name}）")
+        if best is None:
+            return None
+        return best[1], best[2], best[3], best[4]
+
+
+    def _use_shipped(self, x0, y0, x1, y1):
+        got = self._shipped_grid(x0, y0, x1, y1)
+        if got is None:
+            self.log("  正射身份层：无本地 tif 且随包身份格"
+                     "不覆盖本帧，继续 Esri/下载回退")
+            return False
+        self.R, self.G, self.B, self.src = got
+        self.x0, self.y1 = float(x0), float(y1)
+        self.log(f"  正射身份层：命中随包身份格（{self.src}，"
+                 f"{self.R.shape[1]}×{self.R.shape[0]} m，"
+                 "无 tif 离线口径）")
+        return True
+
     def _build(self, proj, half_w, half_h, esri):
         from pyproj import Transformer
         lats, lons = [], []
@@ -135,9 +263,17 @@ class OrthoIdentity:
         key = hashlib.md5(
             f"{x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f}".encode()
         ).hexdigest()[:12]
+        self.src = None
         os.makedirs(_CACHE_DIR, exist_ok=True)
         cache = os.path.join(_CACHE_DIR, f"oi-{key}.npz")
-        if os.path.exists(cache):
+        _tl=[]
+        try:
+            _tl=self._cov_tiles(None)[0]
+            sig=hashlib.md5("|".join(sorted(f"{os.path.basename(t)}:{os.path.getsize(t)}" for t in _tl)).encode()).hexdigest()[:16]
+        except Exception as e:
+            sig="nosig"; self.log(f"  正射身份层：缓存签名不可算（{e}）")
+        if esri is not None and getattr(esri,"img",None) is not None: sig+="|esri"
+        if self._cache_valid(cache, sig):
             # grid-cache 命中：所用 npz 经统一瓦片服务登记
             # 一次（每进程一次；键口径逐字不动）。
             if not getattr(OrthoIdentity, "_grid_registered", False):
@@ -157,6 +293,8 @@ class OrthoIdentity:
             self.src = str(z["src"])
             self.log(f"  正射身份层：命中格缓存（{self.src}，"
                      f"{self.R.shape[1]}×{self.R.shape[0]} m）")
+        elif not _tl and self._use_shipped(x0, y0, x1, y1):
+            pass
         else:
             gx = np.arange(x0, x1 + 1)
             gy = np.arange(y1, y0 - 1, -1)  # 行 0 = 北
@@ -166,9 +304,13 @@ class OrthoIdentity:
                 pts, bbox_lonlat=(min(lons), min(lats),
                                   max(lons), max(lats)))
             if rgb is None:
+                rgb = self._sample_cov_rest(pts)
+                if rgb is not None:
+                    self.src = "CoV 2022 正射 REST 瓦片"
+            if rgb is None:
                 rgb = self._sample_esri(pts, esri)
                 self.src = "Esri z19 旁证"
-            else:
+            elif not getattr(self, "src", None):
                 self.src = "CoV 2022 正射"
             if rgb is None:
                 raise RuntimeError("CoV 瓦片与 Esri 影像均不可用")
@@ -177,11 +319,17 @@ class OrthoIdentity:
             self.G = rgb[:, 1].reshape(shp)
             self.B = rgb[:, 2].reshape(shp)
             self.x0, self.y1 = float(x0), float(y1)
-            np.savez_compressed(
-                cache, R=self.R, G=self.G, B=self.B,
-                x0=self.x0, y1=self.y1, src=self.src)
+            _tmp=cache[:-4]+".tmp.npz"
+            np.savez_compressed(_tmp, R=self.R, G=self.G, B=self.B,
+                x0=self.x0, y1=self.y1, src=self.src, sig=sig)
+            os.replace(_tmp, cache)
+            try:
+                _gi=os.path.join(_CACHE_DIR,".gitignore")
+                if not os.path.exists(_gi): open(_gi,"w").write("*\n!.gitignore\n")
+            except Exception: pass
             self.log(f"  正射身份层：格构建完成（{self.src}，"
                      f"{shp[1]}×{shp[0]} m）")
+        self.known_frac=float(((self.R|self.G|self.B)>0).mean())
         self.cls, self.std5 = _classify_rgb(self.R, self.G, self.B)
         # 全格引擎坐标（向量化 Projector 公式），供掩膜采样
         H, W = self.cls.shape
@@ -197,6 +345,71 @@ class OrthoIdentity:
         else:
             self.EX, self.EY = ex, ey
         self.ok = True
+        OrthoIdentity.LAST = self
+        OrthoIdentity.LAST_STATUS = {
+            "ok": True, "source": getattr(self, "src", None),
+            "known_frac": self.known_frac, "failure": None}
+
+
+    # City of Vancouver 官方 2022 正射 ArcGIS REST 瓦片
+    _COV_REST = ("https://tiles.arcgis.com/tiles/qrcTTRTwUoS8N47o"
+                 "/arcgis/rest/services/Orthophotos_2022/MapServer"
+                 "/tile/{z}/{y}/{x}")
+    _COV_REST_Z = 19  # 0.2986 m/px，1 m 身份格足够；LOD21=7.5cm
+
+    def _sample_cov_rest(self, pts):
+        """CoV 官方 REST 瓦片取样（新区域主源，无 tif/无随包
+        格时）。瓦片缓存 .tile-cache/cov2022-rest/，失败返回
+        None 并公告，继续下一回退。"""
+        import math, urllib.request
+        from concurrent.futures import ThreadPoolExecutor
+        z = self._COV_REST_Z
+        lon, lat = self._tf_inv.transform(pts[:, 0], pts[:, 1])
+        n = 2 ** z
+        fx = (lon + 180.0) / 360.0 * n
+        fy = (1.0 - np.log(np.tan(np.radians(lat)) +
+              1.0 / np.cos(np.radians(lat))) / np.pi) / 2.0 * n
+        tx, ty = fx.astype(int), fy.astype(int)
+        px = ((fx - tx) * 256).astype(int)
+        py = ((fy - ty) * 256).astype(int)
+        cache = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             ".tile-cache", "cov2022-rest", str(z))
+        os.makedirs(cache, exist_ok=True)
+        tiles = sorted(set(zip(tx.tolist(), ty.tolist())))
+        def fetch(t):
+            x, y = t
+            path = os.path.join(cache, f"{x}-{y}.jpg")
+            if not os.path.exists(path):
+                url = self._COV_REST.format(z=z, y=y, x=x)
+                req = urllib.request.Request(
+                    url, headers={"User-Agent": "OrienteeringMap/6.70"})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    data = r.read()
+                if data[:2] != b"\xff\xd8":
+                    raise RuntimeError(f"tile {x},{y} not JPEG")
+                open(path + ".tmp", "wb").write(data)
+                os.replace(path + ".tmp", path)
+            from PIL import Image
+            return t, np.asarray(Image.open(path).convert("RGB"))
+        imgs, failed = {}, 0
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for fut in [ex.submit(fetch, t) for t in tiles]:
+                try:
+                    t, img = fut.result(); imgs[t] = img
+                except Exception:
+                    failed += 1
+        if not imgs:
+            self.log(f"  正射身份层：⚠ CoV REST 瓦片全失败"
+                     f"（{failed}/{len(tiles)}），继续回退")
+            return None
+        rgb = np.zeros((len(pts), 3), np.uint8)
+        for t, img in imgs.items():
+            m = (tx == t[0]) & (ty == t[1])
+            rgb[m] = img[py[m], px[m]]
+        self.log(f"  正射身份层：CoV 官方 REST 2022 正射 z{z} "
+                 f"瓦片 {len(imgs)}/{len(tiles)}（失败 {failed}；"
+                 "© City of Vancouver, OGL-Vancouver）")
+        return rgb
 
     def _cov_tiles(self, bbox_lonlat=None):
         """经统一瓦片服务（tile_service）取 CoV 2022 瓦片
@@ -257,6 +470,7 @@ class OrthoIdentity:
         out = np.zeros((len(pts), 3), np.uint8)
         hit = np.zeros(len(pts), bool)
         for tp in tiles:
+          try:
             with rasterio.open(tp) as ds:
                 b = ds.bounds
                 m = (~hit) & (pts[:, 0] >= b.left) & \
@@ -272,6 +486,10 @@ class OrthoIdentity:
                 idx = np.where(m)[0][good]
                 out[idx] = vals[good][:, :3]
                 hit[idx] = True
+          except Exception as e:
+            self.tile_errors.append(f"{os.path.basename(str(tp))}: {e!r}"[:200])
+            self.log(f"  正射身份层：瓦片读取失败已跳过 {os.path.basename(str(tp))}（{e}）")
+            continue
         if hit.mean() < 0.5:
             return None
         return out
@@ -336,30 +554,60 @@ class OrthoIdentity:
         return mask
 
     def _contour_poly(self, comp_mask):
-        """格分量 → 引擎 XY 多边形（最大外环）。"""
+        """格分量 → 引擎 XY 多边形（保洞，2026-12-20）。
+
+        旧口径只取最大外环、洞全填：green_ground 轮廓吞
+        掉洞内草坪、park 轮廓吞掉洞内植被，身份面彼此
+        重叠，终局互斥划分按植被优先把草坪盖成绿——
+        身份证据在成面一步丢失。改偶奇深度：环按面积
+        降序，深度偶数加、奇数挖洞。返回 Polygon 或
+        MultiPolygon（调用方按 geoms 拆分）。"""
         from shapely.geometry import Polygon as ShPoly
+        from shapely.ops import unary_union as _uu_cp
         from skimage import measure as skim
         conts = skim.find_contours(comp_mask.astype(float), 0.5)
         if not conts:
             return None
-        conts.sort(key=len, reverse=True)
-        rc = conts[0]
-        gx = self.x0 + rc[:, 1]
-        gy = self.y1 - rc[:, 0]
-        lon, lat = self._tf_inv.transform(gx, gy)
-        xy = [self.proj(la, lo) for la, lo in zip(lat, lon)]
-        if len(xy) < 4:
+        rings = []
+        for rc in conts:
+            if len(rc) < 4:
+                continue
+            gx = self.x0 + rc[:, 1]
+            gy = self.y1 - rc[:, 0]
+            lon, lat = self._tf_inv.transform(gx, gy)
+            xy = [self.proj(la, lo) for la, lo in zip(lat, lon)]
+            if len(xy) < 4:
+                continue
+            p = ShPoly(xy)
+            if not p.is_valid:
+                p = p.buffer(0)
+            for q in (list(p.geoms) if p.geom_type
+                      == "MultiPolygon" else [p]):
+                if q.geom_type == "Polygon" and not q.is_empty \
+                        and q.area >= 1.0:
+                    rings.append(q)
+        if not rings:
             return None
-        p = ShPoly(xy)
-        if not p.is_valid:
-            p = p.buffer(0)
-        if p.is_empty or p.geom_type != "Polygon":
+        rings.sort(key=lambda q: q.area, reverse=True)
+        result = None
+        for i, ring in enumerate(rings):
+            depth = sum(1 for other in rings[:i]
+                        if other.contains(ring.representative_point()))
+            if depth % 2 == 0:
+                result = ring if result is None \
+                    else _uu_cp([result, ring])
+            elif result is not None:
+                result = result.difference(ring)
+        if result is None or result.is_empty:
             return None
-        return p
+        if not result.is_valid:
+            result = result.buffer(0)
+        return result if not result.is_empty else None
 
     # ---------- 身份成面 ----------
     def faces(self, zones_xy, planes_xy, parking_xy, exist_xy,
-              overlay=False, veg_zones_xy=None, bed_zones_xy=None):
+              overlay=False, veg_zones_xy=None, bed_zones_xy=None,
+              forest_lawn_zones_xy=None, ground_grid=None):
         """返回 [(kind, poly, area)]，kind ∈ park /
         planting_bed / green_ground。zones 外不落面；
         parking 面内不落面（定案）；与 exist（已有具体
@@ -394,7 +642,10 @@ class OrthoIdentity:
             cnts.append(ndimage.uniform_filter(
                 (cls == k).astype(np.float32), 3))
         cls_f = np.argmax(np.stack(cnts), axis=0).astype(np.uint8)
-        cls = np.where(zone, cls_f, cls)
+        _fz_all = self._xy_to_grid_rc(forest_lawn_zones_xy) \
+            if forest_lawn_zones_xy else None
+        cls = np.where(zone | _fz_all, cls_f, cls) \
+            if _fz_all is not None else np.where(zone, cls_f, cls)
         stats = {"zone_cells": int(zone.sum()),
                  "paved_frac_in_zone":
                      float((cls[zone] == PAVED).mean())}
@@ -406,11 +657,80 @@ class OrthoIdentity:
             lawn_m = lawn_m | (zone & _el & (cls != VEGD))
             stats["esri_lawn_cells"] = int((zone & _el).sum())
         targets.append(("park", lawn_m, 25.0))
+        # 林地身份面内草坪切分（2026-12-20）：forest_unknown
+        # 身份面常圈进草坪（QE 文献门评测：405 的 60.5%、
+        # 假绿 46.7% 压成图草坪黄，同一病——身份作用域
+        # 此前只有硬面簇＋公园开敞面，林内草坪从未被辨
+        # 识，处理中丢失）。林内只认 CoV 落叶季 LAWN 格
+        # （亮绿低纹理、冠层落叶后地面可见），不并 Esri
+        # 夏季补证——夏照冠层间隙读绿不作林内草坪证据。
+        # 草坪面经纠错覆盖裁软面（forest_unknown 在
+        # _soft_id 内），把草坪从林地身份面切出归 401。
+        if _fz_all is not None:
+            _fl = _fz_all & (cls == LAWN) & ~lawn_m
+            stats["forest_lawn_cells"] = int(_fl.sum())
+            targets.append(("park", _fl, 25.0))
         soil_in = zone_b & (cls == SOIL) & plane
         targets.append(("planting_bed", soil_in, 20.0))
         vegd_in = zone_b & (cls == VEGD) & plane
         targets.append(("planting_bed", vegd_in, 25.0))
         vegd_out = zone_v & (cls == VEGD) & ~plane & ~park_m
+        # green_ground 身份地面证据收紧（2026-12-20）：冬照
+        # VEGD 是冠层读数，冠下草坪同读深绿；身份带 406
+        # 下限，须地面层佐证（低带份额达既有 406 阶梯界）
+        # 才认。地面采样充足而份额不足 = 冠层读数，不落
+        # 身份、交回下层；地面采样不足 = 证据缺席，保留
+        # 并记账。无低带格公告降级保留旧口径，不静默。
+        # SOIL 裸土是地面读数，不走本门（见 soil_out）。
+        stats["green_ground_vegd_cells_before"] = int(vegd_out.sum())
+        if ground_grid is not None:
+            try:
+                import lidar_lowband as _lb_gg
+                _ev = _lb_gg.ground_identity_evidence(
+                    ground_grid, self.EX, self.EY)
+            except Exception as _gge:
+                _ev = None
+                self.log(f"  正射身份层：⚠ green_ground 地面"
+                         f"证据门失效（{_gge}），保留旧口径")
+            if _ev is not None:
+                _dropped = vegd_out & ~_ev["keep"]
+                stats["green_ground_vegd_cells_dropped_canopy"] = \
+                    int(_dropped.sum())
+                stats["green_ground_vegd_cells_unknown_kept"] = \
+                    int((vegd_out & ~_ev["sampled"]).sum())
+                stats["green_ground_ground_gate"] = {
+                    "win_m": _ev["win_m"], "thr": _ev["thr"],
+                    "gnd_gate": _ev["gnd_gate"]}
+                vegd_out = vegd_out & _ev["keep"]
+        else:
+            # 合并轮冲突解决：两支线各有一套 green_ground 门
+            # （lawn 支线 9 m 格份额+夏照佐证 / green-ground
+            # 支线 15 m 窗+证据缺席保留），同阈值同证据不双门
+            # 叠加。低带在场走 15 m 门（上）；无低带时嫁接
+            # lawn 支线夏照佐证：夏季同处读 VEGD/SOIL 才认，
+            # 读草坪/铺装不认；夏照也无才保留旧口径记账。
+            stats["green_ground_ground_gate"] = None
+            _cls_e = self._esri_cls() \
+                if vegd_out.any() else None
+            if _cls_e is not None:
+                _summer_ok = (_cls_e == VEGD) \
+                    | (_cls_e == SOIL)
+                stats["green_ground_cut_summer_cells"] = \
+                    int((vegd_out & ~_summer_ok).sum())
+                stats["green_ground_kept_no_source_cells"] = 0
+                vegd_out = vegd_out & _summer_ok
+                self.log("  正射身份层：无低带格，green_ground "
+                         "走夏照佐证口径（切 "
+                         f"{stats['green_ground_cut_summer_cells']}"
+                         " 格）")
+            else:
+                stats["green_ground_cut_summer_cells"] = 0
+                stats["green_ground_kept_no_source_cells"] = \
+                    int(vegd_out.sum())
+                self.log("  正射身份层：⚠ 无低带格且无夏照，"
+                         "green_ground 保留旧口径（冠层读数"
+                         "未收紧，记账）")
+        stats["green_ground_vegd_cells_after"] = int(vegd_out.sum())
         targets.append(("green_ground", vegd_out, 25.0))
         soil_out = zone_v & (cls == SOIL) & ~plane & ~park_m
         targets.append(("green_ground", soil_out, 40.0))

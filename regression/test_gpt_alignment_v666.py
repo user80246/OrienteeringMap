@@ -214,7 +214,7 @@ check("505 stays 30% even on heavy highway class",
       and rs.census_plans(
           [{"symbol": "505", "hw": "motorway",
             "pieces": [[(0, 0), (10, 0)]]}])
-      ["tier_len"] == {("505", "light"): 10.0})
+      ["tier_len"] == {"505|light": 10.0})
 with tempfile.TemporaryDirectory() as td:
     cfgp = os.path.join(td, "road-tier.json")
     with open(cfgp, "w") as f:

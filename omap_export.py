@@ -69,6 +69,7 @@ road:L3、veg:408、contour:index），在 OOM 里可按标签筛选，
 本类别的原分类不因符号回退而丢失。
 """
 
+from version import ENGINE_VERSION  # .omap notes 版本号单一出处
 import copy
 import math
 import xml.etree.ElementTree as ET
@@ -207,6 +208,14 @@ def summarize_unresolved(areas, canopy, sea_fill, frame_poly=None):
     调用时无汇总传入，内部用同一函数现算（回退路径，同一
     函数、同一口径）。本函数为纯汇总，不写盘、不打印。
     """
+    try:  # fix6 exclusive union areas, same builder as gate
+        import ground_identity as _gi6
+        _t,_i=_gi6.unresolved_table(areas,canopy,frame_poly,AREA_CODES,_SKIP_KINDS)
+        # sea_fill water faces: fall through to legacy only if present unmapped
+        if not sea_fill:
+            return _t
+    except Exception as _e6:
+        print(f"警告：未决互斥汇总失败，回退旧口径 {_e6!r}", file=__import__("sys").stderr)
     _out = {}
 
     def _count(kind, geom):
@@ -1201,11 +1210,12 @@ def export_omap(out_path, ctx):
     _anote = ctx.get("alignment_note")
     if _anote:
         _notes_warn += " | " + str(_anote).replace("\n", " | ")
-    notes.text = (f"{ctx['title']} | Finch 定向地图生成器 .omap "
+    notes.text = (f"{ctx['title']} | Finch 定向地图生成器 {ENGINE_VERSION} .omap "
                   f"导出（单向桥，供 OpenOrienteering Mapper 精修）"
                   f" | 符号集 {SET_LABELS[key]} © OpenOrienteering "
                   f"Mapper 项目（GPLv3，见 omap_data/COPYING-"
-                  f"GPLv3.txt） | 地物带 finch 标签标明来源类别"
+                  f"GPLv3.txt） | Data: © OpenStreetMap contributors "
+                  f"(ODbL) | 地物带 finch 标签标明来源类别"
                   + _notes_warn)
     root.append(gr.georef_element())
     root.append(copy.deepcopy(colors_src))
@@ -1254,8 +1264,15 @@ def export_omap(out_path, ctx):
                       encoding="utf-8") as _f:
                 _json.dump(_unres, _f, ensure_ascii=False,
                            indent=1)
-        except Exception:
-            pass
+        except Exception as _e6s:
+            print(f"警告：.unresolved.json 写出失败 {_e6s!r}", file=__import__("sys").stderr)
+    if not _unresolved:  # fix6 clear stale sidecar
+        try:
+            import os as _os6
+            _up=str(out_path)+".unresolved.json"
+            if _os6.path.exists(_up): _os6.remove(_up)
+        except Exception as _e6c:
+            print(f"警告：旧 .unresolved.json 清理失败 {_e6c!r}", file=__import__("sys").stderr)
     stats["_total_objects"] = len(objects)
     stats["_symbol_set"] = SET_LABELS[key]
     stats["_georef"] = {"zone": gr.zone, "north": gr.north,

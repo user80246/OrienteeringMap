@@ -123,11 +123,19 @@ def _union(polys):
 
 
 def _valid_geom(geom):
-    """任意几何修复为有效形（裁切口径用）；失败原样返回。"""
-    if geom is None or geom.is_empty or geom.is_valid:
+    """任意几何修复为有效形（裁切口径用）。
+
+    无效面（洞在壳外等）必须 make_valid 后再进差分/并集，
+    否则 TopologyException 使整段裁切被跳过、边线墨整段
+    留在铺装平面内（闭口端点残余）。修复失败返回 None，
+    调用方按无裁切形处理并由守关账暴露，不得原样返回
+    无效形让下游再抛。"""
+    if geom is None or geom.is_empty:
+        return geom
+    if geom.is_valid:
         return geom
     parts = _valid_parts(geom)
-    return _union(parts) if parts else geom
+    return _union(parts) if parts else None
 
 
 def _canopy_geom(item):
@@ -159,7 +167,9 @@ def visible_paved(areas, canopy=()):
     plane_vis = plane_u
     if plane_u is not None and cover_u is not None:
         try:
-            plane_vis = plane_u.difference(_valid_geom(cover_u))
+            _cv = _valid_geom(cover_u)
+            plane_vis = plane_u.difference(_cv) if _cv is not None \
+                else plane_u
             if plane_vis.is_empty:
                 plane_vis = None
         except Exception:
@@ -196,17 +206,42 @@ def split_coords_outside(coords, clip_u):
     cs = [tuple(c) for c in coords]
     if clip_u is None or len(cs) < 2:
         return [cs] if len(cs) >= 2 else []
+    clip_v = _valid_geom(clip_u)
+    if clip_v is None or clip_v.is_empty:
+        return [cs]
     try:
-        rest = LineString(cs).difference(_valid_geom(clip_u))
+        rest = LineString(cs).difference(clip_v)
     except Exception:
-        # 裁切失败不得整段保留面内墨（闭口端点来源）：
-        # 以修复后的裁切形重试，仍失败才直通并由守关账
-        # 深置/闭口计数具名暴露，不静默。
         try:
-            rest = LineString(cs).difference(
-                _union(_valid_parts(clip_u)))
+            from shapely import set_precision
+            rest = set_precision(LineString(cs), 0.001).difference(
+                set_precision(clip_v, 0.001))
         except Exception:
-            return [cs]
+            # Last resort: subdivide and keep only sub-segments
+            # whose midpoint is outside the plane.  Returning the
+            # whole line would leave ink + closed mouths deep
+            # inside the platform (the fusion residual itself).
+            out, cur = [], [cs[0]]
+            for a, b in zip(cs, cs[1:]):
+                n = max(1, int(LineString([a, b]).length / 0.5) + 1)
+                for t in range(n):
+                    p0 = (a[0] + (b[0] - a[0]) * t / n,
+                          a[1] + (b[1] - a[1]) * t / n)
+                    p1 = (a[0] + (b[0] - a[0]) * (t + 1) / n,
+                          a[1] + (b[1] - a[1]) * (t + 1) / n)
+                    mid = Point((p0[0] + p1[0]) / 2,
+                                (p0[1] + p1[1]) / 2)
+                    if clip_v.covers(mid):
+                        if len(cur) >= 2:
+                            out.append(cur)
+                        cur = [p1]
+                    else:
+                        if not cur or cur[-1] != p0:
+                            cur = [p0]
+                        cur.append(p1)
+            if len(cur) >= 2:
+                out.append(cur)
+            return out
     return [list(g.coords) for g in line_parts(rest)]
 
 
@@ -215,10 +250,17 @@ def clip_surface(geom, clip_u):
     旧 QE 山顶窗 _fus_clip 的通用化）。"""
     if geom is None or geom.is_empty or clip_u is None:
         return geom
-    try:
-        return _valid_geom(geom).difference(_valid_geom(clip_u))
-    except Exception:
+    g2, c2 = _valid_geom(geom), _valid_geom(clip_u)
+    if g2 is None:
         return geom
+    if c2 is None or c2.is_empty:
+        return g2
+    try:
+        return g2.difference(c2)
+    except Exception:
+        from shapely import set_precision
+        return set_precision(g2, 0.001).difference(
+            set_precision(c2, 0.001))
 
 
 def offset_edge_lines(coords, dist_m):
@@ -291,14 +333,16 @@ def clip_505_edges(specs, surf_polys, plane_clip_u):
                 lines_out.append(off)
                 after += off.length
                 continue
-            try:
-                rest = off.difference(_valid_geom(clip_u))
-            except Exception:
+            _cv = _valid_geom(clip_u)
+            if _cv is None or _cv.is_empty:
+                rest = off
+            else:
                 try:
-                    rest = off.difference(
-                        _union(_valid_parts(clip_u)))
+                    rest = off.difference(_cv)
                 except Exception:
-                    rest = off
+                    from shapely import set_precision
+                    rest = set_precision(off, 0.001).difference(
+                        set_precision(_cv, 0.001))
             for g in line_parts(rest):
                 lines_out.append(g)
                 after += g.length
