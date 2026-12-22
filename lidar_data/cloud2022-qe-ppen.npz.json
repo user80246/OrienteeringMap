@@ -1,0 +1,19 @@
+{
+ "product": "pulse grids for engine grading chain (DATA, not grades)",
+ "built_by": "test-output/engine-landing-2026-11-26/build_ppen.py",
+ "source_store": "test-output/qe-match/m1-tin/store/ (M1-TIN production point store)",
+ "calibre": "identical to working-chain pulses_full.py + full_halves.py: usable = class not in {7,18} and flag in {0,3}; pulse key (gt, ps); pulse attributed to cell of its deepest return (min hA); PPEN = deepest <2 m; PGND = deepest <0.3 m; half = ((gt*1e7)+ps*1000003)&1; BAND_h = returns class!=2, 0.3<=h<2 per half; TOT_h = usable returns per half",
+ "frame": "stage frame, anchor lat 49.2417 lon -123.112, 1230x1230 @1 m, cell (r,c) centre = (c-614.5, 614.5-r) m",
+ "totals": {
+  "PPEN": 37344994,
+  "PGND": 34790212,
+  "BAND_h0": 1733442,
+  "BAND_h1": 1734185,
+  "TOT_h0": 36404729,
+  "TOT_h1": 36407305,
+  "PPEN_h0": 18671280,
+  "PPEN_h1": 18673714,
+  "PGND_h0": 17393400,
+  "PGND_h1": 17396812
+ }
+}

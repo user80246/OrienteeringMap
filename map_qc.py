@@ -95,9 +95,9 @@ _CODE_NAME = {1: "401", 2: "405", 3: "406", 4: "407", 5: "408",
 
 
 def _assignment_grid(ctx, cell=10.0):
-    """按渲染 z 语义合成指派分区（默认 10 m 格）：下层 areas
-    （forest/campus，z 0.4、面积降序）→ 冠层记录（z 0.5、
-    列表序）→ 上层 areas（z 1、面积降序）；每格取最上层
+    """按渲染 z 语义合成指派分区（默认 10 m 格）：层级合同
+    基底<待勘<植被<水<道路面<建筑（ground_identity
+    LAYER_ZORDER）；每格取最上层
     绘制——植被等级记码 1–7、非植被面记压盖 occ。返回
     (grade, occ) 或 None（异常时整体跳过，质检不拦截）。"""
     try:
@@ -130,17 +130,33 @@ def _assignment_grid(ctx, cell=10.0):
             else:
                 occ[m] = True
 
-        areas = ctx.get("areas") or []
-        under = [(k, p) for k, p in areas
-                 if k in ("forest", "campus")]
-        over = [(k, p) for k, p in areas
-                if k not in ("forest", "campus")]
-        for kind, poly in sorted(under, key=lambda a: -a[1].area):
+        # 出图顺序合同（2026-12-20 不得覆盖正确基底守卫）：
+        # 基底<待勘<植被<水<道路面<建筑，同层低等级先画、
+        # 高等级后画；几何已终局互斥差分，格指派与 PNG
+        # 可见层同口径。canopy 用终局 canopy_draw（ctx["canopy"]），
+        # 无则回落 canopy_records（旧调用方）。
+        import ground_identity as _gi_qc
+        faces = []
+        for kind, poly in ctx.get("areas") or []:
+            faces.append((kind, poly, 1))
+        canopy = ctx.get("canopy")
+        if canopy:
+            for kind, poly in canopy:
+                faces.append((kind, poly, 0))
+        else:
+            for rec in ctx.get("canopy_records") or []:
+                faces.append((rec["kind"], rec["poly"], 0))
+        for kind, poly, _src in sorted(
+                faces,
+                key=lambda f: (
+                    _gi_qc.LAYER_ZORDER[_gi_qc.kind_layer(f[0])],
+                    _gi_qc._KIND_SUBPRIORITY.get(f[0], 0),
+                    f[2], -f[1].area)):
+            if kind in _gi_qc.NO_FILL_KINDS:
+                continue
             _paint(poly, _GRADE_CODE.get(kind, 0))
-        for rec in ctx.get("canopy_records") or []:
-            _paint(rec["poly"], _GRADE_CODE.get(rec["kind"], 0))
-        for kind, poly in sorted(over, key=lambda a: -a[1].area):
-            _paint(poly, _GRADE_CODE.get(kind, 0))
+        for b in ctx.get("buildings") or []:
+            _paint(b, 0)
         return grade, occ
     except Exception:
         return None

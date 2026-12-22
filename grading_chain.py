@@ -2029,6 +2029,29 @@ def _stage_D(G2, RESERVED, gap24, bed, CLIFF, lg, suff=None):
     _wg_cells = 0
     _wg_comps = 0
     _wg_seen = set()
+    # 补丁3 条目4：已判 406/408/410 小分量不得仅凭颜色被邻居
+    # 多数改判 open_other/lawn401（证据守卫；开关关）。
+    import os as _os_gg
+    _gg_on = _os_gg.environ.get(
+        "ORIMAP_STAGE_D_GREEN_GUARD", "1").strip().lower() \
+        not in ("0", "false", "off", "no")
+    _gg_cells = 0
+    _gg_comps = 0
+    _gg_seen = set()
+    # fix5 QE 绿簇推断（Lijian：有限数据推未知区域）：守卫只保护「成簇」的绿——
+    # 分量周围 (2R+1)² 窗内、分量以外的绿格占比 ≥ 阈值（判断值，格数口径，
+    # ORIMAP_STAGE_D_CLUSTER_MIN 可调）；孤立小分量不再无差别保留，
+    # 按邻接语境多数身份归并（走原靠色路径），逐分量留溯源记录。
+    _gc_R = 3
+    _gc_W2 = float((2 * _gc_R + 1) ** 2)
+    try:
+        _gc_min = float(os.environ.get("ORIMAP_STAGE_D_CLUSTER_MIN", "0.12"))
+    except ValueError:
+        _gc_min = 0.12
+    _gc_kept = {"comps": 0, "cells": 0}
+    _gc_merged = {"comps": 0, "cells": 0}
+    _gc_merged_seen = set()
+    _gc_trace = []
     cidx = {c: k for k, c in enumerate(CODELIST)}
     for it in range(200):
         cid, info = comp_labels(G)
@@ -2041,6 +2064,16 @@ def _stage_D(G2, RESERVED, gap24, bed, CLIFF, lg, suff=None):
         frozen_in = np.bincount(
             cid.ravel(), weights=FROZEN.ravel().astype(float),
             minlength=ncomp + 1)
+        if _gg_on:
+            _isg = np.isin(G, GREEN).astype(np.float32)
+            _dens = ndimage.uniform_filter(
+                _isg, size=2 * _gc_R + 1, mode="constant")
+            _dm = np.bincount(cid.ravel(), weights=_dens.ravel(),
+                              minlength=ncomp + 1) / np.maximum(sizes, 1)
+            _dens_ex = np.maximum(0.0, _dm * _gc_W2 - sizes) / _gc_W2
+            _uu, _fi = np.unique(cid.ravel(), return_index=True)
+            _first = np.zeros(ncomp + 1, np.int64)
+            _first[_uu] = _fi
         srcs, dsts = [], []
         for (Aa, Bb) in ((cid[:, :-1], cid[:, 1:]),
                          (cid[:-1, :], cid[1:, :])):
@@ -2090,11 +2123,41 @@ def _stage_D(G2, RESERVED, gap24, bed, CLIFF, lg, suff=None):
                 if not bool(suff[cid == i].all()):
                     # 台账按分量去重（v6.65：旧法逐轮重计，
                     # 47,824 格膨胀数，真实约 1.5k 格）。
-                    if i not in _wg_seen:
-                        _wg_seen.add(i)
+                    _k = int(np.flatnonzero(
+                        (cid == i).ravel())[0])
+                    if _k not in _wg_seen:
+                        _wg_seen.add(_k)
                         _wg_cells += int(n)
                         _wg_comps += 1
                     continue
+            if _gg_on and int(cls) in (6, 8, 10) \
+                    and tgt in (0, 1):
+                _k = int(_first[i])
+                _d = float(_dens_ex[i])
+                if _d >= _gc_min:
+                    if _k not in _gg_seen:
+                        _gg_seen.add(_k)
+                        _gg_cells += int(n)
+                        _gg_comps += 1
+                        _gc_kept["comps"] += 1
+                        _gc_kept["cells"] += int(n)
+                        if len(_gc_trace) < 300:
+                            _gc_trace.append(
+                                {"first_cell": _k, "class": int(cls),
+                                 "cells": int(n), "cluster_density":
+                                 round(_d, 3), "decision": "kept_clustered"})
+                    continue
+                if _k not in _gc_merged_seen:
+                    _gc_merged_seen.add(_k)
+                    _gc_merged["comps"] += 1
+                    _gc_merged["cells"] += int(n)
+                    if len(_gc_trace) < 300:
+                        _gc_trace.append(
+                            {"first_cell": _k, "class": int(cls),
+                             "cells": int(n), "cluster_density":
+                             round(_d, 3),
+                             "decision": "merged_by_context_majority",
+                             "to": CNAME.get(int(tgt))})
             change[i] = tgt
         if not change:
             break
@@ -2104,5 +2167,14 @@ def _stage_D(G2, RESERVED, gap24, bed, CLIFF, lg, suff=None):
             cells += int(sizes[i])
     lg("阶段D 靠色：", events, "个分量 /", cells, "m²")
     lg("阶段D 靠色白门保留：", _wg_cells, "格 /", _wg_comps, "分量")
+    lg("阶段D 绿级守卫保留（不靠色改判 open/lawn）：",
+       _gg_cells, "格 /", _gg_comps, "分量")
     return G, {"whitegate_kept_cells": int(_wg_cells),
-               "whitegate_kept_comps": int(_wg_comps)}
+               "whitegate_kept_comps": int(_wg_comps),
+               "green_guard_kept_cells": int(_gg_cells),
+               "green_guard_kept_comps": int(_gg_comps),
+               "green_cluster_min_density": _gc_min,
+               "green_cluster_kept": dict(_gc_kept),
+               "green_isolated_merged": dict(_gc_merged),
+               "green_guard_grid_shape": [int(G.shape[0]), int(G.shape[1])],
+               "green_guard_trace": _gc_trace}

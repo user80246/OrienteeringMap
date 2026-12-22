@@ -64,6 +64,70 @@ def _parts(geom):
             if g.geom_type == "Polygon" and not g.is_empty]
 
 
+# fix5：几何账失败计数（未知≠0）。任何会把面积/份额静默记成 0 或跳过面的异常
+# 都进这里；gate_metrics 开头 reset，结尾快照进 metrics["accounting"]，
+# delivery_gate 据此 FAIL/警告。
+_ACC = {}
+
+
+def acc_reset():
+    _ACC.clear()
+    _ACC.update({"union_degraded": 0, "union_skipped_faces": 0,
+                 "union_skipped_m2": 0.0, "unrepairable_faces": 0,
+                 "unrepairable_m2": 0.0, "clip_failed": 0,
+                 "clip_failed_m2": 0.0, "share_failed": [],
+                 "default_diff_failed": [], "ledger_failed": []})
+
+
+def acc_note(key, n=1, m2=0.0, tag=None):
+    if not _ACC:
+        acc_reset()
+    if key in ("share_failed", "default_diff_failed", "ledger_failed"):
+        if len(_ACC[key]) < 50:
+            _ACC[key].append(tag)
+        return
+    _ACC[key] += n
+    if key == "union_skipped_faces":
+        _ACC["union_skipped_m2"] += m2
+    elif key == "unrepairable_faces":
+        _ACC["unrepairable_m2"] += m2
+    elif key == "clip_failed":
+        _ACC["clip_failed_m2"] += m2
+
+
+def _safe_area(g):
+    try:
+        return float(g.area)
+    except Exception:
+        return 0.0
+
+
+def acc_mark():
+    return (_ACC.get("union_skipped_faces", 0),
+            _ACC.get("unrepairable_faces", 0),
+            _ACC.get("clip_failed", 0), len(_ACC.get("share_failed", ())))
+
+
+def acc_changed(mark):
+    return acc_mark() != mark
+
+
+def acc_snapshot(frame_poly=None):
+    out = {k: (list(v) if isinstance(v, list) else v) for k, v in _ACC.items()}
+    for k in ("union_skipped_m2", "unrepairable_m2", "clip_failed_m2"):
+        out[k] = round(out.get(k, 0.0), 1)
+    fa = float(frame_poly.area) if frame_poly is not None \
+        and frame_poly.area > 0 else None
+    lost = out.get("union_skipped_m2", 0.0) + out.get("unrepairable_m2", 0.0) \
+        + out.get("clip_failed_m2", 0.0)
+    out["lost_area_m2"] = round(lost, 1)
+    out["lost_share_of_frame"] = round(lost / fa, 5) if fa else None
+    out["ok"] = (lost == 0 and not out.get("share_failed")
+                 and not out.get("default_diff_failed")
+                 and not out.get("ledger_failed"))
+    return out
+
+
 def _valid_parts(geom):
     """几何 → 有效多边形部件表（无效环修复，不丢面）。
 
@@ -87,6 +151,7 @@ def _valid_parts(geom):
             try:
                 g = g.buffer(0)
             except Exception:
+                acc_note("unrepairable_faces", 1, _safe_area(geom))
                 return []
     return _parts(g)
 
@@ -107,12 +172,56 @@ def _union(polys):
         u = unary_union(ps)
     except Exception:
         u = None
+        acc_note("union_degraded")
         for p in ps:
             try:
                 u = p if u is None else u.union(p)
             except Exception:
+                acc_note("union_skipped_faces", 1, _safe_area(p))
                 continue
     return u if u is not None and not u.is_empty else None
+
+
+def robust_union(polys):
+    """Public robust union for callers outside this module.
+
+    Direct unary_union on pipeline faces throws TopologyException
+    ("unable to assign free hole to a shell") when any face has a
+    hole outside its shell -- QE 2026-12-20: clip rescue and the
+    final partition/gate were skipped wholesale for one such face
+    at the summit platform, so the road-platform fusion audit
+    never produced a PASS/FAIL.  Repair first, never skip a stage.
+    """
+    return _union(polys)
+
+
+def _robust_poly(geom):
+    """One face -> valid polygonal geometry (or None)."""
+    if geom is None or geom.is_empty:
+        return None
+    if geom.is_valid and geom.geom_type in ("Polygon", "MultiPolygon"):
+        return geom
+    return _union([geom])
+
+
+def _safe_op(op, a, b):
+    """difference/intersection that repairs operands and retries
+    at 1 mm precision instead of throwing TopologyException."""
+    a2, b2 = _robust_poly(a), _robust_poly(b)
+    if a2 is None:
+        return None
+    if b2 is None:
+        return a2 if op == "difference" else None
+    try:
+        return getattr(a2, op)(b2)
+    except Exception:
+        try:
+            from shapely import set_precision
+            return getattr(set_precision(a2, 0.001), op)(
+                set_precision(b2, 0.001))
+        except Exception:
+            acc_note("ledger_failed", tag="safe_op:" + op)
+            return a2 if op == "difference" else None
 
 
 def _clipped_area(poly, frame_poly):
@@ -135,6 +244,7 @@ def _clipped_area(poly, frame_poly):
     try:
         return float(u.intersection(frame_poly).area)
     except Exception:
+        acc_note("clip_failed", 1, _safe_area(u))  # 不再静默记 0：进失败账
         return 0.0
 
 
@@ -205,8 +315,13 @@ def campus_ground_default_faces(areas, canopy, buildings,
                 and not rest.is_empty:
             try:
                 rest = rest.difference(cut)
-            except Exception:
-                pass
+            except Exception as _e:
+                # fix5 P1-4：差分失败不许默认黄整面盖已认领地面。不落默认面
+                # （该区留空，由无身份审计/待勘处理），并计入失败账→门 FAIL。
+                acc_note("default_diff_failed",
+                         tag="campus_default:" + repr(_e)[:80])
+                stats["diff_failed"] = True
+                return [], stats
     faces = []
     for p in _parts(rest):
         if p.area >= 25.0:
@@ -380,6 +495,10 @@ GATE_THRESHOLDS = {
     # gate_metrics.stratified_output_ratios）；既有
     # veg/lawn ratio fail 语义不变，不因试运行标签降门。
     "output_ratio_anomaly_line": 0.30,
+    # fix5：几何账丢失面积占图框上限（试运行、判断值；超即 FAIL，未超但 >0 警告）
+    "accounting_loss_share_max": 0.001,
+    # fix5：账间对账容差（取 max(绝对 m²，相对)；试运行、判断值）
+    "reconcile_abs_m2": 25.0, "reconcile_rel": 0.01,
     "provisional_405_ratio_warn": 0.50,   # 暂定 405 占全部 405
     "spatial_concentration_warn": 0.60,   # 未决单象限占比
     "evidence_overall_warning_share":
@@ -430,6 +549,9 @@ UNRESOLVED_KINDS = ("veg_pending", "forest_unknown",
 PRODUCED_GREEN_KINDS = ("veg_slow", "veg_walk", "veg_fight",
                         "veg_blocked", "under_slow",
                         "under_fight", "open_trees")
+# 补丁3 真绿级（406-411 系；402 黄 open_trees 不计绿）。
+TRUE_GREEN_KINDS = ("veg_slow", "veg_walk", "veg_fight",
+                    "veg_blocked", "under_slow", "under_fight")
 # 产出草坪 kind（401/402）。
 PRODUCED_LAWN_KINDS = ("open", "park", "pitch_grass",
                        "open_trees")
@@ -456,7 +578,8 @@ def coverage_share(footprint, frame_poly):
             return 0.0
         return float(footprint.intersection(frame_poly).area
                      / frame_poly.area)
-    except Exception:
+    except Exception as _e:
+        acc_note("share_failed", tag="coverage_share:" + repr(_e)[:80])
         return None
 
 
@@ -471,7 +594,10 @@ def kind_share(faces, kinds, frame_poly):
     if u is None:
         return 0.0
     s = coverage_share(u, frame_poly)
-    return 0.0 if s is None else s
+    if s is None:  # coverage_share 已记 share_failed；此处仅保持数值可用，门判 FAIL
+        acc_note("share_failed", tag="kind_share:" + ",".join(kinds)[:60])
+        return 0.0
+    return s
 
 
 def _quadrants(frame_poly):
@@ -715,7 +841,7 @@ def meets_402(poly, scale):
 
 
 def local_fallback_grading(areas, canopy, frame_poly, scale,
-                           signal_fn=None):
+                           signal_fn=None, hard_u=None):
     """本地回退判级（判级链异地/覆盖不足整链跳过时启用）。
 
     输入只用本地证据：正射身份面（park 草坪/green_ground
@@ -748,6 +874,9 @@ def local_fallback_grading(areas, canopy, frame_poly, scale,
     # 内几何上量——框外部分不是本图证据，不稀释判据。
     stats = {"candidate_406_faces": 0,
              "candidate_406_m2": 0.0,
+             "bed_to_olive_faces": 0, "bed_to_olive_m2": 0.0,
+             "bed_weak_to_pending_faces": 0,
+             "bed_weak_to_pending_m2": 0.0,
              # 兼容别名（旧键名，语义已改为候选账）：
              "green_to_406_faces": 0, "green_to_406_m2": 0.0,
              "green_to_pending_faces": 0,
@@ -845,6 +974,21 @@ def local_fallback_grading(areas, canopy, frame_poly, scale,
             stats[face_key + "_out_of_frame"] = \
                 stats.get(face_key + "_out_of_frame", 0) + 1
 
+    try:
+        _hard_b = hard_u.buffer(2.0) if hard_u is not None else None
+    except Exception:
+        _hard_b = None
+    # 弱床面推未知：压在已认领地面上者身份由底面多数承载，
+    # 不整面转待勘（BCCH 实证弱床 40,948 m² 转蓝未决爆门）；
+    # 只有落在真空的弱床面才待勘不留白。
+    _claimed_u = _union(
+        [p for k, p in _all_in
+         if k not in ("planting_bed", "campus",
+                      "forest_unknown", "construction",
+                      "storage_tank")]) if _hard_b is not None else None
+    stats["bed_weak_claimed_faces"] = 0
+    stats["bed_weak_claimed_m2"] = 0.0
+
     def _convert(lst, is_areas):
         out = []
         for k, p in lst or ():
@@ -881,6 +1025,21 @@ def local_fallback_grading(areas, canopy, frame_poly, scale,
                     nk = "veg_pending"
                     _book("unknown_to_pending_faces",
                           "unknown_to_pending_m2", _ga)
+                elif is_areas and k == "planting_bed" \
+                        and _hard_b is not None:
+                    if belt_confirmed(p, _hard_b):
+                        nk = "garden"
+                        _book("bed_to_olive_faces",
+                              "bed_to_olive_m2", _ga)
+                    elif _claimed_u is not None and p.area > 0 \
+                            and p.intersection(
+                                _claimed_u).area >= 0.5 * p.area:
+                        _book("bed_weak_claimed_faces",
+                              "bed_weak_claimed_m2", _ga)
+                    else:
+                        nk = "veg_pending"
+                        _book("bed_weak_to_pending_faces",
+                              "bed_weak_to_pending_m2", _ga)
                 elif is_areas and k == "park":
                     ov = _overlap(p, canopy_u)
                     if 0.03 <= ov <= 0.70 and _g is not None \
@@ -1122,6 +1281,395 @@ def unknown_ground_pending(areas, canopy, frame_poly=None):
     return a2, c2, stats
 
 
+def _provisional405_scan(areas, canopy, chm_polys=None,
+                         confirmed_polys=None):
+    """provisional_405 候选扫描（唯一口径）：forest 面无林地
+    身份（veg_*/under_*/green_ground 并集）过半重叠，且无
+    CHM 密闭冠层佐证、无已确认推断面过半重叠者为候选。
+    返回 (area_idx, canopy_idx, stats)。provisional 转待勘
+    与文献门前改标共用本扫描，防两道门口径漂移。"""
+    wood_id = _union([p for k, p in list(areas or ())
+                      + list(canopy or ())
+                      if k in ("veg_pending", "veg_slow",
+                               "veg_walk", "veg_fight",
+                               "veg_blocked", "under_slow",
+                               "under_fight", "green_ground")])
+    # v6.69 L9：HRDEM 冠层 CHM 密闭面（调用方传入）是第二来源
+    # 证据：OSM 林地 + CHM 密闭冠层过半重叠即为已确认 405，
+    # 不因缺「林地身份面」降为待勘。
+    chm_u = _union([q for q in (chm_polys or ())
+                    if q is not None and not q.is_empty])
+    # 放松判级（2026-12-20）：低带露头推断落级的面带速度
+    # 证据，405 推断面不再被本门转回待勘（证据链不断）。
+    conf_u = _union([q for q in (confirmed_polys or ())
+                     if q is not None and not q.is_empty])
+    stats = {"geometry_failures": 0, "chm_kept_faces": 0,
+             "inferred_kept_faces": 0}
+
+    def _scan(lst):
+        idx = set()
+        for i, (k, p) in enumerate(lst or ()):
+            if k != "forest" or p is None or p.is_empty:
+                continue
+            try:
+                ov = p.intersection(wood_id).area \
+                    if wood_id is not None else 0.0
+            except Exception:
+                stats["geometry_failures"] += 1  # v668: counted, never silent zero
+                ov = p.area
+            if ov >= 0.5 * p.area:
+                continue
+            if chm_u is not None:
+                try:
+                    if p.intersection(chm_u).area >= 0.5 * p.area:
+                        stats["chm_kept_faces"] += 1
+                        continue
+                except Exception:
+                    stats["geometry_failures"] += 1
+            if conf_u is not None:
+                try:
+                    if p.intersection(conf_u).area >= 0.5 * p.area:
+                        stats["inferred_kept_faces"] += 1
+                        continue
+                except Exception:
+                    stats["geometry_failures"] += 1
+            idx.add(i)
+        return idx
+
+    return _scan(areas), _scan(canopy), stats
+
+
+# PROV405_GATE_RELABEL_V670：provisional_405 候选进文献门改标标记
+def relabel_provisional405_for_gate(areas, canopy,
+                                    chm_polys=None,
+                                    frame_poly=None):
+    """文献判级门前改标（2026-12-21 浅蓝瓶颈修复）：把
+    provisional_405 候选 forest 面改标 forest_unknown，使其
+    与无证据林地同口径进文献引擎判级门（已授权实验）；
+    门落级者带速度证据（confirmed_polys 保护），门残余
+    forest_unknown 照旧 NC-1 转浅蓝待勘——provisional405
+    →浅蓝裁定不变，只是先给证据判级的机会。
+
+    病灶：判级链（M1 在场时）输出互斥划分，forest 面与
+    veg_* 面不重叠，provisional 的「林地身份过半重叠」
+    测试对链产面结构性失败；而文献门只收 forest_unknown
+    /green_ground，kind=forest 的候选从不进门——证据在
+    两道门之间丢失（处理中丢失，非数据缺席）。M1 缺席的
+    旧路径 forest_unknown 直达文献门，故支线未决仅 1.1%。
+
+    只改 areas（文献门只消费 areas）；canopy 候选仍由
+    provisional405_to_pending 在门后转待勘。开关
+    ORIMAP_PROV405_PENDING=0 时不改标（回 v6.66 口径）。
+    返回 (new_areas, stats)。"""
+    import os
+    stats = {"faces": 0, "area_m2": 0.0, "geometry_failures": 0,
+             "chm_kept_faces": 0}
+    if os.environ.get("ORIMAP_PROV405_PENDING", "1") == "0":
+        return areas, stats
+    a_idx, _c_idx, scan_st = _provisional405_scan(
+        areas, canopy, chm_polys=chm_polys)
+    stats["geometry_failures"] = scan_st["geometry_failures"]
+    stats["chm_kept_faces"] = scan_st["chm_kept_faces"]
+    out = []
+    for i, (k, p) in enumerate(areas or ()):
+        if i in a_idx:
+            stats["faces"] += 1
+            stats["area_m2"] += _clipped_area(p, frame_poly)
+            out.append(("forest_unknown", p))
+        else:
+            out.append((k, p))
+    stats["area_m2"] = round(float(stats["area_m2"]), 1)
+    return out, stats
+
+
+def provisional405_to_pending(areas, canopy, frame_poly=None,
+                              chm_polys=None, confirmed_polys=None):
+    """v6.68 patch2 修订（Lijian 2026-12-18 确认）：林下
+    证据不足的 provisional_405（forest 面无林地身份
+    过半重叠，gate_metrics 同口径）转 veg_pending 浅蓝
+    待勘，不以白冒充 405。已确认 405（有判级/待勘/
+    植被地面过半重叠）不动。返回 (areas, canopy, stats)。
+    开关 ORIMAP_PROV405_PENDING=0 关闭（回 v6.66 口径）。
+    候选口径与文献门前改标共用 _provisional405_scan。"""
+    import os
+    stats = {"faces": 0, "area_m2": 0.0, "geometry_failures": 0,
+             "chm_kept_faces": 0, "inferred_kept_faces": 0}
+    if os.environ.get("ORIMAP_PROV405_PENDING", "1") == "0":
+        return areas, canopy, stats
+    a_idx, c_idx, scan_st = _provisional405_scan(
+        areas, canopy, chm_polys=chm_polys,
+        confirmed_polys=confirmed_polys)
+    stats.update(scan_st)
+
+    def _conv(lst, idx):
+        out = []
+        for i, (k, p) in enumerate(lst or ()):
+            if i in idx:
+                stats["faces"] += 1
+                stats["area_m2"] += _clipped_area(p, frame_poly)
+                out.append(("veg_pending", p))
+            else:
+                out.append((k, p))
+        return out
+
+    a2, c2 = _conv(areas, a_idx), _conv(canopy, c_idx)
+    stats["area_m2"] = round(float(stats["area_m2"]), 1)
+    return a2, c2, stats
+
+
+def belt_confirmed(p, hard_b, parking_u=None):
+    """栽植带形态确认（补丁3，同 planting_belt_indices 判据
+    去 campus 容器门）：8-3000 m²、内切半径<3 m、长宽比≥3、
+    与硬地 2 m 缓冲重叠≥50%，停车场内 >10% 排除。"""
+    try:
+        if p is None or p.is_empty or hard_b is None:
+            return False
+        if not (8.0 <= p.area <= 3000.0):
+            return False
+        if parking_u is not None and not parking_u.is_empty \
+                and p.intersection(parking_u).area > 0.10 * p.area:
+            return False
+        if not p.buffer(-3.0).is_empty:
+            return False
+        per = p.length
+        if per <= 0:
+            return False
+        width = 2.0 * p.area / per
+        if width <= 0 or (per / 2.0) / width < 3.0:
+            return False
+        return p.intersection(hard_b).area >= 0.5 * p.area
+    except Exception:
+        return False
+
+
+def planting_bed_gate(areas, canopy, buildings, road_surface,
+                      frame_poly, parking_u=None):
+    """补丁3 栽植带终局收口（适配版，保持面数/area_meta 对齐）：
+    形态确认→橄榄 garden；弱证据以有限证据推未知（AI 举一反三：
+    露出段/语境多数推整面）——与已认领地面重叠≥80% 者身份已由
+    底面承载、不认床面（保留原 kind，图面由上层认领面覆盖，
+    账记 weak_claimed）；其余弱床面落在真空→浅蓝待勘不留白。
+    ORIMAP_BED_IDENTITY_GATE=0 关。返回 (areas, stats)。"""
+    import os
+    st = {"enabled": os.environ.get(
+              "ORIMAP_BED_IDENTITY_GATE", "1") != "0",
+          "confirmed_faces": 0, "confirmed_m2": 0.0,
+          "weak_pending_faces": 0, "weak_pending_m2": 0.0,
+          "weak_claimed_faces": 0, "weak_claimed_m2": 0.0,
+          "geometry_failures": 0}
+    if not st["enabled"] or not any(
+            k == "planting_bed" for k, _ in areas or ()):
+        return areas, st
+    hard = _union([p for k, p in list(areas or ())
+                   + list(canopy or ())
+                   if k in ("paved", "campus", "construction",
+                            "storage_tank")]
+                  + list(buildings or ())
+                  + ([road_surface] if road_surface is not None
+                     else []))
+    try:
+        hard_b = hard.buffer(2.0) if hard is not None else None
+    except Exception:
+        hard_b = None
+    claimed = claimed_ground(
+        [(k, p) for k, p in areas or () if k != "planting_bed"],
+        canopy, buildings, road_surface)
+    out = []
+    for k, p in areas or ():
+        if k != "planting_bed" or p is None or p.is_empty:
+            out.append((k, p)); continue
+        try:
+            ca = _clipped_area(p, frame_poly)
+            if belt_confirmed(p, hard_b, parking_u=parking_u):
+                out.append(("garden", p))
+                st["confirmed_faces"] += 1
+                st["confirmed_m2"] += ca
+                continue
+            ov = (p.intersection(claimed).area / p.area
+                  if claimed is not None and p.area > 0 else 0.0)
+            if ov >= 0.80:
+                out.append((k, p))
+                st["weak_claimed_faces"] += 1
+                st["weak_claimed_m2"] += ca
+            else:
+                out.append(("veg_pending", p))
+                st["weak_pending_faces"] += 1
+                st["weak_pending_m2"] += ca
+        except Exception:
+            st["geometry_failures"] += 1
+            out.append((k, p))
+    for kk in ("confirmed_m2", "weak_pending_m2",
+               "weak_claimed_m2"):
+        st[kk] = round(float(st[kk]), 1)
+    return out, st
+
+
+# 补丁3 五账+去向矩阵（402 黄不计绿；旧比值并行保留）
+_GREEN_ORDER = (
+    ("buildings", "__buildings__"),
+    ("paved_campus_construction",
+     ("paved", "campus", "construction", "storage_tank")),
+    ("olive_520", ("garden",)),
+    ("true_green", TRUE_GREEN_KINDS),
+    ("pending_pale_blue", ("veg_pending",)),
+    ("green_ground", ("green_ground",)),
+    ("forest_405_white", ("forest",)),
+    ("yellow_402", ("open_trees",)),
+    ("yellow_401", ("open", "park", "pitch_grass")),
+    ("planting_bed_white", ("planting_bed",)),
+    ("forest_unknown", ("forest_unknown",)),
+)
+
+
+def green_accounts(areas, canopy, buildings, frame_poly,
+                   expected_u):
+    """真绿/402黄/橄榄/浅蓝/405白五账 + 证据去向矩阵
+    （按可见层序逐层分区，每 m² 只计一次，闭合对账）。
+    层序为判断标注（draw_map 两趟 zorder 近似）。"""
+    fa = float(frame_poly.area) if frame_poly is not None else None
+    faces = list(areas or ()) + list(canopy or ())
+
+    def _u(kinds):
+        u = _union([p for k, p in faces if k in kinds])
+        if u is not None and frame_poly is not None:
+            try:
+                u = u.intersection(frame_poly)
+            except Exception:
+                pass
+        return u
+
+    accts, geoms = {}, {}
+    for name, kinds in (
+            ("true_green_406_411", TRUE_GREEN_KINDS),
+            ("yellow_402", ("open_trees",)),
+            ("olive_520", ("garden",)),
+            ("pending_pale_blue", ("veg_pending",)),
+            ("white_405", ("forest",))):
+        u = _u(kinds)
+        geoms[name] = u
+        a = float(u.area) if u is not None else 0.0
+        accts[name] = {"m2": round(a, 1),
+                       "share": round(a / fa, 4) if fa else None}
+    e_m2 = None
+    if expected_u is not None:
+        try:
+            e = expected_u if frame_poly is None else \
+                expected_u.intersection(frame_poly)
+            e_m2 = float(e.area)
+        except Exception:
+            e_m2 = None
+    ratios, matrix = {}, None
+    if e_m2:
+        ratios["true_green_over_evidence"] = round(
+            accts["true_green_406_411"]["m2"] / e_m2, 4)
+        layers = []
+        for label, kinds in _GREEN_ORDER:
+            if kinds == "__buildings__":
+                u = _union(list(buildings or ()))
+                if u is not None and frame_poly is not None:
+                    try:
+                        u = u.intersection(frame_poly)
+                    except Exception:
+                        pass
+            else:
+                u = _u(kinds)
+            layers.append((label, u))
+        rem = e
+        total = float(rem.area)
+        rows, acc = {}, 0.0
+        for label, u in layers:
+            a = 0.0
+            if rem is not None and not rem.is_empty \
+                    and u is not None and not u.is_empty:
+                try:
+                    a = float(rem.intersection(u).area)
+                    if a > 0:
+                        rem = rem.difference(u)
+                except Exception:
+                    a = 0.0
+            rows[label] = round(a, 1)
+            acc += a
+        left = float(rem.area) if rem is not None \
+            and not rem.is_empty else 0.0
+        closure = abs(acc + left - total) / total if total else 0.0
+        matrix = {"expected_m2": round(total, 1),
+                  "by_visible_layer_m2": rows,
+                  "unpainted_background_m2": round(left, 1),
+                  "closure_error": round(closure, 5),
+                  "closed": closure <= 0.01}
+        if total > 0:
+            ok = (rows.get("true_green", 0)
+                  + rows.get("olive_520", 0)
+                  + rows.get("pending_pale_blue", 0))
+            ratios["evidence_to_green_olive_pending_share"] = \
+                round(ok / total, 4)
+            ratios["true_green_in_evidence_over_evidence"] = round(rows.get("true_green",0)/total,4) if total else None
+            ratios["evidence_to_yellow_share"] = round(
+                (rows.get("yellow_402", 0)
+                 + rows.get("yellow_401", 0)) / total, 4)
+    quad = None
+    try:
+        if geoms["true_green_406_411"] is not None \
+                and expected_u is not None \
+                and frame_poly is not None:
+            quad = _stratified_ratios(
+                geoms["true_green_406_411"], expected_u,
+                frame_poly)
+    except Exception:
+        quad = None
+    return {"accounts": accts, "ratios": ratios,
+            "matrix": matrix,
+            "true_green_by_quadrant": quad,
+            "visible_order_assumed": True,
+            "visible_order": [lb for lb, _ in _GREEN_ORDER]}
+
+
+def canopy_ground_infer(poly):
+    """AI 举一反三（有限证据推未知）：正射露出段多数为深绿
+    植被(vegd)且面有深部内芯（地面不可见的连续冠层）→
+    'pending'（林下未知待勘，不整片转黄）；露出多数草坪/
+    散树薄面→'lawn'；无正射覆盖→'unknown'（维持既有默认，
+    不凭空转蓝）。开关 ORIMAP_CANOPY_LAWN_GATE=0 关。"""
+    import os
+    if os.environ.get("ORIMAP_CANOPY_LAWN_GATE", "1") == "0":
+        return "unknown"
+    try:
+        import ortho_identity as _oi
+        oi = _oi.OrthoIdentity.LAST
+        if oi is None or not getattr(oi, "ok", False):
+            return "unknown"
+        if poly is None or poly.is_empty or poly.area < 400.0:
+            return "lawn"
+        if poly.buffer(-6.0).is_empty:
+            return "lawn"
+        import numpy as _np
+        from shapely import contains_xy
+        x0, y0, x1, y1 = poly.bounds
+        m = (oi.EX >= x0) & (oi.EX <= x1) & \
+            (oi.EY >= y0) & (oi.EY <= y1)
+        if int(m.sum()) < 50:
+            return "unknown"
+        xs, ys, cs = oi.EX[m], oi.EY[m], oi.cls[m]
+        inside = contains_xy(poly, xs, ys)
+        if int(inside.sum()) < 50:
+            return "unknown"
+        cs = cs[inside]
+        known = cs[cs != 0]
+        if len(known) < 0.5 * len(cs):
+            return "unknown"
+        vegd = float((known == 3).mean())
+        lawn = float((known == 2).mean())
+        # 露出段推未知：冠隙露出草坪/地面即整面地面身份可推
+        # （散树草坪）；只有冠层近密封（vegd>=85%、露出草坪
+        # <5%）地面真不可见，才待勘。vegd 多数本身只是树冠
+        # 自证，不能整片转蓝（BCCH 首跑未决 27.5% 实证）。
+        if vegd >= 0.85 and lawn < 0.05:
+            return "pending"
+        return "lawn"
+    except Exception:
+        return "unknown"
+
+
 def planting_belt_indices(areas, venue, hard_u,
                           parking_u=None):
     """校园栽植带形态身份通道（item11 R8②，判断标注）。
@@ -1262,8 +1810,11 @@ def townhouse_open_fill_faces(blocks, areas, canopy, buildings,
                 and not rest.is_empty:
             try:
                 rest = rest.difference(cut)
-            except Exception:
-                pass
+            except Exception as _e:
+                acc_note("default_diff_failed",
+                         tag="townhouse_open:" + repr(_e)[:80])
+                stats["diff_failed"] = True
+                return [], stats
     faces = []
     for p in _parts(rest):
         if p.area >= 25.0:
@@ -1418,9 +1969,705 @@ def _stratified_ratios(produced_u, expected_u, frame_poly):
         if e is None or e < 0.01:
             out[name] = None
             continue
-        g = coverage_share(produced_u, quad) or 0.0
+        g = 0.0 if produced_u is None else coverage_share(produced_u, quad)
+        if g is None:  # 失败：未知≠0（coverage_share 已记 share_failed）
+            out[name] = None
+            continue
         out[name] = round(g / e, 4) if e else None
     return out
+
+
+def _reconcile_local(areas, canopy, frame_poly, gate, tol_abs=25.0, tol_rel=0.01):
+    """fix5 P1-6 adapted: recount final geometry independently vs gate.
+    No ground_identity_v668 module (duplicates survey pipeline)."""
+    rows={}
+    def _area(kinds):
+        polys=[p for k,p in list(areas or ())+list(canopy or ()) if k in kinds and p is not None and not p.is_empty]
+        u=_union(polys)
+        if u is None: return 0.0
+        if frame_poly is not None: u=u.intersection(frame_poly)
+        return float(u.area)
+    def _row(name, gate_m2, recount):
+        if gate_m2 is None or recount is None:
+            rows[name]={"gate_m2":gate_m2 if gate_m2 is not None else -1.0,"recount_m2":recount if recount is not None else -1.0,"ok":False,"why":"unknown"}; return
+        tol=max(tol_abs, tol_rel*max(gate_m2,recount))
+        rows[name]={"gate_m2":round(gate_m2,1),"recount_m2":round(recount,1),"ok":abs(gate_m2-recount)<=tol}
+    _row("pending_pale_blue",gate.get("pending_m2"),_area(("veg_pending",)))
+    _row("unresolved",gate.get("unresolved_m2"),_area(UNRESOLVED_KINDS))
+    tg=_area(TRUE_GREEN_KINDS); y402=_area(("open_trees",))
+    _row("produced_green_eq_true_green_plus_402",gate.get("produced_green_m2"),_area(PRODUCED_GREEN_KINDS))
+    rows["produced_green_eq_true_green_plus_402"]["split"]={"true_green_m2":round(tg,1),"yellow_402_m2":round(y402,1)}
+    wood=_union([p for k,p in list(areas or ())+list(canopy or ()) if k in ("veg_pending","veg_slow","veg_walk","veg_fight","veg_blocked","under_slow","under_fight","green_ground") and p is not None and not p.is_empty])
+    prov=0.0
+    for k,p in list(areas or ())+list(canopy or ()):
+        if k!="forest" or p is None or p.is_empty: continue
+        pin=p if frame_poly is None else p.intersection(frame_poly)
+        if pin.is_empty or pin.area<=0: continue
+        ov=pin.intersection(wood).area if wood is not None else 0.0
+        if ov<0.5*pin.area: prov+=pin.area
+    _row("provisional_405",gate.get("provisional_405_m2"),prov)
+    return {"ok":all(v["ok"] for v in rows.values()),"rows":rows,"tolerance":{"abs_m2":tol_abs,"rel":tol_rel,"status":"trial (judgment)"}}
+
+
+# fix6 (Claude draft, Finch adapted locally; no ground_identity_v668 module):
+# exclusive accounting, green_ground disposition, sidecar table builder.
+def exclusive_partition(named, frame_poly):
+    rows={}; cover=None; ok=True; sum_ex=0.0
+    for name,geom in named:
+        if geom is None or geom.is_empty:
+            rows[name]={"raw_m2":0.0,"exclusive_m2":0.0,"hidden_m2":0.0}; continue
+        try:
+            gg=geom if frame_poly is None else geom.intersection(frame_poly)
+            if gg is None or gg.is_empty:
+                rows[name]={"raw_m2":0.0,"exclusive_m2":0.0,"hidden_m2":0.0}; continue
+            raw=float(gg.area); ex=gg if cover is None else gg.difference(cover)
+            exa=0.0 if ex is None or ex.is_empty else float(ex.area)
+            cover=gg if cover is None else cover.union(gg)
+        except Exception as e:
+            acc_note("ledger_failed",tag="partition:"+str(name)); ok=False
+            rows[name]={"raw_m2":None,"exclusive_m2":None,"hidden_m2":None,"failed":True}; continue
+        sum_ex+=exa; rows[name]={"raw_m2":round(raw,1),"exclusive_m2":round(exa,1),"hidden_m2":round(raw-exa,1)}
+    union_m2=float(cover.area) if cover is not None and not cover.is_empty else 0.0
+    err=abs(sum_ex-union_m2)
+    return {"priority":[n for n,_ in named],"rows":rows,"union_m2":round(union_m2,1),
+            "sum_exclusive_m2":round(sum_ex,1),"closure_error_m2":round(err,3),
+            "ok":bool(ok and err<=max(0.5,1e-6*union_m2)),
+            "rule":"each m2 in first highest-priority account; hidden disclosed, never summed"}
+
+def green_ground_gate(areas, canopy, buildings, frame_poly, scale=4000):
+    """green_ground 可见残留处理（v6.69 L10 拆面）。
+
+    green_ground = 正射见绿地但无速度证据，不得画真绿（口径不变）。
+    v6.68 旧口径：任一面只要有 >=1 m2 可见残留，整面转 veg_pending，
+    连被盖住的主体与零碎残留一并算作待勘（账面失真，且主体一旦
+    被上层切开即冒出大片浅蓝）。
+    v6.69：只处理「可见残留」几何，主体不动——
+      * 残留连通块达最小色块（ISSprOM §3.3：彩色点屏 1.0 mm2、
+        最小宽 0.4 mm，随比例尺换算）→ 该块转 veg_pending；
+      * 残留块小于最小尺寸 → 依 §3.3「小于最小尺寸者夸大或省略」
+        省略（从 green_ground 面中切除，记 omitted_sliver_m2，不静默）；
+      * 被上层面盖住的主体保持 green_ground（衬底，不可见）。
+    门结束后不再有可见的 green_ground——「无符号可见面」被消除。
+    本门不产生 520：520 只对应管理禁入身份（ISSprOM §4.5-520），
+    green_ground 没有这一身份，不得因绿化/围合而转 520。
+    返回 (areas, canopy, stats)；stats 旧键保持兼容。"""
+    import os
+    enabled = os.environ.get("ORIMAP_GG_PENDING", "1") != "0"
+    mm = float(scale or 4000) / 1000.0           # 1 mm 纸面 = 地面 m
+    min_area = 1.0 * mm * mm                     # 彩色点屏 1.0 mm2
+    min_w = 0.4 * mm                             # 最小宽 0.4 mm
+    faces = list(areas or ()) + list(canopy or ())
+    cover_kinds = ("paved", "campus", "construction", "storage_tank",
+                   "garden", "veg_pending") + TRUE_GREEN_KINDS
+    cover = _union([p for k, p in faces if k in cover_kinds]
+                   + list(buildings or ()))
+    stats = {"enabled": enabled, "faces_total": 0, "faces_converted": 0,
+             "converted_in_frame_m2": 0.0, "visible_residue_m2": 0.0,
+             "covered_or_sliver_faces": 0, "failed_faces": 0, "ok": True,
+             "faces_split": 0, "pending_pieces": 0,
+             "omitted_sliver_m2": 0.0, "omitted_sliver_pieces": 0,
+             "min_area_m2": round(min_area, 2), "min_width_m": round(min_w, 2)}
+
+    def _parts(g):
+        if g is None or g.is_empty:
+            return []
+        if g.geom_type == "Polygon":
+            return [g]
+        return [q for q in getattr(g, "geoms", ())
+                if q.geom_type == "Polygon" and not q.is_empty]
+
+    def _big_enough(q):
+        if q.area < min_area:
+            return False
+        try:
+            return not q.buffer(-min_w / 2.0).is_empty
+        except Exception:
+            return True                           # 量不出宽度：不省略
+
+    def conv(lst):
+        out = []
+        for k, p in lst or ():
+            if k != "green_ground" or p is None or p.is_empty:
+                out.append((k, p))
+                continue
+            stats["faces_total"] += 1
+            try:
+                resid = p if cover is None else p.difference(cover)
+                resid_all = _parts(resid)
+                resid_m2 = sum(_clipped_area(q, frame_poly)
+                               for q in resid_all)
+            except Exception:
+                acc_note("ledger_failed", tag="green_ground_gate")
+                stats["failed_faces"] += 1
+                stats["ok"] = False
+                out.append((k, p))
+                continue
+            stats["visible_residue_m2"] += resid_m2
+            if not enabled or not resid_all:
+                out.append((k, p))
+                stats["covered_or_sliver_faces"] += 1
+                continue
+            keep_pend = [q for q in resid_all if _big_enough(q)]
+            slivers = [q for q in resid_all if not _big_enough(q)]
+            if not keep_pend and not slivers:
+                out.append((k, p))
+                continue
+            try:
+                body = p.difference(_union(resid_all)) \
+                    if resid_all else p
+            except Exception:
+                acc_note("ledger_failed", tag="green_ground_gate")
+                stats["failed_faces"] += 1
+                stats["ok"] = False
+                out.append((k, p))
+                continue
+            for q in _parts(body):
+                out.append((k, q))                # 被盖主体：衬底
+            for q in keep_pend:
+                out.append(("veg_pending", q))
+                stats["pending_pieces"] += 1
+                stats["converted_in_frame_m2"] += _clipped_area(
+                    q, frame_poly)
+            if keep_pend:
+                stats["faces_converted"] += 1
+                if body is not None and not body.is_empty:
+                    stats["faces_split"] += 1
+            else:
+                stats["covered_or_sliver_faces"] += 1
+            for q in slivers:
+                stats["omitted_sliver_m2"] += _clipped_area(q, frame_poly)
+                stats["omitted_sliver_pieces"] += 1
+        return out
+
+    a2 = conv(areas)
+    c2 = conv(canopy)
+    for kk in ("converted_in_frame_m2", "visible_residue_m2",
+               "omitted_sliver_m2"):
+        stats[kk] = round(stats[kk], 1)
+    stats["reason"] = "green_ground_no_speed_evidence"
+    stats["never_true_green"] = True
+    stats["never_520"] = True
+    return a2, c2, stats
+
+GRADED_KINDS = ("forest",) + TRUE_GREEN_KINDS
+
+# ---- No-cover-correct-base guard (2026-12-20, Lijian ruling
+# "要采取措施不得覆盖正确基底") ----------------------------------
+# Draw order is a contract, not an accident of loop order:
+#   base < pending(disclosure) < vegetation < water < road face
+#   < contour < road line < building < symbol
+# Geometry is made mutually exclusive BEFORE gate/draw/omap by
+# final_exclusive_partition(), so PNG visible area, ledger
+# exclusive area and omap face area describe the same final
+# geometry.  A lower layer can never paint over a correct higher
+# face: the overlapping part is cut out of the lower face itself.
+LAYER_ZORDER = {"base": 0.4, "pending": 0.8, "vegetation": 1.2,
+                "water": 1.6, "olive": 1.8, "road": 2.0,
+                "contour": 3.0, "road_line": 5.0,
+                "building": 6.0, "symbol": 7.0}
+assert (LAYER_ZORDER["base"] < LAYER_ZORDER["pending"]
+        < LAYER_ZORDER["vegetation"] < LAYER_ZORDER["water"]
+        < LAYER_ZORDER["olive"] < LAYER_ZORDER["road"]
+        < LAYER_ZORDER["contour"]
+        < LAYER_ZORDER["road_line"] < LAYER_ZORDER["building"]
+        < LAYER_ZORDER["symbol"])
+# Claim order is NOT draw order.  A forbidden display garden
+# (olive 520) is a management identity: ponds inside it stay
+# water and buildings stay buildings, but a paved platform /
+# plaza face must not swallow the garden (QE Large Quarry
+# Garden was 83% 501 platform, 520 only 480 m2, Lijian
+# 2026-12-21 "quarry garden is forbidden, colour wrong").
+# Paths through the garden are already cut out of the garden
+# faces by _garden_path_cut before this partition, so olive
+# claiming before road does not close the paths.
+LAYER_CLAIM_RANK = {"building": 60, "water": 50, "olive": 40,
+                    "road": 30, "vegetation": 20,
+                    "pending": 10, "base": 0}
+
+_KIND_LAYER = {}
+for _k in ("campus", "park", "open", "pitch_grass", "construction",
+           "sand", "bare_rock", "scree"):
+    _KIND_LAYER[_k] = "base"
+for _k in ("veg_pending", "garden_unconfirmed"):
+    _KIND_LAYER[_k] = "pending"
+for _k in ("forest", "veg_slow", "veg_walk", "veg_fight",
+           "veg_blocked", "under_slow", "under_fight",
+           "green_ground", "planting_bed", "residential",
+           "island", "orchard", "open_trees"):
+    _KIND_LAYER[_k] = "vegetation"
+for _k in ("garden", "flowerbed", "bed_lav"):
+    _KIND_LAYER[_k] = "olive"
+for _k in ("water", "marsh"):
+    _KIND_LAYER[_k] = "water"
+for _k in ("paved", "paved_trees", "track"):
+    _KIND_LAYER[_k] = "road"
+for _k in ("roof", "storage_tank"):
+    _KIND_LAYER[_k] = "building"
+# forest_unknown is a data-layer disclosure with NO fill: it must
+# neither claim ground nor cut the base under it.
+NO_FILL_KINDS = ("forest_unknown",)
+
+# Within a layer, the more specific / more severe adjudication
+# wins the overlap (410 over 408 over 406 over 405, olive over
+# lawn, water over marsh, paved over track).
+# Olive 520 is a management/forbidden identity, not a vegetation
+# grade (identity before grade; Lijian 2026-12-21 quarry garden
+# is forbidden, colour wrong): display garden / flowerbed /
+# planting bed / residential faces must outrank every graded
+# vegetation face, otherwise canopy/low-band grading cuts the
+# forbidden garden into 406/408/410.  Water, road surface and
+# buildings are higher layers and still cut paths/ponds out.
+_KIND_SUBPRIORITY = {
+    "garden": 96, "flowerbed": 96, "bed_lav": 96,
+    "planting_bed": 95, "residential": 94, "island": 93,
+    "veg_fight": 90, "veg_blocked": 88, "under_fight": 86,
+    "veg_walk": 84, "under_slow": 82, "veg_slow": 80,
+    "forest": 70, "green_ground": 60,
+    "orchard": 50, "open_trees": 48,
+    "water": 90, "marsh": 50,
+    "paved": 90, "paved_trees": 88, "track": 50,
+    "roof": 90, "storage_tank": 80,
+    "open": 60, "park": 58, "pitch_grass": 56, "sand": 54,
+    "bare_rock": 52, "scree": 52, "construction": 40,
+    "campus": 10, "veg_pending": 50, "garden_unconfirmed": 40,
+}
+
+def kind_layer(kind):
+    return _KIND_LAYER.get(kind, "base")
+
+def _polygonal(geom):
+    if geom is None or geom.is_empty:
+        return None
+    if geom.geom_type in ("Polygon", "MultiPolygon"):
+        return geom if geom.is_valid else _robust_poly(geom)
+    parts = [g for g in getattr(geom, "geoms", ())
+             if g.geom_type in ("Polygon", "MultiPolygon")
+             and not g.is_empty]
+    if not parts:
+        return None
+    from shapely.geometry import MultiPolygon as _MP
+    return _MP([q for g in parts
+                for q in (g.geoms if g.geom_type == "MultiPolygon"
+                          else [g])])
+
+# 判级/分级面 kind（草坪身份优先切除对象）：405 白、406/408/
+# 410 绿级、green_ground 余部、待勘浅蓝。橄榄管理面
+# （garden/residential/planting_bed 等）与 402 散树面不在内
+# ——管理身份与散树点屏压草坪是正确画法，不切。
+LAWN_PRIORITY_CUT_KINDS = (
+    "forest", "veg_slow", "veg_walk", "veg_fight",
+    "veg_blocked", "under_slow", "under_fight",
+    "green_ground", "forest_unknown",
+    "veg_pending", "garden_unconfirmed")
+
+
+def cut_graded_by_lawn(areas, canopy, lawn_u):
+    """判级面让草坪身份（2026-12-20，通用机制）。
+
+    草坪是锁定基线：夏照/冬照地面证据认定的草坪身份面
+    （park 身份面并集 lawn_u）处，地面身份优先于冠层推断
+    ——判级/分级面（areas 与 canopy 两表，含文献门产出与
+    冠层分级面）重叠部切除，露出草坪黄。只切已有草坪身
+    份证据处，不动无身份地面上的真林下；切除逐 kind 记
+    账。身份覆盖层此前只切 areas 软面，canopy 判级面与
+    判级后新面仍盖身份草坪（QE 405 压草坪 60%），本函
+    数在判级前与终局互斥划分两处兜底。返回
+    (areas, canopy, stats)。"""
+    stats = {"cut_m2": 0.0, "cut_by_kind_m2": {},
+             "faces_cut": 0, "failed_faces": 0, "ok": True}
+    if lawn_u is None or lawn_u.is_empty:
+        return list(areas or ()), list(canopy or ()), stats
+    from shapely.strtree import STRtree as _ST_lawn
+    parts = [q for q in _polygonal_parts_list(_robust_poly(lawn_u))
+             if q is not None and not q.is_empty]
+    if not parts:
+        return list(areas or ()), list(canopy or ()), stats
+    tree = _ST_lawn(parts)
+
+    def _cut_list(lst):
+        out = []
+        for k, p in lst or ():
+            if k not in LAWN_PRIORITY_CUT_KINDS \
+                    or p is None or p.is_empty:
+                out.append((k, p))
+                continue
+            try:
+                hits = [parts[t] for t in
+                        tree.query(p, predicate="intersects")]
+                if not hits:
+                    out.append((k, p))
+                    continue
+                resid = _polygonal(_safe_op(
+                    "difference", p, _union(hits)))
+            except Exception:
+                acc_note("ledger_failed",
+                         tag="lawn_priority:" + str(k))
+                stats["failed_faces"] += 1
+                stats["ok"] = False
+                out.append((k, p))
+                continue
+            cut = float(p.area - (resid.area
+                                  if resid is not None else 0.0))
+            if cut > 0.5:
+                stats["cut_m2"] += cut
+                stats["cut_by_kind_m2"][k] = \
+                    stats["cut_by_kind_m2"].get(k, 0.0) + cut
+                stats["faces_cut"] += 1
+            if resid is None or resid.is_empty \
+                    or resid.area < 1.0:
+                continue
+            for q in _polygonal_parts_list(resid):
+                if q.area >= 1.0:
+                    out.append((k, q))
+        return out
+
+    a2 = _cut_list(areas)
+    c2 = _cut_list(canopy)
+    stats["cut_m2"] = round(stats["cut_m2"], 1)
+    stats["cut_by_kind_m2"] = {
+        k: round(v, 1)
+        for k, v in sorted(stats["cut_by_kind_m2"].items())}
+    return a2, c2, stats
+
+
+def _polygonal_parts_list(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    out = []
+    for g in getattr(geom, "geoms", ()):
+        out.extend(_polygonal_parts_list(g))
+    return out
+
+
+def final_exclusive_partition(areas, canopy, buildings=None,
+                              frame_poly=None,
+                              lawn_identity_u=None):
+    """Cut every face against all higher-priority faces.
+
+    Claim order (high to low): building footprints, road faces,
+    water, vegetation (severe grades first), pending pale-blue,
+    base.  Within the same layer+subpriority, areas claim before
+    canopy (the historical draw order, now explicit).  Returns
+    (areas, canopy, stats); stats carries the consistency assert:
+    overlap_after_m2 (sum of exclusive areas minus their union)
+    must be ~0 and every layer pair must be disjoint, otherwise
+    ok=False and the delivery gate fails -- never silently claim
+    PNG/ledger/omap consistency that was not achieved.
+    """
+    # 草坪身份优先（2026-12-20）：终局兜底——判级/分级
+    # 面先按草坪身份并集切除重叠部，再进互斥划分；否则
+    # vegetation 层压 base 层，身份草坪被判级面盖掉。
+    _lawn_st = None
+    if lawn_identity_u is not None \
+            and not lawn_identity_u.is_empty:
+        areas, canopy, _lawn_st = cut_graded_by_lawn(
+            areas, canopy, lawn_identity_u)
+    # Repair every face on entry: one free-hole face must not
+    # throw the whole partition (and with it the delivery gate).
+    # Unrepairable/empty faces become empty Polygon, never None:
+    # draw_map sorts faces by .area and None crashed the render
+    # after the gate had already passed (QE rerun 2026-12-20).
+    from shapely.geometry import Polygon as _EmptyPoly
+    areas = [(k, _robust_poly(p) or _EmptyPoly())
+             for k, p in (areas or ())]
+    canopy = [(k, _robust_poly(p) or _EmptyPoly())
+              for k, p in (canopy or ())]
+    frame_poly = _robust_poly(frame_poly) if frame_poly is not None else None
+    entries = []  # (sortkey, listname, index, kind, geom)
+    for lst_name, lst in (("areas", areas), ("canopy", canopy)):
+        for i, (k, p) in enumerate(lst or ()):
+            if p is None or p.is_empty or k in NO_FILL_KINDS:
+                continue
+            layer = kind_layer(k)
+            key = (LAYER_CLAIM_RANK[layer],
+                   _KIND_SUBPRIORITY.get(k, 0),
+                   1 if lst_name == "areas" else 0)
+            entries.append([key, lst_name, i, k, p, layer])
+    # Building footprints claim first (drawn z=6 over all faces);
+    # they are claimants only, returned geometry is unchanged.
+    bld = [q for q in (_robust_poly(b) for b in (buildings or ()))
+           if q is not None and not q.is_empty]
+    stats = {"rule": ("exclusive final difference: building>water>"
+                      "olive520>road>vegetation>pending>base; lower layer "
+                      "cut, never covers correct higher face"),
+             "zorder": dict(LAYER_ZORDER),
+             "faces_total": len(entries), "faces_cut": 0,
+             "faces_dropped_sliver": 0, "failed_faces": 0,
+             "unknown_kinds": sorted({e[3] for e in entries
+                                      if e[3] not in _KIND_LAYER}),
+             "layers": {}, "ok": True}
+    def _in_frame_area(g):
+        if g is None or g.is_empty:
+            return 0.0
+        gg = _safe_op("intersection", g, frame_poly) \
+            if frame_poly is not None else g
+        return float(gg.area) if gg is not None and not gg.is_empty else 0.0
+    # raw (pre-cut) layer unions for the hidden-area disclosure
+    raw_union = {}
+    for layer in ("base", "pending", "vegetation", "water",
+                  "olive", "road", "building"):
+        gs = [e[4] for e in entries if e[5] == layer]
+        if layer == "building":
+            gs = gs + bld
+        u = _union(gs)
+        raw_union[layer] = _in_frame_area(u)
+    # Groupwise claim: STRtree over claimed geometries, rebuilt
+    # once per priority group (per-face rebuild was O(n^2) and
+    # hung QE; single claimed-union difference was too slow on
+    # QE's complex union).  Residual overlap, if any, is cut in
+    # a second pass against higher-layer unions before assert.
+    from shapely.strtree import STRtree as _STRtree
+    claimed = list(bld)
+    result = {}
+    order = sorted(range(len(entries)),
+                   key=lambda j: entries[j][0], reverse=True)
+    groups = []
+    for j in order:
+        if groups and entries[groups[-1][0]][0] == entries[j][0]:
+            groups[-1].append(j)
+        else:
+            groups.append([j])
+    for group in groups:
+        tree = _STRtree(claimed) if claimed else None
+        group_resid = []
+        for j in group:
+            key, lst_name, i, k, p, layer = entries[j]
+            resid = p
+            try:
+                if tree is not None:
+                    hits = [claimed[t] for t in
+                            tree.query(p, predicate="intersects")]
+                    if hits:
+                        resid = _polygonal(_safe_op(
+                            "difference", p, _union(hits)))
+            except Exception:
+                acc_note("ledger_failed",
+                         tag="exclusive_partition:"+str(k))
+                stats["failed_faces"] += 1; stats["ok"] = False
+                resid = p
+            result[(lst_name, i)] = resid
+            if resid is not None and not resid.is_empty:
+                if _in_frame_area(resid) < _in_frame_area(p) - 0.5:
+                    stats["faces_cut"] += 1
+                group_resid.append(resid)
+        claimed.extend(group_resid)
+    # Residual second pass: any face still overlapping a higher
+    # layer union is cut directly against that union.
+    try:
+        layer_faces = {}
+        for (lst_name, i), resid in result.items():
+            if resid is None or resid.is_empty:
+                continue
+            kind = (areas if lst_name == "areas" else canopy)[i][0]
+            layer_faces.setdefault(kind_layer(kind), []).append(resid)
+        higher = {}
+        acc = list(bld)
+        for layer in ("building", "water", "olive", "road",
+                      "vegetation", "pending", "base"):
+            higher[layer] = _union(acc) if acc else None
+            acc = acc + layer_faces.get(layer, [])
+        for (lst_name, i), resid in list(result.items()):
+            if resid is None or resid.is_empty:
+                continue
+            kind = (areas if lst_name == "areas" else canopy)[i][0]
+            hu = higher.get(kind_layer(kind))
+            _inter = _safe_op("intersection", hu, resid) \
+                if hu is not None else None
+            if _inter is not None and _inter.area > 0.5:
+                cut = _polygonal(_safe_op("difference", resid, hu))
+                result[(lst_name, i)] = cut
+                stats["faces_cut"] += 1
+    except Exception:
+        acc_note("ledger_failed", tag="exclusive_partition_pass2")
+        stats["failed_faces"] += 1; stats["ok"] = False
+    # rebuild lists in original order; drop in-frame slivers
+    def rebuild(lst_name, lst):
+        out = []
+        for i, (k, p) in enumerate(lst or ()):
+            if (lst_name, i) not in result:
+                out.append((k, p)); continue
+            resid = result[(lst_name, i)]
+            if resid is None or _in_frame_area(resid) < 1.0:
+                stats["faces_dropped_sliver"] += 1; continue
+            out.append((k, resid))
+        return out
+    a2 = rebuild("areas", areas); c2 = rebuild("canopy", canopy)
+    # ---- consistency assert: exclusive areas are disjoint ----
+    layer_union = {}
+    for layer in ("base", "pending", "vegetation", "water",
+                  "olive", "road", "building"):
+        gs = [p for k, p in a2 + c2
+              if kind_layer(k) == layer and k not in NO_FILL_KINDS]
+        if layer == "building":
+            gs = gs + bld
+        u = _union(gs)
+        if frame_poly is not None and u is not None:
+            u = _safe_op("intersection", u, frame_poly)
+        layer_union[layer] = u
+        ex = float(u.area) if u is not None and not u.is_empty else 0.0
+        stats["layers"][layer] = {
+            "raw_union_m2": round(raw_union[layer], 1),
+            "exclusive_m2": round(ex, 1),
+            "hidden_cut_m2": round(max(0.0, raw_union[layer] - ex), 1)}
+    sum_ex = sum(v["exclusive_m2"] for v in stats["layers"].values())
+    all_u = _union([u for u in layer_union.values() if u is not None])
+    union_m2 = float(all_u.area) if all_u is not None and not all_u.is_empty else 0.0
+    frame_m2 = float(frame_poly.area) if frame_poly is not None else union_m2
+    tol = max(1.0, 1e-6 * frame_m2)
+    overlap_after = sum_ex - union_m2
+    pair_overlaps = {}
+    layers = [l for l in ("base", "pending", "vegetation",
+                          "water", "road", "building")
+              if layer_union[l] is not None
+              and not layer_union[l].is_empty]
+    for x in range(len(layers)):
+        for y in range(x + 1, len(layers)):
+            inter = _safe_op("intersection",
+                             layer_union[layers[x]],
+                             layer_union[layers[y]])
+            a = float(inter.area) if inter is not None and not inter.is_empty else 0.0
+            if a > tol:
+                pair_overlaps[layers[x] + "∩" + layers[y]] = round(a, 1)
+    if pair_overlaps:
+        kind_union = {}
+        for k, p in a2 + c2:
+            if k in NO_FILL_KINDS:
+                continue
+            kind_union[k] = p if k not in kind_union \
+                else kind_union[k].union(p)
+        kp = {}
+        ks = sorted(kind_union)
+        for x in range(len(ks)):
+            for y in range(x + 1, len(ks)):
+                if kind_layer(ks[x]) == kind_layer(ks[y]):
+                    continue
+                inter = _safe_op("intersection", kind_union[ks[x]],
+                                 kind_union[ks[y]])
+                a = float(inter.area) if inter is not None and not inter.is_empty else 0.0
+                if a > tol:
+                    kp[ks[x] + "∩" + ks[y]] = round(a, 1)
+        stats["kind_pair_overlaps_m2"] = kp
+    stats["sum_exclusive_m2"] = round(sum_ex, 1)
+    stats["union_m2"] = round(union_m2, 1)
+    stats["overlap_after_m2"] = round(overlap_after, 3)
+    stats["pair_overlaps_m2"] = pair_overlaps
+    stats["tolerance_m2"] = round(tol, 3)
+    stats["assert_ok"] = bool(abs(overlap_after) <= tol
+                              and not pair_overlaps
+                              and stats["failed_faces"] == 0)
+    stats["ok"] = bool(stats["ok"] and stats["assert_ok"])
+    if _lawn_st is not None:
+        stats["lawn_priority"] = _lawn_st
+        if not _lawn_st["ok"]:
+            stats["ok"] = False
+    return a2, c2, stats
+
+
+def final_paleblue_difference(areas, canopy, frame_poly=None):
+    """Final difference: veg_pending must not cover graded faces.
+
+    Generic guard (Musqueam blind-test diagnosis, not site tuning):
+    pending is a work-layer disclosure, graded 405/406/408/410 faces
+    are adjudicated map faces.  Cutting pending against the graded
+    union BEFORE gate metrics / draw / omap export makes PNG visible
+    pale-blue, omap graded faces and the ledger pending account all
+    describe the same final geometry.  Residual pending (<1 m2 in
+    frame) is dropped as sliver; failures keep the face and flag ok
+    False (never silently claim consistency).
+    """
+    faces=list(areas or ()) + list(canopy or ())
+    graded=_union([p for k,p in faces if k in GRADED_KINDS])
+    stats={"faces_total":0,"faces_cut":0,"faces_dropped":0,
+           "pending_before_m2":0.0,"pending_after_m2":0.0,
+           "covered_by_graded_m2":0.0,"failed_faces":0,"ok":True,
+           "rule":"veg_pending minus graded(405/406/408/410) union, final geometry"}
+    def conv(lst):
+        out=[]
+        for k,p in lst or ():
+            if k!="veg_pending" or p is None or p.is_empty:
+                out.append((k,p)); continue
+            stats["faces_total"]+=1
+            try:
+                pin=p.intersection(frame_poly) if frame_poly is not None else p
+                before=float(pin.area) if pin is not None and not pin.is_empty else 0.0
+                resid=p if graded is None else p.difference(graded)
+                # difference can yield GeometryCollection (lines/points
+                # from touching edges): keep polygonal parts only,
+                # draw/omap layers require Polygon/MultiPolygon
+                if resid is not None and resid.geom_type=="GeometryCollection":
+                    from shapely.geometry import MultiPolygon as _MP
+                    _parts=[g for g in resid.geoms if g.geom_type in ("Polygon","MultiPolygon") and not g.is_empty]
+                    resid=_MP([q for g in _parts for q in (g.geoms if g.geom_type=="MultiPolygon" else [g])]) if _parts else resid
+                rpin=resid.intersection(frame_poly) if (frame_poly is not None and resid is not None and not resid.is_empty) else resid
+                after=float(rpin.area) if rpin is not None and not rpin.is_empty else 0.0
+            except Exception:
+                acc_note("ledger_failed",tag="final_paleblue_difference")
+                stats["failed_faces"]+=1; stats["ok"]=False
+                out.append((k,p)); continue
+            stats["pending_before_m2"]+=before
+            stats["pending_after_m2"]+=after
+            stats["covered_by_graded_m2"]+=max(0.0,before-after)
+            if after<1.0:
+                stats["faces_dropped"]+=1; continue
+            if after<before-0.5: stats["faces_cut"]+=1
+            out.append((k,resid))
+        return out
+    a2=conv(areas); c2=conv(canopy)
+    # report union areas (ledger口径), not per-face sums: overlapping
+    # pending faces must not double-count in the consistency claim
+    try:
+        _bu=_union([p for k,p in faces if k=="veg_pending"])
+        _au=_union([p for k,p in a2+c2 if k=="veg_pending"])
+        if frame_poly is not None:
+            _bu=_bu.intersection(frame_poly) if _bu is not None else None
+            _au=_au.intersection(frame_poly) if _au is not None else None
+        stats["pending_before_m2"]=round(float(_bu.area) if _bu is not None and not _bu.is_empty else 0.0,1)
+        stats["pending_after_m2"]=round(float(_au.area) if _au is not None and not _au.is_empty else 0.0,1)
+        stats["covered_by_graded_m2"]=round(max(0.0,stats["pending_before_m2"]-stats["pending_after_m2"]),1)
+    except Exception:
+        acc_note("ledger_failed",tag="final_paleblue_union"); stats["ok"]=False
+        for kk in ("pending_before_m2","pending_after_m2","covered_by_graded_m2"):
+            stats[kk]=round(stats[kk],1)
+    return a2,c2,stats
+
+
+def unresolved_table(areas, canopy, frame_poly, area_codes, skip_kinds):
+    faces={}; geoms={}; legacy={}; bad=[]
+    def count(kind,geom):
+        if kind in skip_kinds or area_codes.get(kind) is not None: return
+        try:
+            gg=geom if frame_poly is None else geom.intersection(frame_poly); a=float(gg.area)
+            if frame_poly is not None and a<1.0: return
+        except Exception:
+            acc_note("ledger_failed",tag="unres_clip:"+kind); bad.append(kind)
+            faces[kind]=faces.get(kind,0)+1; return
+        faces[kind]=faces.get(kind,0)+1; geoms.setdefault(kind,[]).append(gg); legacy[kind]=legacy.get(kind,0.0)+a
+    for k,p in canopy or (): count(k,p)
+    for k,p in areas or ():
+        if k=="construction": continue
+        if k=="veg_pending":
+            # PNG/omap/ledger consistency: pending is not an omap
+            # symbol, but the sidecar must disclose the same final
+            # pale-blue area the PNG shows and the gate counts.
+            faces[k]=faces.get(k,0)+1
+            try:
+                gg=p if frame_poly is None else p.intersection(frame_poly)
+                geoms.setdefault(k,[]).append(gg); legacy[k]=legacy.get(k,0.0)+float(gg.area)
+            except Exception:
+                acc_note("ledger_failed",tag="unres_clip:veg_pending"); bad.append(k)
+            continue
+        count(k,p)
+    prio=("veg_pending","garden_unconfirmed","pitch_grass","green_ground","forest_unknown")
+    order=[k for k in prio if k in faces]+sorted(k for k in faces if k not in prio)
+    part=exclusive_partition([(k,_union(geoms[k]) if k in geoms else None) for k in order],None)
+    table={k:{"faces":faces[k],"area_m2":part["rows"][k].get("exclusive_m2") or 0.0} for k in order}
+    info={"priority":order,"union_m2":part["union_m2"],
+          "legacy_face_sum_m2":{k:round(legacy.get(k,0.0),1) for k in order},
+          "double_count_removed_m2":round(sum(legacy.values())-part["sum_exclusive_m2"],1),
+          "kinds_area_failed":sorted(set(bad)),"ok":bool(part["ok"] and not bad)}
+    return table,info
 
 
 def gate_metrics(areas, canopy, buildings, road_surface,
@@ -1443,17 +2690,24 @@ def gate_metrics(areas, canopy, buildings, road_surface,
     """
     audit = unidentified_ground_audit(
         areas, canopy, buildings, road_surface, frame_poly)
+    acc_reset()  # fix5：本次门账的几何失败计数从零起
+    _m_unres = acc_mark()
     unres_u = _union([p for k, p in list(areas or ())
                       + list(canopy or ())
                       if k in UNRESOLVED_KINDS])
-    unres_share = coverage_share(unres_u, frame_poly) or 0.0
+    unres_share = 0.0 if unres_u is None else coverage_share(unres_u, frame_poly)
+    if acc_changed(_m_unres):
+        unres_share = None
     # 已披露待勘（veg_pending 浅蓝）单列：与无身份白
     # 分账，交付门失败文案据此区分「明示待实勘」与
     # 「无身份冒充」，不许把待勘面报成无身份地面。
+    _m_pend = acc_mark()
     pend_u = _union([p for k, p in list(areas or ())
                      + list(canopy or ())
                      if k == "veg_pending"])
-    pend_share = coverage_share(pend_u, frame_poly) or 0.0
+    pend_share = 0.0 if pend_u is None else coverage_share(pend_u, frame_poly)
+    if acc_changed(_m_pend):
+        pend_share = None
     # provisional_405：405 面中无林地身份（待勘/已判级/
     # 植被地面）过半重叠者——语境默认白独立账（GPT6）。
     wood_id = _union([p for k, p in list(areas or ())
@@ -1483,12 +2737,17 @@ def gate_metrics(areas, canopy, buildings, road_surface,
         if k != "forest" or p is None or p.is_empty:
             continue
         try:
-            ov = p.intersection(wood_id).area \
+            # fix5 P1-5：统一图框内口径——重叠比与统计面积都取图框内部分
+            p_in = p.intersection(frame_poly)
+            inside = float(p_in.area)
+            if inside <= 0:
+                continue
+            ov = float(p_in.intersection(wood_id).area) \
                 if wood_id is not None else 0.0
-            inside = p.intersection(frame_poly).area
         except Exception:
-            continue
-        if ov < 0.5 * p.area:
+            acc_note("ledger_failed", tag="prov405:" + _oid(src, i, k))
+            continue  # 异常对象进失败账（不再两账皆静默排除）
+        if ov < 0.5 * inside:
             default405 += inside
             provisional_ids.append(_oid(src, i, k))
             provisional_polys.append(p)
@@ -1546,9 +2805,7 @@ def gate_metrics(areas, canopy, buildings, road_surface,
             if u is not None else 0.0
 
     _class_ids = _ids_for(class_pend_kinds)
-    _class_share = _share_of(class_u)
-    if _class_share is None:
-        _class_share = 0.0
+    _class_share = 0.0 if class_u is None else _share_of(class_u)  # fix6 unknown!=0
     _residue = rendering_residue_account(fusion)
     accounts = {
         "ground_identity": {
@@ -1565,7 +2822,8 @@ def gate_metrics(areas, canopy, buildings, road_surface,
                         "road surface"},
         "vegetation_pending": {
             "label_zh": "植被待勘",
-            "share": round(float(pend_share), 4),
+            "share": (None if pend_share is None
+                      else round(float(pend_share), 4)),
             "area_m2": _area_of(pend_u),
             "basis": "veg_pending union intersect frame"
                      if pend_u is not None else
@@ -1644,12 +2902,22 @@ def gate_metrics(areas, canopy, buildings, road_surface,
                   "accounts; area = union geometry / "
                   "frame (no double count)",
         "threshold_status": GATE_THRESHOLD_STATUS}
+    _acc_part = exclusive_partition(
+        [("evidence_degradation", prov_u), ("vegetation_pending", pend_u),
+         ("classification_pending", class_u), ("ground_identity", ground_rest)], frame_poly)
+    for _n,_r in _acc_part["rows"].items():
+        accounts[_n]["area_exclusive_m2"]=_r.get("exclusive_m2")
+        accounts[_n]["overlap_hidden_m2"]=_r.get("hidden_m2")
+    accounts_union["exclusive"]=_acc_part
     produced_green_u = kind_union(
         list(areas or ()) + list(canopy or ()),
         PRODUCED_GREEN_KINDS)
     produced_lawn_u = kind_union(
         list(areas or ()) + list(canopy or ()),
         PRODUCED_LAWN_KINDS)
+    _overlap = exclusive_partition(
+        [("produced_green", produced_green_u), ("produced_lawn", produced_lawn_u),
+         ("unresolved", unres_u)], frame_poly)
     stratified = {
         "vegetation_by_quadrant": _stratified_ratios(
             produced_green_u, expected_green_u, frame_poly),
@@ -1671,13 +2939,31 @@ def gate_metrics(areas, canopy, buildings, road_surface,
         areas, canopy, road_surface, frame_poly,
         provisional_ids=provisional_ids,
         forest_ids=provisional_ids + confirmed_ids)
+    _recon = None
+    try:  # fix5 P1-6：账间对账（同一终局几何，独立代码路径重算五账）
+        _recon = _reconcile_local(
+            areas, canopy, frame_poly,
+            gate={"unresolved_m2": None if unres_share is None
+                  else unres_share * frame_area,
+                  "pending_m2": None if pend_share is None
+                  else pend_share * frame_area,
+                  "provisional_405_m2": default405,
+                  "produced_green_m2": g_share * frame_area},
+            tol_abs=GATE_THRESHOLDS["reconcile_abs_m2"],
+            tol_rel=GATE_THRESHOLDS["reconcile_rel"])
+    except Exception as _e68c:
+        _recon = {"ok": False, "error": repr(_e68c)[:120], "rows": {}}
     return {
+        "reconciliation": _recon,
         "unidentified_share": audit["share"],
         "unidentified_m2": audit["area_m2"],
         "unidentified_by_kind": audit["by_white_kind"],
         "default405_share": round(default405 / frame_area, 4),
-        "unresolved_share": round(float(unres_share), 4),
-        "pending_share": round(float(pend_share), 4),
+        "unresolved_share": (None if unres_share is None
+                             else round(float(unres_share), 4)),
+        "pending_share": (None if pend_share is None
+                          else round(float(pend_share), 4)),
+        "accounting": acc_snapshot(frame_poly),
         "expected_green_share": (None if e_share is None
                                  else round(e_share, 4)),
         "produced_green_share": round(g_share, 4),
@@ -1689,6 +2975,9 @@ def gate_metrics(areas, canopy, buildings, road_surface,
         "lawn_produced_ratio": (
             None if not l_share else round(y_share / l_share, 4)),
         "fusion": fusion,
+        "green_accounts": green_accounts(
+            areas, canopy, buildings, frame_poly,
+            expected_green_u),
         "evidence": evidence or {},
         "thresholds": dict(GATE_THRESHOLDS),
         # ---- GPT 对齐轮新增账（既有字段全保留）----
@@ -1761,6 +3050,8 @@ def gate_metrics(areas, canopy, buildings, road_surface,
             }),
         "accounts": accounts,
         "accounts_union": accounts_union,
+        "overlap_disclosure": _overlap,
+        "green_ground_disposition": (_ev.get("green_ground_disposition")),
         "spatial_concentration": concentration,
         "stratified_output_ratios": stratified,
         "misclassification_audit": misclass,
@@ -1785,22 +3076,52 @@ def delivery_gate(metrics):
     """
     t = GATE_THRESHOLDS
     failures = []
-    if metrics["unidentified_share"] \
+    # fix5 P0：未知≠0——账算不出来不许 PASS，failures 写明哪一项。
+    for _key, _lbl in (("unresolved_share", "unresolved share"),
+                       ("pending_share", "pending share"),
+                       ("unidentified_share", "unidentified share")):
+        if _key in metrics and metrics.get(_key) is None:
+            failures.append("%s could not be computed (unknown != 0)" % _lbl)
+    _ac = metrics.get("accounting") or {}
+    if _ac.get("share_failed"):
+        failures.append("share computation failed: %s"
+                        % "; ".join(str(x) for x in _ac["share_failed"][:3]))
+    if _ac.get("default_diff_failed"):
+        failures.append("default-fill difference failed: %s"
+                        % "; ".join(str(x) for x in _ac["default_diff_failed"][:3]))
+    if _ac.get("ledger_failed"):
+        failures.append("ledger objects failed: %d (e.g. %s)"
+                        % (len(_ac["ledger_failed"]), _ac["ledger_failed"][0]))
+    _ls = _ac.get("lost_share_of_frame")
+    if _ls is not None and _ls > t.get("accounting_loss_share_max", 0.001):
+        failures.append(
+            "geometry accounting lost %.3f%% of frame (%.0f m2; union-skipped "
+            "%s faces, unrepairable %s, clip-failed %s) > %.1f%% (trial)"
+            % (100 * _ls, _ac.get("lost_area_m2", 0.0),
+               _ac.get("union_skipped_faces"), _ac.get("unrepairable_faces"),
+               _ac.get("clip_failed"),
+               100 * t.get("accounting_loss_share_max", 0.001)))
+    if metrics.get("unidentified_share") is not None \
+            and metrics["unidentified_share"] \
             > t["unidentified_share_max"]:
         failures.append(
             "unidentified ground %.1f%% > %.0f%%"
             % (100 * metrics["unidentified_share"],
                100 * t["unidentified_share_max"]))
-    if metrics["unresolved_share"] > t["unresolved_share_max"]:
+    if metrics.get("unresolved_share") is not None \
+            and metrics["unresolved_share"] > t["unresolved_share_max"]:
         failures.append(
             "unresolved %.1f%% > %.0f%% (incl. disclosed "
             "pending-survey %.1f%%)"
             % (100 * metrics["unresolved_share"],
                100 * t["unresolved_share_max"],
-               100 * metrics.get("pending_share", 0.0)))
+               100 * (metrics.get("pending_share") or 0.0)))
     e = metrics.get("expected_green_share")
     if e is not None and e > t["veg_evidence_min_share"] \
-            and (metrics.get("veg_produced_ratio") or 0.0) \
+            and metrics.get("veg_produced_ratio") is None:
+        failures.append("vegetation ratio could not be computed (unknown != 0)")
+    elif e is not None and e > t["veg_evidence_min_share"] \
+            and metrics.get("veg_produced_ratio") \
             < t["veg_produced_ratio_min"]:
         failures.append(
             "vegetation absent: produced/evidence %.2f < %.2f"
@@ -1808,12 +3129,54 @@ def delivery_gate(metrics):
                t["veg_produced_ratio_min"]))
     l = metrics.get("expected_lawn_share")
     if l is not None and l > t["lawn_evidence_min_share"] \
-            and (metrics.get("lawn_produced_ratio") or 0.0) \
+            and metrics.get("lawn_produced_ratio") is None:
+        failures.append("lawn ratio could not be computed (unknown != 0)")
+    elif l is not None and l > t["lawn_evidence_min_share"] \
+            and metrics.get("lawn_produced_ratio") \
             < t["lawn_produced_ratio_min"]:
         failures.append(
             "lawn absent: produced/evidence %.2f < %.2f"
             % (metrics.get("lawn_produced_ratio") or 0.0,
                t["lawn_produced_ratio_min"]))
+    _rc = metrics.get("reconciliation") or {}
+    if _rc and not _rc.get("ok", True):
+        failures.append("ledger reconciliation mismatch: %s" % (
+            _rc.get("error") or "; ".join(
+                "%s gate %.0f vs recount %.0f m2" % (k, v["gate_m2"], v["recount_m2"])
+                for k, v in (_rc.get("rows") or {}).items() if not v.get("ok"))[:200]))
+    _ca=((metrics.get("accounts") or {}).get("classification_pending") or {})
+    if "share" in _ca and _ca["share"] is None:
+        failures.append("classification-pending share could not be computed (unknown != 0)")
+    _ex=((metrics.get("accounts_union") or {}).get("exclusive") or {})
+    if _ex and not _ex.get("ok",True):
+        failures.append("accounts exclusive partition does not close")
+    _xp=metrics.get("exclusive_partition") or {}
+    if _xp and not _xp.get("ok",True):
+        failures.append(
+            "exclusive partition / no-cover guard failed: "
+            "overlap_after=%s m2 pair_overlaps=%s failed_faces=%s"
+            % (_xp.get("overlap_after_m2"),
+               _xp.get("pair_overlaps_m2"),
+               _xp.get("failed_faces")))
+    _sc=metrics.get("sidecar") or {}
+    if _sc.get("state") in ("MISMATCH","write_failed","stale_not_removed","survey_write_failed"):
+        failures.append("sidecar/gate misaligned or not written: %s" % _sc.get("state"))
+    _oi_st = metrics.get("ortho_identity")
+    if _oi_st is not None and not _oi_st.get("ok"):
+        failures.append(
+            "ortho identity layer absent (no local tif, no shipped "
+            "identity grid covering frame, Esri/CoV download failed): "
+            + str(_oi_st.get("failure") or "unknown")[:160])
+    elif _oi_st is not None and (_oi_st.get("known_frac") or 0) < 0.50:
+        failures.append(
+            "ortho identity coverage %.1f%% < 50%% (source %s)"
+            % (100 * (_oi_st.get("known_frac") or 0),
+               _oi_st.get("source")))
+    _msd = metrics.get("missing_sidecar_dirs") or []
+    if _msd:
+        failures.append(
+            "sidecar datasets missing from package (ruling/identity "
+            "evidence silently skipped): %s" % ", ".join(_msd[:8]))
     fusion = metrics.get("fusion") or {}
     if fusion.get("alarm"):
         failures.append("road-platform fusion residual")
@@ -1853,13 +3216,53 @@ def delivery_gate(metrics):
                     "anomaly line (trial, stratified)"
                     % (layer, quad, ratio,
                        t["output_ratio_anomaly_line"]))
+    _ga = metrics.get("green_accounts") or {}
+    _tr = (_ga.get("ratios") or {}).get(
+        "true_green_over_evidence")
+    if _tr is not None and e is not None \
+            and e > t["veg_evidence_min_share"] \
+            and _tr < t.get("output_ratio_anomaly_line", 0.30):
+        warnings.append(
+            "true-green (406-411, excl. 402 yellow) / "
+            "evidence %.2f < %.2f anomaly line (trial); "
+            "old ratio %.2f" % (
+                _tr, t.get("output_ratio_anomaly_line", 0.30),
+                metrics.get("veg_produced_ratio") or 0.0))
+    for _qn, _qr in (_ga.get("true_green_by_quadrant")
+                     or {}).items():
+        if _qr is not None and _qr < t.get(
+                "output_ratio_anomaly_line", 0.30):
+            warnings.append(
+                "true-green %s ratio %.2f < %.2f (trial)"
+                % (_qn, _qr,
+                   t.get("output_ratio_anomaly_line", 0.30)))
+    if _ac and _ac.get("lost_area_m2", 0.0) > 0 \
+            and not (_ls is not None and _ls > t.get(
+                "accounting_loss_share_max", 0.001)):
+        warnings.append(
+            "geometry accounting lost %.0f m2 (under %.1f%% trial limit)"
+            % (_ac["lost_area_m2"], 100 * t.get("accounting_loss_share_max", 0.001)))
+    # fix5 P1-7：UBC/BCCH 真绿/证据 0.007/0.016 不许无声 PASS——真绿比低于异常线
+    # 已在上面入 warnings；有 warnings 时门面为 PASS_WITH_WARNING（P2-8），不新增 fail。
+    if _oi_st is not None and _oi_st.get("ok") and \
+            0.50 <= (_oi_st.get("known_frac") or 0) < 0.90:
+        warnings.append(
+            "ortho identity coverage %.1f%% < 90%% (source %s, trial)"
+            % (100 * (_oi_st.get("known_frac") or 0),
+               _oi_st.get("source")))
     passed = not failures
+    status = "FAIL" if not passed else (
+        "PASS_WITH_WARNING" if warnings else "PASS")
+    note_warn = None
+    if passed and warnings:
+        note_warn = ("Delivery gate: PASS WITH WARNING (" + "; ".join(warnings[:4])
+                     + ") - see run.json warnings. Thresholds trial.")
     note = None
     if not passed:
         note = ("Delivery gate: FAIL (" + "; ".join(failures)
                 + ") - working map, not for competition. "
                 "Thresholds trial （试运行）.")
-    return {"pass": passed, "failures": failures,
-            "warnings": warnings,
+    return {"pass": passed, "status": status, "failures": failures,
+            "warnings": warnings, "note_warn_en": note_warn,
             "threshold_status": GATE_THRESHOLD_STATUS,
             "note_en": note, "metrics": metrics}
