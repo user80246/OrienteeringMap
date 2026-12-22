@@ -1,0 +1,5 @@
+CoV 2022 正射 tif 不随包（6 张约 677 MB）。无 tif 时引擎自动走随包
+预计算身份格 datasets/cov-ortho-2022/grid-cache/（清单 SHA 校验），
+再回退 Esri 瓦片 / CoV 下载；全链失败交付门具名 FAIL，不静默。
+有 tif 时把 O16.tif O17.tif O18.tif P16.tif P17.tif P18.tif 放本目录，
+引擎优先用 tif 重建身份格。CoV 下载目前 403（Cloudflare）。

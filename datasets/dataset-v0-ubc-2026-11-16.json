@@ -1,0 +1,300 @@
+{
+ "dataset": "runnability-ground-truth",
+ "version": "v0.1",
+ "created": "2026-11-16",
+ "source_package": "survey-packages/ubc.surveypkg.json (195 items)",
+ "source_verdicts": "survey-results/ubc-2026-11-16.verdicts.json",
+ "vegetation_samples": [
+  {
+   "sample_id": "s35",
+   "date": "2026-11-16",
+   "site": "UBC (Acadia–Thunderbird corridor)",
+   "lat": 49.25594,
+   "lon": -123.24249,
+   "prior_grade": "植被 406（慢行）",
+   "prior_basis": "remote canopy inference (generator)",
+   "prior_reason": "定级仅凭遥感林冠结构（覆盖率/灌木层/冠高），无实地通行性证据；请实勘确认可跑性等级",
+   "field_verdict": "应为 405",
+   "shrub_height_class": "到脚踝",
+   "note": ""
+  },
+  {
+   "sample_id": "s32",
+   "date": "2026-11-16",
+   "site": "UBC (Acadia–Thunderbird corridor)",
+   "lat": 49.25715,
+   "lon": -123.24346,
+   "prior_grade": "植被 408（难行）",
+   "prior_basis": "remote canopy inference (generator)",
+   "prior_reason": "定级仅凭遥感林冠结构（覆盖率/灌木层/冠高），无实地通行性证据；请实勘确认可跑性等级；时效：本面为幼龄/低冠（或灌木混杂）林分，变化快，重要赛事前 1–2 个月需复核本面等级",
+   "field_verdict": "应为 405",
+   "shrub_height_class": "到脚踝",
+   "note": ""
+  },
+  {
+   "sample_id": "s29",
+   "date": "2026-11-16",
+   "site": "UBC (Acadia–Thunderbird corridor)",
+   "lat": 49.25828,
+   "lon": -123.2444,
+   "prior_grade": "植被 406（慢行）",
+   "prior_basis": "remote canopy inference (generator)",
+   "prior_reason": "定级仅凭遥感林冠结构（覆盖率/灌木层/冠高），无实地通行性证据；请实勘确认可跑性等级",
+   "field_verdict": "应为 405",
+   "shrub_height_class": "到脚踝",
+   "note": ""
+  },
+  {
+   "sample_id": "s25",
+   "date": "2026-11-16",
+   "site": "UBC (Acadia–Thunderbird corridor)",
+   "lat": 49.25941,
+   "lon": -123.24533,
+   "prior_grade": "植被 408（难行）",
+   "prior_basis": "remote canopy inference (generator)",
+   "prior_reason": "定级仅凭遥感林冠结构（覆盖率/灌木层/冠高），无实地通行性证据；请实勘确认可跑性等级；时效：本面为幼龄/低冠（或灌木混杂）林分，变化快，重要赛事前 1–2 个月需复核本面等级",
+   "field_verdict": "应为 405",
+   "shrub_height_class": "到脚踝",
+   "note": ""
+  }
+ ],
+ "path_verdicts": [
+  {
+   "item_id": "s119",
+   "lat": 49.25754,
+   "lon": -123.24616,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s54",
+   "lat": 49.25756,
+   "lon": -123.24675,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s172",
+   "lat": 49.25826,
+   "lon": -123.24498,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s167",
+   "lat": 49.25955,
+   "lon": -123.2463,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s168",
+   "lat": 49.25929,
+   "lon": -123.24669,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s53",
+   "lat": 49.25867,
+   "lon": -123.2479,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s101",
+   "lat": 49.25857,
+   "lon": -123.24807,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s67",
+   "lat": 49.25903,
+   "lon": -123.24814,
+   "verdict": "与图一致",
+   "note": "路宽不对。"
+  },
+  {
+   "item_id": "s98",
+   "lat": 49.25838,
+   "lon": -123.24901,
+   "verdict": "与图一致",
+   "note": "宽路"
+  },
+  {
+   "item_id": "s135",
+   "lat": 49.25824,
+   "lon": -123.24924,
+   "verdict": "与图一致",
+   "note": "宽路"
+  },
+  {
+   "item_id": "s139",
+   "lat": 49.25816,
+   "lon": -123.24903,
+   "verdict": "与图一致",
+   "note": "宽路"
+  },
+  {
+   "item_id": "s155",
+   "lat": 49.25821,
+   "lon": -123.24966,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s95",
+   "lat": 49.25792,
+   "lon": -123.24883,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s96",
+   "lat": 49.25763,
+   "lon": -123.24844,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s137",
+   "lat": 49.25816,
+   "lon": -123.24787,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s152",
+   "lat": 49.25694,
+   "lon": -123.24829,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s163",
+   "lat": 49.25667,
+   "lon": -123.2492,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s153",
+   "lat": 49.25966,
+   "lon": -123.25124,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s132",
+   "lat": 49.25939,
+   "lon": -123.25083,
+   "verdict": "与图不符",
+   "note": "小广场"
+  },
+  {
+   "item_id": "s134",
+   "lat": 49.25925,
+   "lon": -123.25108,
+   "verdict": "与图不符",
+   "note": "多层台阶"
+  },
+  {
+   "item_id": "s169",
+   "lat": 49.25966,
+   "lon": -123.24929,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s52",
+   "lat": 49.25968,
+   "lon": -123.24893,
+   "verdict": "与图一致",
+   "note": ""
+  },
+  {
+   "item_id": "s177",
+   "lat": 49.26274,
+   "lon": -123.25216,
+   "verdict": "与图不符",
+   "note": "小广场"
+  }
+ ],
+ "added_features": [
+  {
+   "code": "wall",
+   "isom": "513",
+   "kind": "line",
+   "lat": 49.257034957890205,
+   "lon": -123.24369868579225,
+   "note": ""
+  },
+  {
+   "code": "wall",
+   "isom": "513",
+   "kind": "line",
+   "lat": 49.256938188791274,
+   "lon": -123.24376277139858,
+   "note": ""
+  },
+  {
+   "code": "wall",
+   "isom": "513",
+   "kind": "line",
+   "lat": 49.256971515897426,
+   "lon": -123.24382425289369,
+   "note": ""
+  },
+  {
+   "code": "wall",
+   "isom": "513",
+   "kind": "line",
+   "lat": 49.25741666455224,
+   "lon": -123.2485296780286,
+   "note": ""
+  },
+  {
+   "code": "wall",
+   "isom": "513",
+   "kind": "line",
+   "lat": 49.25743918390459,
+   "lon": -123.24862253126314,
+   "note": ""
+  },
+  {
+   "code": "boulder",
+   "isom": "204",
+   "kind": "point",
+   "lat": 49.26241611330613,
+   "lon": -123.251944552057,
+   "note": ""
+  },
+  {
+   "code": "wall",
+   "isom": "513",
+   "kind": "line",
+   "lat": 49.25905068851784,
+   "lon": -123.24814518595035,
+   "note": ""
+  }
+ ],
+ "areas": [
+  {
+   "kind": "开阔地（401）",
+   "code": "401",
+   "ring_points": 60
+  }
+ ],
+ "photos": 22,
+ "tracklog_points": 39,
+ "unjudged_items": 0,
+ "batch_determination": {
+  "date": "2026-11-16",
+  "by": "Lijian (surveyor, on site)",
+  "statement": "其余需实勘道路均为标准步道，所有点可确认；绿地为可奔跑通过。",
+  "applied_to_items": 168,
+  "scope": "UBC 图内全部未判项（路径→与图一致；植被→应为 405；私有地/岩石→与图一致）。不含图幅外南侧太平洋精神公园林地（无项、且实见边缘 410/内部 408，不适用本总判定）。",
+  "evidence_class": "surveyor-generalized (distinct from the 27 individually judged items)"
+ }
+}

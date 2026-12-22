@@ -1,0 +1,1500 @@
+{
+ "id": "queen-elizabeth-park-lot-ne-bays",
+ "anchor": {
+  "lat": 49.240971,
+  "lon": -123.112065
+ },
+ "frame": "stage",
+ "source": "bays3 2026-12-01: outer edge rebuilt to the design geometry ruled by Lijian 2026-12-01 (middle straight + arc transitions at both ends), fitted to CoV 2022 native ortho measurements (vegetation-contact profile, dark-body boundary chain from the O17 tile); NW apron head recovered per Lijian's 2026-12-01 correction (his pen endpoints are hints, not the object boundary). Inner chain (wedges, pad stepped edges) unchanged from bays2 (Lijian yellow annotation, user photo D027AE8A).",
+ "method": "bays3: NE outer edge = TLS straight line fitted to 101 clean vegetation-contact profile points (RMS 0.234 m); NW head = circle R 5.505 m fitted to the dark-body W chain + contact points (RMS 0.153 m), joined to the line at their NW intersection and to the apron diagonal at a near-tangent intersection (0.07 m from tangency); apron SW diagonal = TLS line on the dark-body chain (RMS 0.259 m); corner with the E-W edge at the two fitted lines' intersection; SE end = shoulder arc R 14.122 m (contact points, RMS 0.166 m) + tip arc R 3.019 m (chain points, RMS 0.058 m) + S arc R 3.607 m (chain points, RMS 0.159 m) + W return TLS line (RMS 0.166 m), joins at circle/circle and circle/line intersections; LAS transects on the new segments show flush lips 0.14-0.15 m (stepped paving boundary, not kerbs).",
+ "measured_area_m2": 398.6,
+ "mask_area_m2": 272.4,
+ "mask_contour_area_m2": 291.8,
+ "area_note": "bays3 built outline 398.6 m2 (stage frame), replacing the bays2 outline 280.1 m2: gained 135.6 m2 / lost 17.1 m2. NW sector (E<-19): gained 127.7 / lost 0.9 — the apron-head recovery polygon (old closure vs new boundary) measures 127.7 m2 of it. SE sector: gained 7.8 / lost 16.1 (old mask-edge bulge along the NE shoulder removed by the measured contact line/arcs). The bays2 '13.4 m2 driving aisle' account is VOID (see revision).",
+ "outline_stage": [
+  [
+   -26.955,
+   -51.996
+  ],
+  [
+   -25.285,
+   -53.772
+  ],
+  [
+   -23.616,
+   -55.547
+  ],
+  [
+   -21.947,
+   -57.323
+  ],
+  [
+   -20.277,
+   -59.099
+  ],
+  [
+   -18.608,
+   -60.875
+  ],
+  [
+   -16.939,
+   -62.65
+  ],
+  [
+   -15.27,
+   -64.426
+  ],
+  [
+   -13.6,
+   -66.202
+  ],
+  [
+   -11.931,
+   -67.978
+  ],
+  [
+   -10.262,
+   -69.754
+  ],
+  [
+   -8.592,
+   -71.529
+  ],
+  [
+   -6.923,
+   -73.305
+  ],
+  [
+   -5.254,
+   -75.081
+  ],
+  [
+   -3.584,
+   -76.857
+  ],
+  [
+   -1.915,
+   -78.633
+  ],
+  [
+   -0.246,
+   -80.408
+  ],
+  [
+   1.423,
+   -82.184
+  ],
+  [
+   3.093,
+   -83.96
+  ],
+  [
+   4.762,
+   -85.736
+  ],
+  [
+   6.431,
+   -87.512
+  ],
+  [
+   7.584,
+   -89.764
+  ],
+  [
+   7.584,
+   -89.764
+  ],
+  [
+   8.102,
+   -90.357
+  ],
+  [
+   8.585,
+   -90.977
+  ],
+  [
+   9.033,
+   -91.624
+  ],
+  [
+   9.445,
+   -92.294
+  ],
+  [
+   9.819,
+   -92.987
+  ],
+  [
+   10.153,
+   -93.699
+  ],
+  [
+   10.447,
+   -94.428
+  ],
+  [
+   10.7,
+   -95.173
+  ],
+  [
+   10.912,
+   -95.931
+  ],
+  [
+   11.08,
+   -96.699
+  ],
+  [
+   11.206,
+   -97.476
+  ],
+  [
+   11.288,
+   -98.258
+  ],
+  [
+   11.327,
+   -99.044
+  ],
+  [
+   11.322,
+   -99.831
+  ],
+  [
+   11.272,
+   -100.616
+  ],
+  [
+   11.18,
+   -101.397
+  ],
+  [
+   10.799,
+   -101.773
+  ],
+  [
+   10.358,
+   -102.076
+  ],
+  [
+   9.871,
+   -102.296
+  ],
+  [
+   9.217,
+   -102.644
+  ],
+  [
+   8.505,
+   -102.851
+  ],
+  [
+   7.766,
+   -102.908
+  ],
+  [
+   7.03,
+   -102.812
+  ],
+  [
+   6.33,
+   -102.569
+  ],
+  [
+   5.695,
+   -102.187
+  ],
+  [
+   5.151,
+   -101.684
+  ],
+  [
+   4.721,
+   -101.08
+  ],
+  [
+   4.738,
+   -99.001
+  ],
+  [
+   4.755,
+   -96.923
+  ],
+  [
+   4.68,
+   -96.349
+  ],
+  [
+   4.475,
+   -95.661
+  ],
+  [
+   4.265,
+   -94.889
+  ],
+  [
+   4.291,
+   -93.976
+  ],
+  [
+   4.337,
+   -93.057
+  ],
+  [
+   4.491,
+   -92.125
+  ],
+  [
+   4.66,
+   -91.647
+  ],
+  [
+   5.158,
+   -90.51
+  ],
+  [
+   4.15,
+   -90.289
+  ],
+  [
+   1.018,
+   -90.129
+  ],
+  [
+   1.018,
+   -86.68
+  ],
+  [
+   -2.961,
+   -86.546
+  ],
+  [
+   -2.961,
+   -82.524
+  ],
+  [
+   -6.345,
+   -82.415
+  ],
+  [
+   -6.345,
+   -78.0
+  ],
+  [
+   -10.205,
+   -77.797
+  ],
+  [
+   -10.205,
+   -73.944
+  ],
+  [
+   -14.065,
+   -73.839
+  ],
+  [
+   -14.065,
+   -69.876
+  ],
+  [
+   -14.065,
+   -69.876
+  ],
+  [
+   -16.504,
+   -69.799
+  ],
+  [
+   -18.943,
+   -69.721
+  ],
+  [
+   -21.381,
+   -69.644
+  ],
+  [
+   -23.82,
+   -69.567
+  ],
+  [
+   -25.288,
+   -68.015
+  ],
+  [
+   -26.756,
+   -66.464
+  ],
+  [
+   -28.225,
+   -64.912
+  ],
+  [
+   -29.693,
+   -63.36
+  ],
+  [
+   -31.161,
+   -61.809
+  ],
+  [
+   -31.736,
+   -61.303
+  ],
+  [
+   -32.236,
+   -60.721
+  ],
+  [
+   -32.65,
+   -60.076
+  ],
+  [
+   -32.97,
+   -59.38
+  ],
+  [
+   -33.191,
+   -58.646
+  ],
+  [
+   -33.307,
+   -57.888
+  ],
+  [
+   -33.317,
+   -57.121
+  ],
+  [
+   -33.221,
+   -56.361
+  ],
+  [
+   -33.02,
+   -55.621
+  ],
+  [
+   -32.718,
+   -54.917
+  ],
+  [
+   -32.321,
+   -54.261
+  ],
+  [
+   -31.836,
+   -53.666
+  ],
+  [
+   -31.274,
+   -53.145
+  ],
+  [
+   -30.645,
+   -52.707
+  ],
+  [
+   -29.962,
+   -52.36
+  ],
+  [
+   -29.236,
+   -52.112
+  ],
+  [
+   -28.484,
+   -51.967
+  ],
+  [
+   -27.718,
+   -51.928
+  ]
+ ],
+ "divider_frame": {
+  "org_stage": [
+   -13.384,
+   -68.972
+  ],
+  "axis_se": [
+   0.677,
+   -0.736
+  ],
+  "norm_ne": [
+   0.736,
+   0.677
+  ],
+  "note": "org = divider wedge 0 (NW-most); s along axis toward SE, w along norm toward NE; tread w is negative (SW of org line), head w positive"
+ },
+ "wedges": [
+  {
+   "wedge": 0,
+   "stage": [
+    -13.38,
+    -68.97
+   ],
+   "s": 0.0
+  },
+  {
+   "wedge": 1,
+   "stage": [
+    -9.52,
+    -73.16
+   ],
+   "s": 5.7
+  },
+  {
+   "wedge": 2,
+   "stage": [
+    -5.96,
+    -77.61
+   ],
+   "s": 11.38
+  },
+  {
+   "wedge": 3,
+   "stage": [
+    -1.85,
+    -81.53
+   ],
+   "s": 17.05
+  },
+  {
+   "wedge": 4,
+   "stage": [
+    2.12,
+    -85.59
+   ],
+   "s": 22.73
+  },
+  {
+   "wedge": 5,
+   "stage": [
+    5.89,
+    -89.93
+   ],
+   "s": 28.47
+  }
+ ],
+ "pitch_m": {
+  "values": [
+   5.7,
+   5.68,
+   5.67,
+   5.68,
+   5.75
+  ],
+  "mean": 5.7,
+  "sd": 0.03,
+  "source": "shadowmap report A1 (native-res wedge detection)"
+ },
+ "bays": [
+  {
+   "bay": "bay0",
+   "s_span": [
+    -4.2,
+    0.0
+   ],
+   "tread_w_med": -4.704,
+   "depth_med": 6.261,
+   "depth_p90": 6.373,
+   "head_w_med": 1.557,
+   "corner_sw_start": [
+    -19.69,
+    -69.07
+   ],
+   "corner_sw_end": [
+    -16.85,
+    -72.16
+   ],
+   "pad_sw_edge": {
+    "E_span": [
+     -23.88,
+     -14.06
+    ],
+    "corner_start": [
+     -23.88,
+     -69.56
+    ],
+    "corner_end": [
+     -14.06,
+     -69.88
+    ],
+    "line_fit": {
+     "level_N_at_E0": -70.32241664135321,
+     "slope": -0.031732742519271585,
+     "resid_rms_m": 0.12728626762999454,
+     "n_yellow_pts": 981
+    },
+    "source": "Lijian yellow run fit, confirmed on native ortho as the pad body's own SW edge (bays2)",
+    "riser_at_end": {
+     "E": -14.06,
+     "drop_m": 3.96,
+     "corner_after": [
+      -14.06,
+      -73.84
+     ]
+    }
+   }
+  },
+  {
+   "bay": "bay1",
+   "s_span": [
+    0.0,
+    5.7
+   ],
+   "tread_w_med": -4.264,
+   "depth_med": 5.69,
+   "depth_p90": 5.928,
+   "head_w_med": 1.425,
+   "corner_sw_start": [
+    -16.52,
+    -71.86
+   ],
+   "corner_sw_end": [
+    -12.66,
+    -76.05
+   ],
+   "pad_sw_edge": {
+    "E_span": [
+     -14.06,
+     -10.21
+    ],
+    "corner_start": [
+     -14.06,
+     -73.84
+    ],
+    "corner_end": [
+     -10.21,
+     -73.94
+    ],
+    "line_fit": {
+     "level_N_at_E0": -74.21937701538556,
+     "slope": -0.027027078690797447,
+     "resid_rms_m": 0.17560707775899173,
+     "n_yellow_pts": 507
+    },
+    "source": "Lijian yellow run fit, confirmed on native ortho as the pad body's own SW edge (bays2)",
+    "riser_at_end": {
+     "E": -10.21,
+     "drop_m": 3.85,
+     "corner_after": [
+      -10.21,
+      -77.8
+     ]
+    }
+   }
+  },
+  {
+   "bay": "bay2",
+   "s_span": [
+    5.7,
+    11.38
+   ],
+   "tread_w_med": -4.094,
+   "depth_med": 4.884,
+   "depth_p90": 5.775,
+   "head_w_med": 0.79,
+   "corner_sw_start": [
+    -12.54,
+    -75.94
+   ],
+   "corner_sw_end": [
+    -8.69,
+    -80.12
+   ],
+   "pad_sw_edge": {
+    "E_span": [
+     -10.21,
+     -6.35
+    ],
+    "corner_start": [
+     -10.21,
+     -77.8
+    ],
+    "corner_end": [
+     -6.35,
+     -78.0
+    ],
+    "line_fit": {
+     "level_N_at_E0": -78.33443479503688,
+     "slope": -0.052668921204113935,
+     "resid_rms_m": 0.1762822383096845,
+     "n_yellow_pts": 301
+    },
+    "source": "Lijian yellow run fit, confirmed on native ortho as the pad body's own SW edge (bays2)",
+    "riser_at_end": {
+     "E": -6.35,
+     "drop_m": 4.42,
+     "corner_after": [
+      -6.35,
+      -82.42
+     ]
+    }
+   }
+  },
+  {
+   "bay": "bay3",
+   "s_span": [
+    11.38,
+    17.05
+   ],
+   "tread_w_med": -3.51,
+   "depth_med": 5.266,
+   "depth_p90": 5.559,
+   "head_w_med": 1.755,
+   "corner_sw_start": [
+    -8.26,
+    -79.73
+   ],
+   "corner_sw_end": [
+    -4.42,
+    -83.9
+   ],
+   "pad_sw_edge": {
+    "E_span": [
+     -6.35,
+     -2.96
+    ],
+    "corner_start": [
+     -6.35,
+     -82.42
+    ],
+    "corner_end": [
+     -2.96,
+     -82.52
+    ],
+    "line_fit": {
+     "level_N_at_E0": -82.61877219153735,
+     "slope": -0.0320688100970509,
+     "resid_rms_m": 0.14449632926369843,
+     "n_yellow_pts": 509
+    },
+    "source": "Lijian yellow run fit, confirmed on native ortho as the pad body's own SW edge (bays2)",
+    "riser_at_end": {
+     "E": -2.96,
+     "drop_m": 4.02,
+     "corner_after": [
+      -2.96,
+      -86.55
+     ]
+    }
+   }
+  },
+  {
+   "bay": "bay4",
+   "s_span": [
+    17.05,
+    22.73
+   ],
+   "tread_w_med": -3.87,
+   "depth_med": 5.519,
+   "depth_p90": 5.984,
+   "head_w_med": 1.65,
+   "corner_sw_start": [
+    -4.69,
+    -84.14
+   ],
+   "corner_sw_end": [
+    -0.84,
+    -88.32
+   ],
+   "pad_sw_edge": {
+    "E_span": [
+     -2.96,
+     1.02
+    ],
+    "corner_start": [
+     -2.96,
+     -86.55
+    ],
+    "corner_end": [
+     1.02,
+     -86.68
+    ],
+    "line_fit": {
+     "level_N_at_E0": -86.64596471660687,
+     "slope": -0.03387829465977504,
+     "resid_rms_m": 0.16274835349105368,
+     "n_yellow_pts": 459
+    },
+    "source": "Lijian yellow run fit, confirmed on native ortho as the pad body's own SW edge (bays2)",
+    "riser_at_end": {
+     "E": 1.02,
+     "drop_m": 3.45,
+     "corner_after": [
+      1.02,
+      -90.13
+     ]
+    }
+   }
+  },
+  {
+   "bay": "bay5",
+   "s_span": [
+    22.73,
+    28.47
+   ],
+   "tread_w_med": -4.249,
+   "depth_med": 6.054,
+   "depth_p90": 6.344,
+   "head_w_med": 1.805,
+   "corner_sw_start": [
+    -1.12,
+    -88.58
+   ],
+   "corner_sw_end": [
+    2.77,
+    -92.81
+   ],
+   "pad_sw_edge": {
+    "E_span": [
+     1.02,
+     4.15
+    ],
+    "corner_start": [
+     1.02,
+     -90.13
+    ],
+    "corner_end": [
+     4.15,
+     -90.29
+    ],
+    "line_fit": {
+     "level_N_at_E0": -90.0768887082238,
+     "slope": -0.05122513325747995,
+     "resid_rms_m": 0.14687682204986394,
+     "n_yellow_pts": 569
+    },
+    "source": "Lijian yellow run fit, confirmed on native ortho as the pad body's own SW edge (bays2)"
+   }
+  }
+ ],
+ "cap": {
+  "kind": "bays3: SE end modelled as shoulder arc R 14.122 + tip arc R 3.019 + S arc R 3.607 (measured fits, see bays3 block); supersedes the bays2 'elongated rounded apron, no radius fitted' description",
+  "last_wedge_s": 28.47,
+  "band_end_s": 40.48,
+  "tip_stage": [
+   11.04,
+   -101.22
+  ],
+  "tip_source": "bays2: max-s point of the rebuilt cap chain (yellow shoulder + extended-mask arc); the bays-round mask tip (10.58,-101.94) superseded",
+  "width_max_m": 8.5,
+  "bays2_note": "cap rebuilt: E side = Lijian yellow shoulder line (s>=33 bins), S/W = extended dark-mask boundary arc about C(7.4,-98.3), thinned 0.5 m and 5-pt smoothed; old outline's E-side spike (13.58,-97.48) removed - it sits 1.88 m outside the new ring; old apron SW point (4.38,-99.82) sits 0.26 m outside the new ring",
+  "bays3_note": "tip point of the drawn outline now sits on the tip arc; band_end_s and width_max_m unchanged as frame references"
+ },
+ "las_stations": [
+  {
+   "station": "tread_bay0",
+   "at_stage": [
+    -18.27,
+    -70.61
+   ],
+   "dir": "NE (across SW tread edge)",
+   "main_break_dz": 0.018999999999991246,
+   "break_t": -2.5,
+   "verdict": "flush at the tread edge - stepped paving boundary"
+  },
+  {
+   "station": "tread_bay2",
+   "at_stage": [
+    -10.61,
+    -78.03
+   ],
+   "dir": "NE (across SW tread edge)",
+   "main_break_dz": 0.012999999999991019,
+   "break_t": -1.5,
+   "verdict": "flush at the tread edge - stepped paving boundary"
+  },
+  {
+   "station": "tread_bay4",
+   "at_stage": [
+    -2.77,
+    -86.23
+   ],
+   "dir": "NE (across SW tread edge)",
+   "main_break_dz": 0.01099999999999568,
+   "break_t": -2.5,
+   "verdict": "flush at the tread edge - stepped paving boundary"
+  },
+  {
+   "station": "head_bay2",
+   "at_stage": [
+    -7.02,
+    -74.72
+   ],
+   "dir": "NE (across NE head edge)",
+   "main_break_dz": 0.09850000000000136,
+   "break_t": 1.5,
+   "verdict": "no break at the head edge (main break dz=0.099 sits at t=+1.50 m, offset from the edge - outside the band) - flush at the edge",
+   "note": "the offset break NE of the head is the sidewalk/planting level change outside the band (shadowmap A2 saw ~0.19 m at t~+1.0 on one profile); it is not on the band's edge"
+  },
+  {
+   "station": "cap_s34",
+   "at_stage": [
+    9.63,
+    -94.0
+   ],
+   "dir": "SE (along axis across cap)",
+   "main_break_dz": 0.11249999999999716,
+   "break_t": 0.75,
+   "verdict": "along-axis grade inside the apron, not an edge step; cap outer edge flush per shadowmap A2 (grade only, 125.86->125.56 over 8 m)"
+  },
+  {
+   "station": "outer_s-8",
+   "at_stage": [
+    -17.45,
+    -61.84
+   ],
+   "dir_out": [
+    0.736,
+    0.677
+   ],
+   "main_break_dz": 0.57,
+   "break_t": 2.5,
+   "verdict": "level change dz=0.57 sits at t=+2.50 m NE of the drawn contact line (outside bench: sidewalk/planting level), the edge itself is flush",
+   "round": "bays2"
+  },
+  {
+   "station": "outer_s6",
+   "at_stage": [
+    -7.62,
+    -71.82
+   ],
+   "dir_out": [
+    0.736,
+    0.677
+   ],
+   "main_break_dz": 0.164,
+   "break_t": 1.25,
+   "verdict": "small break dz=0.164 at t=+1.25 m NE of the line, off-edge; edge flush",
+   "round": "bays2"
+  },
+  {
+   "station": "outer_s20",
+   "at_stage": [
+    1.81,
+    -82.17
+   ],
+   "dir_out": [
+    0.736,
+    0.677
+   ],
+   "main_break_dz": 0.559,
+   "break_t": 1.5,
+   "verdict": "level change dz=0.559 at t=+1.50 m NE of the line (outside bench), edge flush",
+   "round": "bays2"
+  },
+  {
+   "station": "pad_run2",
+   "at_stage": [
+    -8.3,
+    -77.9
+   ],
+   "dir_out": [
+    0.0,
+    -1.0
+   ],
+   "main_break_dz": 0.147,
+   "break_t": 0.25,
+   "verdict": "dz=0.147 at t=+0.25 m: the pad body's own lip at its SW edge (<=0.16 m), not a kerb - face boundary only",
+   "round": "bays2"
+  },
+  {
+   "station": "pad_run4",
+   "at_stage": [
+    -0.9,
+    -86.62
+   ],
+   "dir_out": [
+    0.0,
+    -1.0
+   ],
+   "main_break_dz": 0.157,
+   "break_t": -0.25,
+   "verdict": "dz=0.157 at t=-0.25 m: pad lip at the SW pad edge, face boundary only",
+   "round": "bays2"
+  },
+  {
+   "station": "cap_bottom",
+   "at_stage": [
+    8.5,
+    -102.6
+   ],
+   "dir_out": [
+    0.25,
+    -0.97
+   ],
+   "main_break_dz": 0.136,
+   "break_t": 0.25,
+   "verdict": "dz=0.136 at t=+0.25 m: apron edge lip, flush-class",
+   "round": "bays2"
+  },
+  {
+   "station": "cap_east",
+   "at_stage": [
+    11.9,
+    -99.0
+   ],
+   "dir_out": [
+    0.94,
+    0.34
+   ],
+   "main_break_dz": 0.172,
+   "break_t": 0.0,
+   "verdict": "dz=0.172 at t=0.00 m: apron E edge lip, flush-class",
+   "round": "bays2"
+  },
+  {
+   "station": "nw_closure",
+   "at_stage": [
+    -22.3,
+    -63.7
+   ],
+   "dir_out": [
+    0.967,
+    -0.256
+   ],
+   "main_break_dz": 0.014,
+   "break_t": -1.0,
+   "verdict": "dz=0.014 across the closure line: flush - no pad step on the closure (crosses driveway apron), consistent with the NW dark apron being driveway, not pad body",
+   "round": "bays2"
+  }
+ ],
+ "ne_shadow_clamp": {
+  "rule": "w clamped to tread_w_med + depth_p90 of the point's bay",
+  "n_points_clamped": 18,
+  "points": [
+   {
+    "s": -1.27,
+    "bay": 0,
+    "w_mask": 1.67,
+    "w_clamped": 1.67
+   },
+   {
+    "s": -1.02,
+    "bay": 0,
+    "w_mask": 1.68,
+    "w_clamped": 1.67
+   },
+   {
+    "s": -0.77,
+    "bay": 0,
+    "w_mask": 1.69,
+    "w_clamped": 1.67
+   },
+   {
+    "s": -0.52,
+    "bay": 0,
+    "w_mask": 1.7,
+    "w_clamped": 1.67
+   },
+   {
+    "s": 1.98,
+    "bay": 1,
+    "w_mask": 1.7,
+    "w_clamped": 1.66
+   },
+   {
+    "s": 2.23,
+    "bay": 1,
+    "w_mask": 1.71,
+    "w_clamped": 1.66
+   },
+   {
+    "s": 2.48,
+    "bay": 1,
+    "w_mask": 1.67,
+    "w_clamped": 1.66
+   },
+   {
+    "s": 4.23,
+    "bay": 1,
+    "w_mask": 1.69,
+    "w_clamped": 1.66
+   },
+   {
+    "s": 4.48,
+    "bay": 1,
+    "w_mask": 1.75,
+    "w_clamped": 1.66
+   },
+   {
+    "s": 4.73,
+    "bay": 1,
+    "w_mask": 1.71,
+    "w_clamped": 1.66
+   },
+   {
+    "s": 4.98,
+    "bay": 1,
+    "w_mask": 1.71,
+    "w_clamped": 1.66
+   },
+   {
+    "s": 5.23,
+    "bay": 1,
+    "w_mask": 1.67,
+    "w_clamped": 1.66
+   },
+   {
+    "s": 5.98,
+    "bay": 2,
+    "w_mask": 1.71,
+    "w_clamped": 1.68
+   },
+   {
+    "s": 6.23,
+    "bay": 2,
+    "w_mask": 1.71,
+    "w_clamped": 1.68
+   },
+   {
+    "s": 26.73,
+    "bay": 5,
+    "w_mask": 2.1,
+    "w_clamped": 2.1
+   },
+   {
+    "s": 26.98,
+    "bay": 5,
+    "w_mask": 2.15,
+    "w_clamped": 2.1
+   },
+   {
+    "s": 27.98,
+    "bay": 5,
+    "w_mask": 3.0,
+    "w_clamped": 2.1
+   },
+   {
+    "s": 28.23,
+    "bay": 5,
+    "w_mask": 2.95,
+    "w_clamped": 2.1
+   }
+  ],
+  "status": "SUPERSEDED by bays2 (2026-12-01): the NE edge is no longer positioned by mask+clamp; it is the ExG-measured contact line merged with Lijian's yellow target. Kept as the bays-round record only."
+ },
+ "lamps_in_band": [
+  [
+   -16,
+   -66
+  ],
+  [
+   -8.5,
+   -74
+  ],
+  [
+   -1,
+   -84
+  ],
+  [
+   6.5,
+   -92
+  ]
+ ],
+ "gate_registration": {
+  "mode": "alarm (ORIMAP_SHADOW_GATE=alarm) - registration only, no auto-fix applied or permitted for this object at build time",
+  "run": "bays3 2026-12-01, on the rebuilt design-model ring (99 pts)",
+  "summary": {
+   "label": "NE-bay-band",
+   "mode": "chain",
+   "source": "ortho-measured",
+   "routing": "alarm-only (master switch alarm)",
+   "verdicts": 11,
+   "confirmed": 0,
+   "autofix_applied": 0,
+   "alarms": 0,
+   "reals": 1,
+   "abstain_points": 0,
+   "resampled_points": 625,
+   "chk3": "NOT_WIRED"
+  },
+  "autofix_records": 0,
+  "alarms": [],
+  "outputs": "test-output/engine-landing-2026-11-26/bays3-work/gate/",
+  "superseded_bays2": {
+   "mode": "alarm (ORIMAP_SHADOW_GATE=alarm) - registration only, no auto-fix applied or permitted for this object at build time",
+   "summary": {
+    "label": "NE-bay-band",
+    "mode": "chain",
+    "source": "ortho-measured",
+    "routing": "alarm-only (master switch alarm)",
+    "verdicts": 19,
+    "confirmed": 0,
+    "autofix_applied": 0,
+    "alarms": 4,
+    "reals": 3,
+    "abstain_points": 0,
+    "resampled_points": 584,
+    "chk3": "NOT_WIRED"
+   },
+   "autofix_records": 0,
+   "alarms": [
+    {
+     "span_mid": [
+      13.577103663166687,
+      -97.48165504961904
+     ],
+     "reason": "flagged + no LAS signature at drawn, but no closer evidence"
+    },
+    {
+     "span_mid": [
+      9.867111877026783,
+      -96.6685170193295
+     ],
+     "reason": "pattern deviation without shadow/transient cause"
+    },
+    {
+     "span_mid": [
+      -13.670784913698903,
+      -69.46457838075061
+     ],
+     "reason": "pattern deviation without shadow/transient cause"
+    },
+    {
+     "span_mid": [
+      -14.3333254936474,
+      -69.79942055564743
+     ],
+     "reason": "pattern deviation without shadow/transient cause"
+    }
+   ],
+   "outputs": "test-output/engine-landing-2026-11-26/bays-work/gate/",
+   "bays2_reregistration": {
+    "round": "bays2 2026-12-01",
+    "mode": "alarm-only re-check against native ortho + LAS (no auto-fix)",
+    "alarms_closed": [
+     {
+      "span_mid": [
+       13.577103663166687,
+       -97.48165504961904
+      ],
+      "old_reason": "flagged + no LAS signature at drawn, but no closer evidence",
+      "bays2_conclusion": "CLOSED: the flagged point was the old mask-traced cap spike; the rebuilt cap ring passes 1.88 m inside it. The deviation was an artefact of the old outline, not a shadow excursion on a real edge. LAS cap_east/cap_bottom show only a <=0.17 m apron lip."
+     },
+     {
+      "span_mid": [
+       9.867111877026783,
+       -96.6685170193295
+      ],
+      "old_reason": "pattern deviation without shadow/transient cause",
+      "bays2_conclusion": "CLOSED: same cap rebuild - the E shoulder now follows Lijian's yellow shoulder line joined to the mask arc; no deviation remains at this span."
+     },
+     {
+      "span_mid": [
+       -13.670784913698903,
+       -69.46457838075061
+      ],
+      "old_reason": "pattern deviation without shadow/transient cause",
+      "bays2_conclusion": "CLOSED: NW end rebuilt - SW side is now the pad staircase (run fits), closure is the straight segment between Lijian's endpoints; LAS nw_closure dz=0.014 flush. The old deviations sat on the mask-traced NW chain."
+     },
+     {
+      "span_mid": [
+       -14.3333254936474,
+       -69.79942055564743
+      ],
+      "old_reason": "pattern deviation without shadow/transient cause",
+      "bays2_conclusion": "CLOSED: same NW rebuild as above; span now on pad run0/riser at E=-14.06, verified on native ortho."
+     }
+    ],
+    "confirmed": 0,
+    "autofix_applied": 0
+   }
+  }
+ },
+ "revision": "bays 2026-12-01: new object. The lot face boundary along this stretch was previously bound by the OSM parking polygon buffer (comp0 ∩ buffer(OSM,2m)); the engine now unions band∩eb into the lot face so the boundary follows this measured NE head/cap edge, and the band itself is drawn as a paved strip face (island channel). || bays2 2026-12-01: outline rebuilt per Lijian's yellow target (see yellow_target); object = concrete bay-head pad body; measured_area 296.5 -> 280.1 m2; ne_shadow_clamp superseded; 4 shadow-gate alarms re-registered and closed (see gate_registration.bays2_reregistration). || bays3 2026-12-01 CORRECTION (Lijian 15:42 + 15:48 rulings): the bays2 NW closure judgement is VOID. The two pen-tip endpoints (-20.77,-57.84)/(-23.88,-69.56) are hints, not the object boundary: on the CoV 2022 native ortho the dark body NW of the closure is the bay band's own apron head — same dark asphalt, seamlessly continuous, SW a straight diagonal edge, NE the vegetation contact, NW a round head; the driving aisle is the LIGHT concrete. The bays2 account that wrote ~13.4 m2 outside the closure off as 'driving aisle' is VOID: the recovered apron polygon (old closure vs new boundary) measures 127.7 m2 on the native ortho (single difference component containing the head). The outer edge is rebuilt whole on the design geometry Lijian ruled 2026-12-01 (middle straight + arc transitions at both ends; NOT a traced contact line): NE TLS line (101 pts, RMS 0.234; bow test 0.027 m excl. the crown-scallop zone), head arc R 5.505 (RMS 0.153), SE shoulder/tip/S arcs R 14.122/3.019/3.607 (RMS 0.166/0.058/0.159) + W return line (RMS 0.166); apron SW diagonal (RMS 0.259) meets the unchanged E-W edge at the fitted corner K (-23.82,-69.57) — 0.06 m from the pen tip, i.e. the tip was near the true corner but was never a boundary. Inner stepped chain byte-identical. Ring 280.1 -> 398.6 m2 (gained 135.6 / lost 17.1). LAS on the new segments: flush lips 0.14-0.15 m — stepped paving boundary, not kerbs.",
+ "yellow_target": {
+  "source_photo": "workspace/user/files/D027AE8A-E744-415C-AA43-20B05D3D3246-photo-E8BB9844-A96C-4675-AFCD-DE3D9708D649.jpg (Lijian's yellow pen on the bays overlay figure; his words: 这才是真正的轮廓)",
+  "digitisation": "yellow strokes colour-segmented and axis-calibrated to stage frame (yellow_points_stage.npy in bays2-work); corridor filter <=4 m of the old outline",
+  "outer_merge": "lum-nearest-descent (|d|<=0.4) else yellow; clean-bin median |d| 0.20",
+  "outer_bins_taken_from_yellow_s": [
+   -11.8,
+   -3.2,
+   -2.8,
+   -2.2,
+   -1.8,
+   -1.2,
+   -0.8,
+   0.2,
+   2.8,
+   4.2,
+   4.8,
+   8.2,
+   8.8,
+   9.8,
+   10.2,
+   11.2,
+   16.8,
+   18.8,
+   22.2,
+   23.2,
+   28.2,
+   28.8
+  ],
+  "nw_closure_endpoints_stage": [
+   [
+    -20.77,
+    -57.84
+   ],
+   [
+    -23.88,
+    -69.56
+   ]
+  ],
+  "nw_closure_note": "straight segment between Lijian's pen-tip endpoints; dark apron NW of it (13.4 m2 vs old outline) judged driveway apron, excluded from the pad body",
+  "deviation_vs_old_outline": {
+   "symdiff_m2": 102.8,
+   "new_only_m2": 43.2,
+   "old_only_m2": 59.5,
+   "sw_pad_edge_vs_old_tread_mean_m": {
+    "bay0": 1.96,
+    "bay1": 1.85,
+    "bay2": 1.81,
+    "bay3": 0.88,
+    "bay4": 1.12,
+    "bay5": 1.62
+   },
+   "note": "old SW side followed the stall tread line; new SW side is the pad body's own stepped edge, 0.9-2.0 m further SW. Old NE edge sat 0.2-1.25 m inside (SW of) the new contact line per 5 m s-bin (shadow clamp had pulled it in)."
+  }
+ },
+ "bays3": {
+  "basis": "Lijian 2026-12-01 design-geometry ruling (north kerb: the side opposite the stepped polyline is one straight line with arc transitions at both ends) + CoV 2022 native ortho measured fits; NW apron recovery per Lijian 2026-12-01 15:42 correction",
+  "segments": [
+   {
+    "name": "NE straight line",
+    "kind": "line",
+    "point": [
+     -3.029413861386129,
+     -77.44727326732671
+    ],
+    "dir": [
+     0.6849199766983204,
+     -0.7286182989189693
+    ],
+    "fit": {
+     "n_pts": 101,
+     "rms_m": 0.23404431994488378,
+     "max_abs_m": 0.7790241271919065,
+     "bow_all_m": 0.186,
+     "bow_no_scallop_m": 0.027,
+     "note": "quadratic bow 0.186 m over the 30 m span is entirely the s in [7,15] crown-overhang dip (residual -0.43 m at s=10.25); excluding that zone the bow is 0.027 m — no systematic design curvature; straight adopted per the ruling"
+    },
+    "source": "vegetation-contact profile (ExG run-length edge) on the native ortho raster, s in [-2,28], sharpness>=0.06, iterative 2.5-sigma clean"
+   },
+   {
+    "name": "NW head arc",
+    "kind": "arc",
+    "centre": [
+     -27.820737784125868,
+     -57.43251776593898
+    ],
+    "R": 5.505371704410301,
+    "fit": {
+     "n_kept": 225,
+     "n_total": 265,
+     "rms_m": 0.15304024219063142,
+     "max_abs_m": 0.4327641463586911,
+     "centre_split_half_spread_m": 0.23731504882553917,
+     "dist_to_ne_line_m": null,
+     "dist_to_diagonal_m": 5.434,
+     "note": "joins: NW intersection with the NE line (the contact follows the line past the SE intersection; the arc's NE bulge between the intersections is discarded); intersection with the diagonal 0.07 m from tangency (dist 5.434 vs R 5.505)"
+    },
+    "source": "dark-body boundary chain (lum<168 & exg<25, closed) W sector walked from the full-window O17 raster + vegetation-contact profile points s in [-22.5,-15]"
+   },
+   {
+    "name": "apron SW diagonal",
+    "kind": "line",
+    "point": [
+     -27.33670539851847,
+     -65.85022950713324
+    ],
+    "dir": [
+     -0.6873178608770086,
+     0.7263567705469903
+    ],
+    "fit": {
+     "n_pts": 229,
+     "rms_m": 0.25876772783629354,
+     "max_abs_m": 0.7935597492684566
+    },
+    "source": "dark-body boundary chain, corridor 0.7 m about the provisional diagonal through (-31,-61.8) along the band axis"
+   },
+   {
+    "name": "apron S edge (E-W line)",
+    "kind": "line",
+    "note": "unchanged bays2 line (Lijian yellow fit, level -70.3224 at E=0, slope -0.03173, RMS 0.127, n=981); its W end now stops at the fitted corner K with the diagonal instead of the pen tip",
+    "corner_K": [
+     -23.820133890658067,
+     -69.56653846582638
+    ]
+   },
+   {
+    "name": "SE shoulder arc",
+    "kind": "arc",
+    "centre": [
+     -2.792,
+     -99.343
+    ],
+    "R": 14.122,
+    "fit": {
+     "rms_m": 0.166,
+     "max_abs_m": 0.368,
+     "n_pts": 37,
+     "note": "free circle on the contact points; the tangent-constrained variant is degenerate on this near-collinear span, so the join to the NE line is a 0.70 m straight connector between the line point Ls and the arc point As, both on measured geometry"
+    },
+    "connector": {
+     "Ls": [
+      8.100544986208414,
+      -89.2873304396471
+     ],
+     "As": [
+      7.584413439621667,
+      -89.7638075429064
+     ],
+     "len_m": 0.702
+    },
+    "source": "vegetation-contact profile points s in [29.5,38.5]"
+   },
+   {
+    "name": "SE tip arc",
+    "kind": "arc",
+    "centre": [
+     8.877,
+     -99.445
+    ],
+    "R": 3.019,
+    "fit": {
+     "rms_m": 0.058,
+     "max_abs_m": 0.145,
+     "n_pts": 50
+    },
+    "source": "dark-body boundary chain walked from the tip, 50 points"
+   },
+   {
+    "name": "SE S arc",
+    "kind": "arc",
+    "centre": [
+     7.859295280754177,
+     -99.3016998061907
+    ],
+    "R": 3.607054801685682,
+    "fit": {
+     "rms_m": 0.1591170761112253,
+     "max_abs_m": 0.4546791329394364,
+     "n_kept": 110,
+     "n_total": 128,
+     "note": "one circle does NOT fit tip+S (sector means +0.19/-0.64/-0.61/+0.06 by E band) — the elongated apron end is modelled as tip arc + S arc, joins at the circle intersection"
+    },
+    "source": "dark-body boundary chain walked S run, stain notch (E 8.2-10.6, N>-101.7) and S spur (E 7.2-7.9, N<-102.9) excluded as artefacts"
+   },
+   {
+    "name": "SE W return line",
+    "kind": "line",
+    "point": [
+     4.608958119297987,
+     -97.58099438457887
+    ],
+    "dir": [
+     -0.03198994990902889,
+     0.9994881905779666
+    ],
+    "fit": {
+     "n_pts": 108,
+     "rms_m": 0.16620264319173703,
+     "max_abs_m": 0.29413369104551323
+    },
+    "note": "joins the S arc at J5 and the kept chain at old point 88",
+    "source": "dark-body boundary chain, E in [4.2,5.3], N in [-100.5,-93]"
+   }
+  ],
+  "joins": {
+   "J1_line_head": [
+    -26.954532981675293,
+    -51.99571660680749
+   ],
+   "J2_line_shoulder": [
+    8.100544986208414,
+    -89.2873304396471
+   ],
+   "J3_shoulder_tip": [
+    11.179780193045394,
+    -101.39732281718925
+   ],
+   "J4_tip_s": [
+    9.871012975302472,
+    -102.2956664492589
+   ],
+   "J5_s_wreturn": [
+    4.720941506789309,
+    -101.07978302466057
+   ],
+   "K_corner": [
+    -23.820133890658067,
+    -69.56653846582638
+   ],
+   "J6_diagonal_head": [
+    -31.160755724389986,
+    -61.80897726677244
+   ]
+  },
+  "las_stations_bays3": [
+   {
+    "station": "head_w_arc",
+    "at_stage": [
+     -33.25,
+     -57.42
+    ],
+    "main_break_dz": 0.142,
+    "break_at_t": -0.25,
+    "read": "flush lip, stepped paving boundary"
+   },
+   {
+    "station": "diagonal_mid",
+    "at_stage": [
+     -27.7,
+     -65.6
+    ],
+    "main_break_dz": 0.138,
+    "break_at_t": 0.0,
+    "read": "flush lip, stepped paving boundary"
+   },
+   {
+    "station": "s_arc_bottom",
+    "at_stage": [
+     7.859,
+     -102.909
+    ],
+    "main_break_dz": 0.151,
+    "break_at_t": 0.25,
+    "read": "flush lip, stepped paving boundary"
+   },
+   {
+    "station": "ne_line_s14_control",
+    "at_stage": [
+     -2.69,
+     -78.16
+    ],
+    "main_break_dz": 0.546,
+    "break_at_t": 1.5,
+    "read": "bench slope break 1.5 m NE of the contact line (beyond the sidewalk), as in bays2 stations; the contact itself is flush"
+   }
+  ],
+  "area_account": {
+   "area_old": 280.13,
+   "area_new": 398.61,
+   "gained": 135.55645956791903,
+   "lost": 17.07559013545386,
+   "nw_gained": 127.7163720720087,
+   "nw_lost": 0.9434312067430355,
+   "se_gained": 7.840087495910386,
+   "se_lost": 16.132158928710826,
+   "apron_recovery_polygon_m2": 127.72,
+   "apron_recovery_note": "single shapely difference component containing the apron head point (-28,-57); the remaining gains are small line/arc adjustments along the band (0.4-3.3 m2 each)"
+  },
+  "supersedes": [
+   "bays2 NW closure (pen-tip straight segment 108->0) — VOID, see revision",
+   "ne_shadow_clamp outer-edge points in the rebuilt span (the NE line supersedes them)",
+   "cap.kind 'elongated rounded apron (as measured, no radius fitted)' — the SE end is now modelled (shoulder/tip/S arcs)"
+  ]
+ }
+}

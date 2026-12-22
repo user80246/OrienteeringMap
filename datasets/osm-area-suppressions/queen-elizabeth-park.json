@@ -1,0 +1,33 @@
+{
+ "name": "queen-elizabeth-park",
+ "anchor": {
+  "lat": 49.2417,
+  "lon": -123.112
+ },
+ "frame": "chain stage（真北米，锚 49.2417,-123.1120）",
+ "provenance": "detailaudit cat5 A 级追源（2026-12-02）：OSM natural=water 误标面（喷泉池体/幻影池）身份抑制。引擎在 organize 前按 way id 剥除 tags（要素本体保留），逐条日志；未命中报警。量值源：prep-cat5 追源（冻结快照 way 与现面质心/面积全合）。",
+ "suppressions": [
+  {
+   "id": "CAT5-W01",
+   "osm_way_id": 388316867,
+   "action": "strip_tags",
+   "expected_symbol": "301",
+   "centroid_stage": [
+    -106.3,
+    -28.1
+   ],
+   "reason": "Dancing Waters fountain plaza basin polygon tagged natural=water only; CoV 2022 ortho shows dry paved plaza with fountain nozzle grid, no water surface. Fountain node 8486874985 (amenity=fountain, name=Dancing Waters) sits at centroid (-106.0,-29.4). After suppression the face falls to platform-outlines paved domain (comp union covers 455.5/455.5 of the omap face) -> 501. Grass island inside plaza outline way 388316866: OSM way 1041569704 landuse=grass 137.8 m2 - see prep-notes sub-item."
+  },
+  {
+   "id": "CAT5-W02",
+   "osm_way_id": 370528609,
+   "action": "strip_tags",
+   "expected_symbol": "301",
+   "centroid_stage": [
+    -10.5,
+    285.9
+   ],
+   "reason": "Phantom pondlet on north slope; CoV 2022 ortho shows grass slope + scattered trees/canopy shadow, no water surface (prep-cat5/crop-pondlet.png). After suppression the area falls back to surrounding lawn slope identity (401 ground)."
+  }
+ ]
+}

@@ -1,0 +1,72 @@
+{
+ "dataset": "CoV 2022 orthophoto 1m identity grids (precomputed)",
+ "attribution": "Contains information licensed under the Open Government Licence - City of Vancouver (orthophoto imagery 2022).",
+ "note": "Offline fallback when geotiff tiles absent; loader verifies sha256 and frame coverage.",
+ "grids": [
+  {
+   "file": "oi-0570d86f3772.npz",
+   "sha256": "6453d3ef8b9dcc14ac258b4c9378d8183bdb4eac8096237ecc5385ecd247e0cd",
+   "src": "CoV 2022 正射",
+   "crs": "EPSG:3157",
+   "res_m": 1,
+   "x0": 490987.0,
+   "y1": 5455209.0,
+   "width": 1666,
+   "height": 1667,
+   "known_frac": 0.8362,
+   "bytes": 6446212
+  },
+  {
+   "file": "oi-3d0b86190ae8.npz",
+   "sha256": "b9f5ed221a117f622ce0fff685e3e0c763d8e38d60bbd58357810fd162257472",
+   "src": "CoV 2022 正射",
+   "crs": "EPSG:3157",
+   "res_m": 1,
+   "x0": 491096.0,
+   "y1": 5455191.0,
+   "width": 1666,
+   "height": 1667,
+   "known_frac": 0.8591,
+   "bytes": 6622787
+  },
+  {
+   "file": "oi-c8b0f213165f.npz",
+   "sha256": "2dfe8e0c571a0472dde5f211f16b324bcf397f21c413f15db0bd95b4bfe450b0",
+   "src": "CoV 2022 正射",
+   "crs": "EPSG:3157",
+   "res_m": 1,
+   "x0": 491247.0,
+   "y1": 5454908.0,
+   "width": 1146,
+   "height": 1068,
+   "known_frac": 0.9994,
+   "bytes": 3361516
+  },
+  {
+   "file": "oi-c92c23a02415.npz",
+   "sha256": "ae63d60fac2c1deded364c380841aa2f5fcefab82275ea48209e3bd4bb1568b4",
+   "src": "CoV 2022 正射",
+   "crs": "EPSG:3157",
+   "res_m": 1,
+   "x0": 491604.0,
+   "y1": 5454663.0,
+   "width": 651,
+   "height": 610,
+   "known_frac": 0.9991,
+   "bytes": 1075417
+  },
+  {
+   "file": "oi-df8a099493db.npz",
+   "sha256": "cd21027c975868465cd7f300fdf463d5b42d107797cf72ad01480993ca3f3823",
+   "src": "CoV 2022 正射",
+   "crs": "EPSG:3157",
+   "res_m": 1,
+   "x0": 491099.0,
+   "y1": 5455013.0,
+   "width": 1442,
+   "height": 1275,
+   "known_frac": 0.996,
+   "bytes": 5065441
+  }
+ ]
+}
