@@ -1,0 +1,7 @@
+b98ef0d78bf7374a3dd4ff3b82e1b089a4781c46f7142f1b09996c5dc1ed7378  bundle/00-给Claude的清单-五项对应.md
+ec67630325bd1f03eecec1b67bd818ae699d16fce08719e3ea3fb80dae2cbc6a  bundle/01-prov405-failopen.diff
+c6fedf11440c12827239ffa2f3d8d7942566ea9e74a808f88d1f21b8b2b80c90  bundle/02-修正报告.md
+fdfa778200f3f38c81da063e1aca318ca8474149c398351d7b4b861fbf54ae22  bundle/03-qe-run.json
+0b140e4b0c59de6f6a5c4de10aa6c7e95d0e0bd3eb75bdcd72678c07da97ba73  bundle/04-qe-run.log
+c9f9f5865439317ea79a6a3a11e7fd048b6127ba2e52e935ffe3bcd0ed33777b  bundle/05-qe-highlight-prov405.png
+f4fa23fabbf152f35d9a3b59c05a22e0665808ba7f81819e0b3fa77255e29adb  bundle/06-上一轮清单与口径.md

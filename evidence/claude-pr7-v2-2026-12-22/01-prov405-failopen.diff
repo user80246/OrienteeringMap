@@ -1,0 +1,790 @@
+diff -ruN -x __pycache__ -x .tile-cache -x .cov-cache -x .ortho-cache ../orig/OrienteeringMap-v6.70/RELEASE-NOTES-v6.70.md ./RELEASE-NOTES-v6.70.md
+--- ../orig/OrienteeringMap-v6.70/RELEASE-NOTES-v6.70.md	2026-12-21 23:26:02.000000000 +0000
++++ ./RELEASE-NOTES-v6.70.md	2026-12-22 08:40:07.738003866 +0000
+@@ -89,3 +89,15 @@
+   `regression/test_prov405_gate_relabel.py`。
+ - 同版本号 v6.70 重打包（未上传、未定新版号）；旧包校验码
+   831ecbc3… 作废，以本包 SHA-256 为准。
++
++## 2026-12-21 夜 provisional405 / fail-open 修正（PR #7 未合并未放行）
++- 速度推断 405 不算已确认白：单列 `forest_provisional` provisional 账，
++  图面浅蓝、交付门与报告同口径，已确认 405 只认林地身份过半重叠的
++  `forest`；超适用域（AOA）/reject 块退浅蓝待勘，不再按速度落级。
++- fail-open 修复：终局异常合成 FAIL，绘后重判不得把 FAIL 翻回 PASS。
++- 侧车空目录与缺失同等入账 FAIL 并具名；同层（同认领组）面级重叠
++  切除并断言，olive 入层间重叠清单，未知 kind 入门 FAIL。
++- QE 同参数重跑：未决 14.0%、无身份 3.9%、provisional405 7.8%
++  （已确认 405 = 0）、五账并集 18.45%。该跑交付门 FAIL 唯一原因是
++  对账复算口径未同步新 kind（pending/provisional recount），已修并
++  合成回归通过；修正后未再全图重跑，不得宣称 PASS。
+diff -ruN -x __pycache__ -x .tile-cache -x .cov-cache -x .ortho-cache ../orig/OrienteeringMap-v6.70/SHA256SUMS ./SHA256SUMS
+--- ../orig/OrienteeringMap-v6.70/SHA256SUMS	2026-12-21 23:26:03.000000000 +0000
++++ ./SHA256SUMS	2026-12-22 08:40:08.146318505 +0000
+@@ -1,6 +1,6 @@
+ 6a3202d6c2333478053c625c2b4138b73b914670d76a7e2fd7ac3cfbded050ca  ./README.md
+ d867da684fc911d5b6ac096ff9335bb5eef125943cd6cf3aeda56b660aa63d9c  ./RELEASE-NOTES-v6.66.md
+-e4646b0e70ce29430a202fa9ebbb4afb077220d013f3e4e3d0d1c311003222a0  ./RELEASE-NOTES-v6.70.md
++3bf2eea8026a8c19e35c418a0a6648554ecff27272d1bc9b9dbd3af6bf65eea9  ./RELEASE-NOTES-v6.70.md
+ 82832530e3bc9a54b9969430907bfe8adb4e1caf0dcf8dd80a2920abe64121d2  ./RESIDUALS-v6.66.md
+ c2b78b87067ca8ff833aa5c000ad886e186f4cd4ea6bad2a8ee67f5d2b70d6dd  ./VERSION
+ 1ddd89c6f8017d09aeb12a7c002f8cc079ca85cb8b473a720cd929af5eb47b5d  ./builtfix_lib.py
+@@ -70,7 +70,7 @@
+ 376a1fe7d1a73927126ce813865ebe932154c8cf750aa3701263d32410fa1435  ./generalisation.py
+ 4e996388e23db26032f97f0cc1ec3b94bef628b32ef8eefa4d27a02da55fca02  ./governance.py
+ e43e2f8d7ea4551028f79a53f6ec06e46dd883c30ea78fbf5c4d5ae9077689da  ./grading_chain.py
+-19ef26cc180b57d6d573aa0cebcec76b26b45f025d3f2c06bd882cf466697491  ./ground_identity.py
++3ba299b2b5d23f7271c87892f90e221d6b57b0803f7b68e22d57bbbdfca7491c  ./ground_identity.py
+ 0e573e5b851f40a66bb66f34bcf890ea649b55bd0b3b44d7d5583e91e5e7e42a  ./integration_r127.py
+ b195d137f49fc3aef62328a1d0ea896c505f796fd7d01c22fb32fdfe07319c63  ./iof_symbols.py
+ 7c8b7893f321f66960807ddc03a6acc3ffaca77861cdd307c76da347a9284307  ./lidar_data/cloud2022-kew.npz
+@@ -81,9 +81,9 @@
+ 991228236dc2fb5be4f0713004cfd0eb84c45b04a040d8fd2e29abd3f86beb3c  ./lidar_data/cloud2022-qe-ppen.npz.json
+ 1509dfb2be0b2e8a97ed6dcb758dbabdae05c17c405a822eb0967d61cb168341  ./lidar_data/cloud2022-qe.npz
+ 18f81b776baf3c23f89afd3fb3ebec616f66e236eb9cb5fa70339e1f834d33c6  ./lidar_data/cloud2022-qe.npz.json
+-8dfcd2e8b04e9653afb1e741b62caa66f4970c2cb18ee9e02efd5128a74dd1bf  ./lidar_lowband.py
++7cb0ed31c3cd47a2953ef9425bf5407a865ddfc8f2a965286da8aa585f40864d  ./lidar_lowband.py
+ b490b511e4a07b5205b123177e89a8dfe1b4fe1160a563a0e54112ea05d7b9ad  ./literature_engine.py
+-3b6f4ef9531f4b5726f0326a288ea960f60dac049d9a7c06fe5b80074a6cdb6e  ./literature_gate.py
++a0672a70e76722718dcde5e96f146b47e51052c7e6e9b740dcb0967c1f7d72f5  ./literature_gate.py
+ 3cf734257fb7c2dae3431e9374e4f31316c791d4126191878863c1a99824c5c4  ./map_qc.py
+ d166868dee0d63214b38ac0f528e4cca750fd36839b3bb272770d249872c7d0f  ./merged_literature_engine.py
+ 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  ./omap_data/COPYING-GPLv3.txt
+@@ -91,7 +91,7 @@
+ 104c95907a269460c87178bfcb18b2a4d4f2893c70b274a0e024c44b96efb9ab  ./omap_data/omap_symbols_isom15000.omap
+ c278c36545e22114b7dd1146d311687ea9677eda63b8c10f8604d754679ea225  ./omap_data/omap_symbols_isspr.omap
+ 4cb8fa5a88b53ec6beecda7846bf6f406276e641698b614d66380eb54f1d10a7  ./omap_export.py
+-d783aacb84a172b2e949cdf876147a51a46e97977e3c04338eae2f047d1ceee9  ./orienteering_map.py
++1a4f38fd37c44165f09875210a935542df33b58173092dc52acb916ec397e078  ./orienteering_map.py
+ bd345a5070ab176a3e7a1bef59c6fd6557f7794eeea3b8a4e8a36bf7ab2b6d46  ./ortho_identity.py
+ f06aa7b012392057815c93b5960be801f517ae4812eb4ed66cbb2a69e9b204c5  ./ortho_imagery.py
+ 1a11bb00e48a4f05fcc0066b2e1dd76f3bbc99c1ffcfc03c79f28d4c2e033861  ./paved_fusion.py
+@@ -112,7 +112,7 @@
+ 213e80b6a88a1e832aaca7d5fd2ca04622558c4cb8106628c78a4190f4de5f43  ./regression/test_hrdem_baseline_lock.py
+ 3341f6d65849cda2fa5b4bf4327c82f68fa3e25bbb0570a58b188cb868c4d05c  ./regression/test_lawn_cut_smooth.py
+ c8cecb01d93f707362857a7ac3dcccdb303e55888cb5b9586b428a5b44bbdf7e  ./regression/test_lawn_priority.py
+-fbb6b7c6e9a064cc51bff97e4d97e4352561ab07631a40c8ccb3533db795d960  ./regression/test_literature_gate.py
++f579f81a02dd59578c19563c2ac61214d187b1db134dbb7c28ec9de6d30db778  ./regression/test_literature_gate.py
+ b2f9d9380fb446c8cc6b23acfe12cbbef0f555d6d6c4ba4bb55785dc088ce179  ./regression/test_map_version_label.py
+ 79c57c966d0cdbd9e2ba5ed83793c892146fae0ea1b142edd90d24b17ad4326a  ./regression/test_no_cover_guard.py
+ c35e55d1d6c3e00653a196f0a5f52b3246851b959feee243106a3f54de14409b  ./regression/test_ortho_grid_fallback.py
+@@ -121,7 +121,7 @@
+ b4045089b2d1b4642a38a715f00a90e4507e76b34dcd59377b4fd6c83315b221  ./regression/test_road_smooth.py
+ 08783bbcb0c74adc08177c0f143f023be5ffe66ec1167f7d7512e4c1ef8980f7  ./regression/test_road_standard.py
+ 82da1ea74dc534cdf785a06267084a6731ed8f806ac073de04e8d08366e86094  ./regression/test_seam_guard.py
+-77fd4ea346bb5de6b4d440cb9b5c10502645093c1d62a4cad1be583aa2dfa4a5  ./regression/test_sidecar_completeness.py
++e1e57f719c1d0f1053ff6f08596961a41e236091cd1cd3fdcaddfdaa182147e6  ./regression/test_sidecar_completeness.py
+ c38ba0180e7f4287a3046c799aa28b1427382d39594dc49e1568c2861b31cff8  ./regression/test_veg_smooth_modes.py
+ 112c9edd219c4f53fad0064341d6c1032c56e29d206b3d88c72bf64b66d1a534  ./regression/test_zip_alignment.py
+ 5ae4af5d3f2eac57fea80fdabc1c0fc98098ba945448d9b6e887b8487def0abb  ./regression/verify_engine.py
+@@ -162,3 +162,4 @@
+ df93e9bc46433f2994486d3e9698e902be0850ee336cb50afd1ba447c2a233e7  ./vegetation-db/verify_db.py
+ cb134f942d65289906eeec0b9d424953a771648b3403f4753fe99ce47edadf82  ./version.py
+ a24aae09348264ff72cf1c27dc51e1925eaed53b2900fb1392841cd408baa6ef  ./web_ui.py
++4a7ca975371e28369048d556988b667178d37d8ca7e2feaf18d9dfc224f7c9a2  regression/test_prov405_failopen.py
+diff -ruN -x __pycache__ -x .tile-cache -x .cov-cache -x .ortho-cache ../orig/OrienteeringMap-v6.70/ground_identity.py ./ground_identity.py
+--- ../orig/OrienteeringMap-v6.70/ground_identity.py	2026-12-21 23:25:33.000000000 +0000
++++ ./ground_identity.py	2026-12-22 08:37:56.825872476 +0000
+@@ -49,7 +49,7 @@
+ # 已判级植被 kind（地面已被植被身份认领，默认不覆盖）。
+ _GRADED_VEG = ("veg_slow", "veg_walk", "veg_fight",
+                "under_slow", "under_fight", "veg_pending",
+-               "veg_blocked", "green_ground")
++               "forest_provisional", "veg_blocked", "green_ground")
+ # 白呈现/无地面身份断言的 kind：审计时不算已认领地面。
+ _WHITE_KINDS = ("campus", "forest_unknown", "construction",
+                 "storage_tank", "planting_bed")
+@@ -542,7 +542,7 @@
+ # veg_pending 是浅蓝待勘工作色（非 ISSprOM 符号），必须计入
+ # 未决——omap 汇总跳过 veg_pending 是导出通道口径，交付门
+ # 不沿用该跳过（否则待勘面越多、账面越「干净」，账失明）。
+-UNRESOLVED_KINDS = ("veg_pending", "forest_unknown",
++UNRESOLVED_KINDS = ("veg_pending", "forest_provisional", "forest_unknown",
+                     "green_ground", "garden_unconfirmed",
+                     "pitch_grass")
+ # 产出绿级 kind（406/408/410/411 系＋402 散树面）。
+@@ -1992,7 +1992,7 @@
+             rows[name]={"gate_m2":gate_m2 if gate_m2 is not None else -1.0,"recount_m2":recount if recount is not None else -1.0,"ok":False,"why":"unknown"}; return
+         tol=max(tol_abs, tol_rel*max(gate_m2,recount))
+         rows[name]={"gate_m2":round(gate_m2,1),"recount_m2":round(recount,1),"ok":abs(gate_m2-recount)<=tol}
+-    _row("pending_pale_blue",gate.get("pending_m2"),_area(("veg_pending",)))
++    _row("pending_pale_blue",gate.get("pending_m2"),_area(("veg_pending","forest_provisional")))
+     _row("unresolved",gate.get("unresolved_m2"),_area(UNRESOLVED_KINDS))
+     tg=_area(TRUE_GREEN_KINDS); y402=_area(("open_trees",))
+     _row("produced_green_eq_true_green_plus_402",gate.get("produced_green_m2"),_area(PRODUCED_GREEN_KINDS))
+@@ -2000,11 +2000,11 @@
+     wood=_union([p for k,p in list(areas or ())+list(canopy or ()) if k in ("veg_pending","veg_slow","veg_walk","veg_fight","veg_blocked","under_slow","under_fight","green_ground") and p is not None and not p.is_empty])
+     prov=0.0
+     for k,p in list(areas or ())+list(canopy or ()):
+-        if k!="forest" or p is None or p.is_empty: continue
++        if k not in ("forest","forest_provisional") or p is None or p.is_empty: continue
+         pin=p if frame_poly is None else p.intersection(frame_poly)
+         if pin.is_empty or pin.area<=0: continue
+         ov=pin.intersection(wood).area if wood is not None else 0.0
+-        if ov<0.5*pin.area: prov+=pin.area
++        if k=="forest_provisional" or ov<0.5*pin.area: prov+=pin.area
+     _row("provisional_405",gate.get("provisional_405_m2"),prov)
+     return {"ok":all(v["ok"] for v in rows.values()),"rows":rows,"tolerance":{"abs_m2":tol_abs,"rel":tol_rel,"status":"trial (judgment)"}}
+ 
+@@ -2188,7 +2188,7 @@
+ for _k in ("campus", "park", "open", "pitch_grass", "construction",
+            "sand", "bare_rock", "scree"):
+     _KIND_LAYER[_k] = "base"
+-for _k in ("veg_pending", "garden_unconfirmed"):
++for _k in ("veg_pending", "forest_provisional", "garden_unconfirmed"):
+     _KIND_LAYER[_k] = "pending"
+ for _k in ("forest", "veg_slow", "veg_walk", "veg_fight",
+            "veg_blocked", "under_slow", "under_fight",
+@@ -2229,7 +2229,7 @@
+     "roof": 90, "storage_tank": 80,
+     "open": 60, "park": 58, "pitch_grass": 56, "sand": 54,
+     "bare_rock": 52, "scree": 52, "construction": 40,
+-    "campus": 10, "veg_pending": 50, "garden_unconfirmed": 40,
++    "campus": 10, "veg_pending": 50, "forest_provisional": 55, "garden_unconfirmed": 40,
+ }
+ 
+ def kind_layer(kind):
+@@ -2258,7 +2258,7 @@
+     "forest", "veg_slow", "veg_walk", "veg_fight",
+     "veg_blocked", "under_slow", "under_fight",
+     "green_ground", "forest_unknown",
+-    "veg_pending", "garden_unconfirmed")
++    "veg_pending", "forest_provisional", "garden_unconfirmed")
+ 
+ 
+ def cut_graded_by_lawn(areas, canopy, lawn_u):
+@@ -2430,18 +2430,32 @@
+         else:
+             groups.append([j])
+     for group in groups:
+-        tree = _STRtree(claimed) if claimed else None
++        # 同组（同层同级同表）亦互斥：组内先到先认领，
++        # 后到面切除与组内已认领重叠部（omap 面级 disjoint，
++        # 不只层并集 disjoint）。组内树分批重建防 O(n^2)。
++        _claimed_tree = _STRtree(claimed) if claimed else None
++        _group_claimed = []
++        _group_tree = None
++        _group_since = 0
+         group_resid = []
+         for j in group:
+             key, lst_name, i, k, p, layer = entries[j]
+             resid = p
+             try:
+-                if tree is not None:
+-                    hits = [claimed[t] for t in
+-                            tree.query(p, predicate="intersects")]
+-                    if hits:
+-                        resid = _polygonal(_safe_op(
+-                            "difference", p, _union(hits)))
++                _hits = []
++                if _claimed_tree is not None:
++                    _hits += [claimed[t] for t in
++                              _claimed_tree.query(p, predicate="intersects")]
++                if _group_claimed:
++                    if _group_tree is None or _group_since >= 256:
++                        _group_tree = _STRtree(_group_claimed)
++                        _group_since = 0
++                    _hits += [_group_claimed[t] for t in
++                              _group_tree.query(p, predicate="intersects")]
++                    _hits += _group_claimed[-_group_since:] if _group_since else []
++                if _hits:
++                    resid = _polygonal(_safe_op(
++                        "difference", p, _union(_hits)))
+             except Exception:
+                 acc_note("ledger_failed",
+                          tag="exclusive_partition:"+str(k))
+@@ -2452,6 +2466,8 @@
+                 if _in_frame_area(resid) < _in_frame_area(p) - 0.5:
+                     stats["faces_cut"] += 1
+                 group_resid.append(resid)
++                _group_claimed.append(resid)
++                _group_since += 1
+         claimed.extend(group_resid)
+     # Residual second pass: any face still overlapping a higher
+     # layer union is cut directly against that union.
+@@ -2519,7 +2535,7 @@
+     overlap_after = sum_ex - union_m2
+     pair_overlaps = {}
+     layers = [l for l in ("base", "pending", "vegetation",
+-                          "water", "road", "building")
++                          "water", "olive", "road", "building")
+               if layer_union[l] is not None
+               and not layer_union[l].is_empty]
+     for x in range(len(layers)):
+@@ -2554,8 +2570,22 @@
+     stats["overlap_after_m2"] = round(overlap_after, 3)
+     stats["pair_overlaps_m2"] = pair_overlaps
+     stats["tolerance_m2"] = round(tol, 3)
++    # 面级同组重叠复核：逐 kind 面面积和 vs 并集（框内）
++    _same_overlap = 0.0
++    _by_kind = {}
++    for k, p in a2 + c2:
++        if k in NO_FILL_KINDS or p is None or p.is_empty:
++            continue
++        _by_kind.setdefault(k, []).append(p)
++    for _k, _ps in _by_kind.items():
++        _u = _union(_ps)
++        _ua = _in_frame_area(_u)
++        _sa = sum(_in_frame_area(_q) for _q in _ps)
++        _same_overlap += max(0.0, _sa - _ua)
++    stats["same_kind_overlap_m2"] = round(_same_overlap, 3)
+     stats["assert_ok"] = bool(abs(overlap_after) <= tol
+                               and not pair_overlaps
++                              and _same_overlap <= tol
+                               and stats["failed_faces"] == 0)
+     stats["ok"] = bool(stats["ok"] and stats["assert_ok"])
+     if _lawn_st is not None:
+@@ -2704,7 +2734,7 @@
+     _m_pend = acc_mark()
+     pend_u = _union([p for k, p in list(areas or ())
+                      + list(canopy or ())
+-                     if k == "veg_pending"])
++                     if k in ("veg_pending", "forest_provisional")])
+     pend_share = 0.0 if pend_u is None else coverage_share(pend_u, frame_poly)
+     if acc_changed(_m_pend):
+         pend_share = None
+@@ -2734,10 +2764,9 @@
+     confirmed_ids = []
+     provisional_polys = []
+     for src, i, k, p in _all_faces:
+-        if k != "forest" or p is None or p.is_empty:
++        if k not in ("forest", "forest_provisional") or p is None or p.is_empty:
+             continue
+         try:
+-            # fix5 P1-5：统一图框内口径——重叠比与统计面积都取图框内部分
+             p_in = p.intersection(frame_poly)
+             inside = float(p_in.area)
+             if inside <= 0:
+@@ -2746,8 +2775,8 @@
+                 if wood_id is not None else 0.0
+         except Exception:
+             acc_note("ledger_failed", tag="prov405:" + _oid(src, i, k))
+-            continue  # 异常对象进失败账（不再两账皆静默排除）
+-        if ov < 0.5 * inside:
++            continue
++        if k == "forest_provisional" or ov < 0.5 * inside:
+             default405 += inside
+             provisional_ids.append(_oid(src, i, k))
+             provisional_polys.append(p)
+@@ -2773,7 +2802,7 @@
+     _ev = evidence or {}
+     _fb_st = (_ev.get("fallback_stats") or {})
+     class_pend_kinds = tuple(
+-        k for k in UNRESOLVED_KINDS if k != "veg_pending")
++        k for k in UNRESOLVED_KINDS if k not in ("veg_pending", "forest_provisional"))
+     class_u = _union([p for _s, _i, k, p in _all_faces
+                       if k in class_pend_kinds])
+     prov_u = _union(provisional_polys)
+@@ -2828,7 +2857,7 @@
+             "basis": "veg_pending union intersect frame"
+                      if pend_u is not None else
+                      "measured zero: no veg_pending faces",
+-            "object_ids": _ids_for(("veg_pending",)),
++            "object_ids": _ids_for(("veg_pending", "forest_provisional")),
+             "candidate_406_faces":
+                 _fb_st.get("candidate_406_faces"),
+             "candidate_406_m2": _fb_st.get("candidate_406_m2"),
+@@ -3158,6 +3187,9 @@
+             % (_xp.get("overlap_after_m2"),
+                _xp.get("pair_overlaps_m2"),
+                _xp.get("failed_faces")))
++    _unk = (_xp.get("unknown_kinds") or []) if _xp else []
++    if _unk:
++        failures.append("unknown face kinds in exclusive partition: %s" % ", ".join(_unk[:8]))
+     _sc=metrics.get("sidecar") or {}
+     if _sc.get("state") in ("MISMATCH","write_failed","stale_not_removed","survey_write_failed"):
+         failures.append("sidecar/gate misaligned or not written: %s" % _sc.get("state"))
+diff -ruN -x __pycache__ -x .tile-cache -x .cov-cache -x .ortho-cache ../orig/OrienteeringMap-v6.70/lidar_lowband.py ./lidar_lowband.py
+--- ../orig/OrienteeringMap-v6.70/lidar_lowband.py	2026-12-21 05:35:23.000000000 +0000
++++ ./lidar_lowband.py	2026-12-22 06:08:48.493539701 +0000
+@@ -3025,10 +3025,10 @@
+     "forest_unknown": {0: "forest", 1: "veg_slow", 2: "veg_walk"},
+     "green_ground": {0: "veg_slow", 1: "veg_slow", 2: "veg_walk"},
+ }
+-_GRADE_OF_KIND = {"forest": 405, "veg_slow": 406, "veg_walk": 408}
++_GRADE_OF_KIND = {"forest": 405, "forest_provisional": 405, "veg_slow": 406, "veg_walk": 408}
+ 
+ 
+-_KIND_CENTER = {"forest": 0.85, "veg_slow": 0.65,
++_KIND_CENTER = {"forest": 0.85, "forest_provisional": 0.85, "veg_pending": 0.85, "veg_slow": 0.65,
+                 "under_slow": 0.65, "veg_walk": 0.40,
+                 "under_fight": 0.40, "veg_fight": 0.10}
+ # 速度比 -> 序数分：文献阈值 0.70/0.60/0.20 恰落在相邻
+@@ -3563,8 +3563,8 @@
+ 
+     返回 (new_areas, stats, inferred_polys)。非目标 kind 原样
+     保留；目标面切分后总面积守恒（余部归主导级，不静默
+-    丢失）。inferred_polys 供下游 provisional_405 门认作
+-    速度证据、不再转回待勘。
++    丢失）。inferred_polys 只含真绿落级面；速度 405 产
++    forest_provisional（浅蓝、provisional 账），不作确认证据。
+     """
+     from shapely.ops import unary_union as _uu_relax
+ 
+@@ -3575,6 +3575,7 @@
+              "area_in_m2": 0.0, "area_graded_m2": 0.0,
+              "by_grade_m2": {}, "by_source_m2": {},
+              "area_direct_m2": 0.0, "area_neighbor_m2": 0.0,
++             "area_provisional405_m2": 0.0, "area_pending_m2": 0.0,
+              "area_kind_dominant_m2": 0.0,
+              "cover_min": RELAX_COVER_MIN,
+              "rule": ("literature gate: merged engine continuous "
+@@ -3591,9 +3592,19 @@
+     _grade_of.update({"under_slow": 407, "under_fight": 409})
+ 
+     def _book(src, kind, area):
+-        stats["by_grade_m2"][str(_grade_of[kind])] = \
+-            stats["by_grade_m2"].get(str(_grade_of[kind]),
+-                                     0.0) + area
++        if kind == "forest_provisional":
++            stats["by_grade_m2"]["405_provisional"] = \
++                stats["by_grade_m2"].get("405_provisional", 0.0) + area
++            stats["area_provisional405_m2"] += area
++        elif kind == "veg_pending":
++            stats["by_grade_m2"]["pending"] = \
++                stats["by_grade_m2"].get("pending", 0.0) + area
++            stats["area_pending_m2"] += area
++        else:
++            stats["by_grade_m2"][str(_grade_of[kind])] = \
++                stats["by_grade_m2"].get(str(_grade_of[kind]),
++                                         0.0) + area
++            stats["area_graded_m2"] += area
+         stats["by_source_m2"][src] = \
+             stats["by_source_m2"].get(src, 0.0) + area
+         graded_by_source.setdefault(src, {})
+@@ -3697,7 +3708,7 @@
+             if r is None:
+                 continue
+             kind = r["kind"]
+-            if k == "green_ground" and kind == "forest":
++            if k == "green_ground" and kind in ("forest", "forest_provisional"):
+                 # 身份下限 406：草坪身份已在落位前切出
+                 # green_ground 重叠部（2026-12-20），余部
+                 # 为非草坪植被地面，下限语义成立。
+@@ -3717,11 +3728,16 @@
+         acc = {}
+         for kind, geom, _sc in graded_units:
+             acc[kind] = acc.get(kind, 0.0) + _frame_area(geom)
+-        dom_kind = max(acc, key=lambda kk: acc[kk])
++        _green_acc = {kk: vv for kk, vv in acc.items()
++                      if kk in ("veg_slow", "veg_walk")}
++        dom_kind = (max(_green_acc, key=lambda kk: _green_acc[kk])
++                    if _green_acc else max(acc, key=lambda kk: acc[kk]))
+         pieces = []
+         piece_scores = []
+         for kind, geom, _sc in graded_units:
+-            kk = kind if _frame_area(geom) >= 150.0 else dom_kind
++            kk = kind if (_frame_area(geom) >= 150.0
++                          or kind in ("veg_pending", "forest_provisional")
++                          or dom_kind in ("veg_pending", "forest_provisional")) else dom_kind
+             pieces.append((kk, geom))
+             # 碎块并入 dom 时分亦归 dom 中心，防小块
+             # 在场上拉出独立色斑
+@@ -3735,15 +3751,19 @@
+             rest = None
+         if rest is not None and not rest.is_empty \
+                 and rest.area > 1.0:
+-            pieces.append((dom_kind, rest))
+-            piece_scores.append(
+-                _KIND_CENTER.get(dom_kind, 0.5))
++            # 未覆盖余部无证据：待勘，不归主导级（面积守恒+不换账）
++            pieces.append(("veg_pending", rest))
++            piece_scores.append(0.85)
+         # 界线圆滑化（2026-12-20 Lijian「不够圆滑，菱角
+         # 太分明」）：内界速度场等值线 + 外边界圆角，
+         # 单块/整面落级同样处理（旧版只平多块内界，
+         # 外边界尖角原样落图）。见 _smooth_block_partition。
+-        pieces, _sm_info = _smooth_block_partition(
+-            pieces, p, dom_kind, scores=piece_scores)
++        if any(kk in ("veg_pending", "forest_provisional")
++               for kk, _g in pieces):
++            _sm_info = None  # 待勘/provisional 不进速度场平滑，防洗级
++        else:
++            pieces, _sm_info = _smooth_block_partition(
++                pieces, p, dom_kind, scores=piece_scores)
+         if _sm_info is not None:
+             _sm = stats.setdefault("block_boundary_smoothing", {
+                 "faces": 0, "boundary_before_m": 0.0,
+@@ -3755,13 +3775,17 @@
+                 _sm_info["boundary_after_m"]
+         face_out = []
+         for nk, g in pieces:
++            try:
++                g = g.intersection(p)
++            except Exception:
++                pass
+             for q in LowBandGrid._polygonal_parts(g):
+                 if q.area < 1.0:
+                     continue
+                 face_out.append((nk, q))
+-                inferred_polys.append(q)
++                if nk in ("veg_slow", "veg_walk"):
++                    inferred_polys.append(q)
+                 _book(k, nk, _frame_area(q))
+-                stats["area_graded_m2"] += _frame_area(q)
+                 stats["area_direct_m2"] += _frame_area(q)
+         if face_out:
+             stats["faces_graded"] += 1
+@@ -3785,8 +3809,8 @@
+     # 无采样面：邻面主导 → 同类主导 → 保留待勘
+     if pending_idx:
+         graded = [(k2, p2) for k2, p2 in out
+-                  if k2 in _grade_of and p2 is not None
+-                  and not p2.is_empty]
++                  if k2 in ("veg_slow", "veg_walk")
++                  and p2 is not None and not p2.is_empty]
+         for idx, src, p in pending_idx:
+             kind = None
+             try:
+@@ -3803,14 +3827,16 @@
+                 kind = None
+             _method = "neighbor" if kind is not None else None
+             if kind is None and graded_by_source.get(src):
+-                acc = graded_by_source[src]
+-                kind = max(acc, key=lambda kk: acc[kk])
++                acc = {kk: vv for kk, vv in graded_by_source[src].items()
++                       if kk in ("veg_slow", "veg_walk")}
++                kind = max(acc, key=lambda kk: acc[kk]) if acc else None
+                 stats["faces_kind_dominant"] += 1
+                 _method = "kind_dominant"
+             if kind is None:
+                 stats["faces_kept_pending"] += 1
++                _book(src, "veg_pending", _frame_area(p))
+                 continue
+-            if src == "green_ground" and kind == "forest":
++            if src == "green_ground" and kind in ("forest", "forest_provisional"):
+                 kind = "veg_slow"      # 身份下限 406（同上）
+             # 整面推断同样圆角外边界（菱角修复同上）；
+             # 守卫不过回退原面。面积账按圆滑后几何记。
+@@ -3818,6 +3844,12 @@
+                 [(kind, p)], p, kind)
+             _p_out = _uu_relax(
+                 [g for _kk, g in _rounded]) if _r_info else p
++            try:
++                _p_out = _p_out.intersection(p)
++            except Exception:
++                pass
++            if _p_out is None or _p_out.is_empty:
++                _p_out = p
+             if _r_info:
+                 _sm = stats.setdefault(
+                     "block_boundary_smoothing", {
+@@ -3826,14 +3858,20 @@
+                         "sigma_m": 8.0})
+                 _sm["faces"] += 1
+             out[idx] = (kind, _p_out)
+-            inferred_polys.append(_p_out)
++            if kind in ("veg_slow", "veg_walk"):
++                inferred_polys.append(_p_out)
+             _book(src, kind, _frame_area(_p_out))
+-            stats["area_graded_m2"] += _frame_area(_p_out)
+             if _method:
+                 stats[f"area_{_method}_m2"] += _frame_area(p)
+ 
++    stats["area_accounted_m2"] = round(
++        stats["area_graded_m2"] + stats["area_provisional405_m2"]
++        + stats["area_pending_m2"], 1)
++    stats["area_conservation_delta_m2"] = round(
++        stats["area_accounted_m2"] - stats["area_in_m2"], 1)
+     for key in ("area_in_m2", "area_graded_m2", "area_direct_m2",
+-                "area_neighbor_m2", "area_kind_dominant_m2"):
++                "area_neighbor_m2", "area_kind_dominant_m2",
++                "area_provisional405_m2", "area_pending_m2"):
+         stats[key] = round(float(stats[key]), 1)
+     stats["by_grade_m2"] = {kk: round(float(vv), 1)
+                             for kk, vv in
+diff -ruN -x __pycache__ -x .tile-cache -x .cov-cache -x .ortho-cache ../orig/OrienteeringMap-v6.70/literature_gate.py ./literature_gate.py
+--- ../orig/OrienteeringMap-v6.70/literature_gate.py	2026-12-21 01:15:40.000000000 +0000
++++ ./literature_gate.py	2026-12-22 06:08:32.143568250 +0000
+@@ -30,10 +30,12 @@
+ 4. AOA/校准参照 = 本帧露头块（point_density>=3 且
+    occlusion<=0.75）自参照域样本（identity-frames v4 先例：
+    predicted=observed=raw speed，只作适用域参照、不是
+-   训练标签；成图不作输入）。AOA 外/遮挡/无冠绿等
+-   reject 不再整面转浅蓝（Lijian 2026-12-20 放松裁定）：
+-   按速度档落 candidate 级，reject 原因逐项记账进统计，
+-   供实勘选点——拒判是分层，不是消失。
++   训练标签；成图不作输入）。AOA 外/reject 块退浅蓝
++   待勘（2026-12-21 Finch 意见、Lijian「着你的意见」）：
++   超适用域的速度数不作落级证据，reject 原因逐项记账。
++   速度档 405 只作 provisional 候选（forest_provisional
++   浅蓝呈现、单列账），不进已确认白——ISSprOM 405 是
++   典型开阔可跑林的身份断言，速度推断不是确认证据。
+ 5. 封顶 408：速度档 410 降 408 落图并记账（410 仍须
+    正面证据/实勘，与放松判级同口径）。
+ 6. green_ground 身份下限 406 保留（正射已认植被地面）。
+@@ -269,6 +271,8 @@
+         "reject_reason_m2": {},
+         "visibility_assumed_m2": 0.0,
+         "capped_410_to_408_m2": 0.0,
++        "pending_reject_m2": 0.0,
++        "provisional_405_m2": 0.0,
+         "speed_ratio_area_weighted_mean": None,
+     }
+     speed_area = 0.0
+@@ -282,12 +286,18 @@
+         symbol = r.get("symbol")
+         reasons = list(r.get("reject_reasons") or [])
+         layer = layers.get(c["id"], "candidate")
+-        if symbol in (None, "REJECT"):
+-            # 拒判分层不消失：按速度档落 candidate 级，
+-            # visibility unknown 按 poor 变体（同引擎口径）
+-            symbol = _speed_band_symbol(speed, "poor")
+-            layer = "reject_fallback"
+-        kind = SYMBOL_KIND.get(symbol, "veg_slow")
++        pending = False
++        if symbol in (None, "REJECT") or reasons:
++            # 超域/reject：速度数不作证据，退浅蓝待勘。
++            pending = True
++            layer = "reject_pending"
++            stats["pending_reject_m2"] += area
++            symbol = "REJECT_PENDING"
++        kind = "veg_pending" if pending else SYMBOL_KIND.get(symbol, "veg_slow")
++        if kind == "forest":
++            # 速度推断 405 != 已确认 405：provisional 单列。
++            kind = "forest_provisional"
++            stats["provisional_405_m2"] += area
+         capped = False
+         if kind == "veg_fight":
+             kind = "veg_walk"          # 封顶 408，410 须正面证据
+@@ -314,6 +324,8 @@
+             "uncertainty": r.get("uncertainty"),
+             "aoa_di": r.get("aoa_di"),
+             "capped_410": capped,
++            "pending": pending,
++            "provisional_405": kind == "forest_provisional",
+         })
+     if total_area > 0:
+         stats["speed_ratio_area_weighted_mean"] = round(
+@@ -325,6 +337,8 @@
+         stats["visibility_assumed_m2"], 1)
+     stats["capped_410_to_408_m2"] = round(
+         stats["capped_410_to_408_m2"], 1)
++    stats["pending_reject_m2"] = round(stats["pending_reject_m2"], 1)
++    stats["provisional_405_m2"] = round(stats["provisional_405_m2"], 1)
+     if stats["aoa_threshold"] is not None:
+         stats["aoa_threshold"] = round(float(stats["aoa_threshold"]), 4)
+     return out, stats
+diff -ruN -x __pycache__ -x .tile-cache -x .cov-cache -x .ortho-cache ../orig/OrienteeringMap-v6.70/orienteering_map.py ./orienteering_map.py
+--- ../orig/OrienteeringMap-v6.70/orienteering_map.py	2026-12-21 23:25:37.000000000 +0000
++++ ./orienteering_map.py	2026-12-22 06:09:17.976912464 +0000
+@@ -368,6 +368,8 @@
+     # （待核查），不作身份断言；OMAP 端故意不入 AREA_CODES、
+     # 走未决通道（见 omap_export 注记）。
+     _pal_d.setdefault("garden_unconfirmed", "#CFE8F7")
++    # 速度推断 405 provisional：浅蓝待勘呈现，不画已确认白
++    _pal_d.setdefault("forest_provisional", "#CFE8F7")
+ 
+ 
+ # ---------------- 基础工具 ----------------
+@@ -8133,6 +8135,31 @@
+ _MISSING_SIDECAR_DIRS = []
+ 
+ 
++_EXPECTED_SIDECAR_DIRS = [
++    "bank-rulings", "building-verdicts", "builtfix-rulings",
++    "detailaudit-holes", "detailaudit-seams", "face-verdicts",
++    "identity-renames", "line-suppressions", "lot-bays",
++    "lot-steps", "osm-area-suppressions", "paved-supplements",
++    "pending-open", "plan-suppressions", "platform-edges",
++    "platform-outlines", "roof-verdicts", "ruling-faces",
++    "shore-bank-candidates", "stairways", "veg-overprint-cuts"]
++
++
++def _sidecar_completeness():
++    """交付门前全量扫描：目录缺失或空目录（文件被剥）均登记。
++    返回缺失/空目录名列表（与加载时登记并集）。"""
++    base = os.path.join(os.path.dirname(os.path.abspath(__file__)),
++                        "datasets")
++    bad = []
++    for d in _EXPECTED_SIDECAR_DIRS:
++        path = os.path.join(base, d)
++        if not os.path.isdir(path) or not any(
++                os.path.isfile(os.path.join(path, f))
++                for f in os.listdir(path)):
++            bad.append(d)
++    return sorted(set(bad) | set(_MISSING_SIDECAR_DIRS))
++
++
+ def _note_missing_sidecar(_dir):
+     _name = os.path.basename(_dir.rstrip("/"))
+     if _name not in _MISSING_SIDECAR_DIRS:
+@@ -26071,10 +26098,13 @@
+                       f"{_relax_st['faces_in']} 面"
+                       f"/{_relax_st['area_in_m2']:.0f} m² → "
+                       f"落级 {_relax_st['area_graded_m2']:.0f} m²"
+-                      f"（405/406/408="
+-                      f"{_relax_st['by_grade_m2'].get('405', 0):.0f}/"
++                      f"（406/408="
+                       f"{_relax_st['by_grade_m2'].get('406', 0):.0f}/"
+                       f"{_relax_st['by_grade_m2'].get('408', 0):.0f}"
++                      f"·405provisional="
++                      f"{_relax_st['by_grade_m2'].get('405_provisional', 0):.0f}"
++                      f"·待勘={_relax_st['by_grade_m2'].get('pending', 0):.0f}"
++                      f"·面积守恒差={_relax_st.get('area_conservation_delta_m2')}"
+                       f" m²；露头直判 "
+                       f"{_relax_st['faces_graded']} 面、邻面推断 "
+                       f"{_relax_st['faces_neighbor']} 面、同类主导 "
+@@ -26372,7 +26402,7 @@
+             fusion=_fusion_proxy,
+             evidence=locals().get("_evidence") or {})
+         _gate_metrics["exclusive_partition"] = _pb_st
+-        _gate_metrics["missing_sidecar_dirs"] = list(_MISSING_SIDECAR_DIRS)
++        _gate_metrics["missing_sidecar_dirs"] = _sidecar_completeness()
+         try:
+             import ortho_identity as _oi_gate
+             _gate_metrics["ortho_identity"] = dict(
+@@ -26448,7 +26478,29 @@
+     except Exception as _gie:
+         import traceback as _tb_gie
+         _tb_gie.print_exc()
+-        print(f"  综合：⚠ 地面身份默认/白面审计跳过（{_gie}）")
++        print(f"  综合：⚠ 地面身份默认/白面审计异常（{_gie}）"
++              "——交付门合成 FAIL，不无判定放行")
++        _fail_msg = (f"terminal ground-identity/gate stage raised "
++                     f"{type(_gie).__name__}: {_gie}")
++        _delivery_gate = {
++            "pass": False, "status": "FAIL",
++            "failures": [_fail_msg], "warnings": [],
++            "note_warn_en": None,
++            "note_en": ("Delivery gate: FAIL (" + _fail_msg
++                        + ") - working map, not for competition."),
++            "metrics": {"terminal_exception": _fail_msg}}
++        _gate_note = _delivery_gate["note_en"]
++        _alignment_note = ("provisional_405 account unavailable: "
++                           "terminal stage failed, gate FAIL")
++    if _delivery_gate is None:
++        _delivery_gate = {
++            "pass": False, "status": "FAIL",
++            "failures": ["delivery gate not computed (unknown != pass)"],
++            "warnings": [], "note_warn_en": None,
++            "note_en": ("Delivery gate: FAIL (gate not computed) "
++                        "- working map, not for competition."),
++            "metrics": {}}
++        _gate_note = _delivery_gate["note_en"]
+     # 页脚未决警告（v6.64，FOOTER-WARNING-DESIGN.md）：一次计算、
+     # 两处共用——final_finish 之后（areas/canopy 已终态）、
+     # draw_map 之前汇总未决 kind，传给 draw_map（页脚）与
+@@ -26596,15 +26648,42 @@
+                         f"{_rr2.get('mouth_closed_n')}"
+                       + "（与 run.json 同账）")
+             _gate_final = _gi_gate2.delivery_gate(_gm2)
+-            if _gate_final["pass"] != _delivery_gate["pass"]:
+-                print("  交付门：⚠ 融合真账并入后判定翻转→"
+-                      + ("PASS" if _gate_final["pass"]
+-                         else "FAIL（" + "；".join(
+-                             _gate_final["failures"]) + "）"))
+-            _delivery_gate = _gate_final
++            if _gate_final["pass"] and not _delivery_gate["pass"]:
++                # 绘后重判不得把 FAIL 翻回 PASS（fail-open 修复）
++                print("  交付门：绘后重判为 PASS 但预绘/终局已 FAIL，"
++                      "保留 FAIL（不翻回）")
++                _delivery_gate = dict(_delivery_gate)
++                _delivery_gate["failures"] = list(
++                    _delivery_gate.get("failures") or []) + [
++                    "post-draw rejudge PASS suppressed: "
++                    "pre-draw FAIL retained"]
++                _delivery_gate["note_en"] = (
++                    "Delivery gate: FAIL ("
++                    + "; ".join(_delivery_gate["failures"])
++                    + ") - working map, not for competition.")
++            else:
++                if _gate_final["pass"] != _delivery_gate["pass"]:
++                    print("  交付门：⚠ 融合真账并入后判定翻转→FAIL（"
++                          + "；".join(_gate_final["failures"]) + "）")
++                _delivery_gate = _gate_final
+             _gate_note = _delivery_gate["note_en"] or _delivery_gate.get("note_warn_en")
+     except Exception as _gate2e:
+-        print(f"  交付门：⚠ 终局判定跳过（{_gate2e}）")
++        print(f"  交付门：⚠ 终局判定异常（{_gate2e}）——合成/保留 FAIL")
++        _msg2 = (f"post-draw gate stage raised "
++                 f"{type(_gate2e).__name__}: {_gate2e}")
++        if _delivery_gate is None or _delivery_gate.get("pass"):
++            _delivery_gate = {
++                "pass": False, "status": "FAIL",
++                "failures": [_msg2], "warnings": [],
++                "note_warn_en": None,
++                "note_en": ("Delivery gate: FAIL (" + _msg2
++                            + ") - working map, not for competition."),
++                "metrics": (_delivery_gate or {}).get("metrics") or {}}
++        else:
++            _delivery_gate = dict(_delivery_gate)
++            _delivery_gate["failures"] = list(
++                _delivery_gate.get("failures") or []) + [_msg2]
++        _gate_note = _delivery_gate["note_en"]
+     # ORIMAP_R12_NOLOTDETAIL（第十二轮诊断开关）：关停
+     # 停车场细节层（岛面＋排线/带行）单独渲一张，用于
+     # item 25 暗格增量的固定几何关层差分归因；生产默认
+diff -ruN -x __pycache__ -x .tile-cache -x .cov-cache -x .ortho-cache ../orig/OrienteeringMap-v6.70/regression/test_literature_gate.py ./regression/test_literature_gate.py
+--- ../orig/OrienteeringMap-v6.70/regression/test_literature_gate.py	2026-12-21 01:16:09.000000000 +0000
++++ ./regression/test_literature_gate.py	2026-12-22 06:09:31.974602090 +0000
+@@ -33,14 +33,15 @@
+     cells.append(cell(99, 0.5, canopy=0.0))       # 无冠绿门
+     cells.append(cell(100, 0.99, rough=1.0, slope=60.0))  # 极慢
+     out, stats = lg.grade_cells(cells)
+-    assert out[0]["symbol"] == "405" and out[0]["kind"] == "forest", out[0]
++    assert out[0]["symbol"] == "405" and out[0]["kind"] == "forest_provisional", out[0]  # 速度405不进已确认白
+     # visibility unknown -> poor 变体 406/408，绝不 407/409
+     assert out[1]["symbol"] == "406", out[1]
+     assert out[2]["symbol"] == "408", out[2]
+     assert all(o["symbol"] not in ("407", "409") for o in out)
+-    assert all(o["visibility_assumed"] for o in out)
+-    # reject 不消失：无冠绿按速度档落 candidate 并记账
+-    assert out[3]["layer"] == "reject_fallback", out[3]
++    assert all(o["visibility_assumed"] for o in out[:3])
++    # reject/超域退浅蓝待勘，不按速度落级
++    assert out[3]["layer"] == "reject_pending" and out[3]["kind"] == "veg_pending", out[3]
++    assert stats["pending_reject_m2"] == 729.0
+     assert "NO_CANOPY_GREEN_GATE" in out[3]["reject_reasons"]
+     assert stats["reject_reason_m2"].get(
+         "NO_CANOPY_GREEN_GATE") == 729.0
+diff -ruN -x __pycache__ -x .tile-cache -x .cov-cache -x .ortho-cache ../orig/OrienteeringMap-v6.70/regression/test_prov405_failopen.py ./regression/test_prov405_failopen.py
+--- ../orig/OrienteeringMap-v6.70/regression/test_prov405_failopen.py	1970-01-01 00:00:00.000000000 +0000
++++ ./regression/test_prov405_failopen.py	2026-12-22 06:09:31.974805906 +0000
+@@ -0,0 +1,31 @@
++# -*- coding: utf-8 -*-
++"""速度405 provisional单列 + fail-open守卫回归（2026-12-21）。"""
++import os, sys
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++from shapely.geometry import box
++import ground_identity as gi
++
++def main():
++    frame = box(0, 0, 200, 100)
++    areas = [("forest_provisional", box(0,0,100,100)),
++             ("veg_slow", box(100,0,200,100))]
++    m = gi.gate_metrics(areas, [], [], None, frame)
++    assert m["provisional_405_share"] == 0.5, m["provisional_405_share"]
++    assert m["confirmed_405_share"] == 0.0
++    assert m["unresolved_share"] == 0.5  # provisional计未决，不换账消失
++    assert m["accounts"]["evidence_degradation"]["area_m2"] == 10000.0
++    # 同kind重叠面级互斥
++    a2, _c, st = gi.final_exclusive_partition(
++        [("veg_walk", box(0,0,100,60)), ("veg_walk", box(50,0,150,60))],
++        [], [], box(-200,-200,200,200))
++    assert st["same_kind_overlap_m2"] == 0.0 and st["assert_ok"], st
++    assert abs(sum(p.area for _k,p in a2) - 9000.0) < 1.0
++    # 未知kind入交付门FAIL
++    g = gi.delivery_gate({"unidentified_share":0,"unresolved_share":0,
++        "pending_share":0,
++        "exclusive_partition":{"ok":True,"unknown_kinds":["mystery"]}})
++    assert not g["pass"] and any("mystery" in f for f in g["failures"]), g
++    print("test_prov405_failopen PASS")
++
++if __name__ == "__main__":
++    main()
+diff -ruN -x __pycache__ -x .tile-cache -x .cov-cache -x .ortho-cache ../orig/OrienteeringMap-v6.70/regression/test_sidecar_completeness.py ./regression/test_sidecar_completeness.py
+--- ../orig/OrienteeringMap-v6.70/regression/test_sidecar_completeness.py	2026-12-21 15:28:31.000000000 +0000
++++ ./regression/test_sidecar_completeness.py	2026-12-22 06:09:31.974929572 +0000
+@@ -26,8 +26,10 @@
+ def main():
+     base = os.path.join(os.path.dirname(__file__), "..", "datasets")
+     missing = [d for d in EXPECTED_DIRS
+-               if not os.path.isdir(os.path.join(base, d))]
+-    assert not missing, f"sidecar dirs missing from package: {missing}"
++               if not os.path.isdir(os.path.join(base, d))
++               or not any(os.path.isfile(os.path.join(base, d, f))
++                          for f in os.listdir(os.path.join(base, d)))]
++    assert not missing, f"sidecar dirs missing/empty in package: {missing}"
+ 
+     # QE 裁定面文件在场且含 U01 带与餐厅门前 520 集
+     import json
