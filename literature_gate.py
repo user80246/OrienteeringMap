@@ -30,10 +30,12 @@ AOA factor 1.6）接进生成器的未知面判级门
 4. AOA/校准参照 = 本帧露头块（point_density>=3 且
    occlusion<=0.75）自参照域样本（identity-frames v4 先例：
    predicted=observed=raw speed，只作适用域参照、不是
-   训练标签；成图不作输入）。AOA 外/遮挡/无冠绿等
-   reject 不再整面转浅蓝（Lijian 2026-12-20 放松裁定）：
-   按速度档落 candidate 级，reject 原因逐项记账进统计，
-   供实勘选点——拒判是分层，不是消失。
+   训练标签；成图不作输入）。AOA 外/reject 块退浅蓝
+   待勘（2026-12-21 Finch 意见、Lijian「着你的意见」）：
+   超适用域的速度数不作落级证据，reject 原因逐项记账。
+   速度档 405 只作 provisional 候选（forest_provisional
+   浅蓝呈现、单列账），不进已确认白——ISSprOM 405 是
+   典型开阔可跑林的身份断言，速度推断不是确认证据。
 5. 封顶 408：速度档 410 降 408 落图并记账（410 仍须
    正面证据/实勘，与放松判级同口径）。
 6. green_ground 身份下限 406 保留（正射已认植被地面）。
@@ -269,6 +271,8 @@ def grade_cells(cells):
         "reject_reason_m2": {},
         "visibility_assumed_m2": 0.0,
         "capped_410_to_408_m2": 0.0,
+        "pending_reject_m2": 0.0,
+        "provisional_405_m2": 0.0,
         "speed_ratio_area_weighted_mean": None,
     }
     speed_area = 0.0
@@ -282,12 +286,18 @@ def grade_cells(cells):
         symbol = r.get("symbol")
         reasons = list(r.get("reject_reasons") or [])
         layer = layers.get(c["id"], "candidate")
-        if symbol in (None, "REJECT"):
-            # 拒判分层不消失：按速度档落 candidate 级，
-            # visibility unknown 按 poor 变体（同引擎口径）
-            symbol = _speed_band_symbol(speed, "poor")
-            layer = "reject_fallback"
-        kind = SYMBOL_KIND.get(symbol, "veg_slow")
+        pending = False
+        if symbol in (None, "REJECT") or reasons:
+            # 超域/reject：速度数不作证据，退浅蓝待勘。
+            pending = True
+            layer = "reject_pending"
+            stats["pending_reject_m2"] += area
+            symbol = "REJECT_PENDING"
+        kind = "veg_pending" if pending else SYMBOL_KIND.get(symbol, "veg_slow")
+        if kind == "forest":
+            # 速度推断 405 != 已确认 405：provisional 单列。
+            kind = "forest_provisional"
+            stats["provisional_405_m2"] += area
         capped = False
         if kind == "veg_fight":
             kind = "veg_walk"          # 封顶 408，410 须正面证据
@@ -314,6 +324,8 @@ def grade_cells(cells):
             "uncertainty": r.get("uncertainty"),
             "aoa_di": r.get("aoa_di"),
             "capped_410": capped,
+            "pending": pending,
+            "provisional_405": kind == "forest_provisional",
         })
     if total_area > 0:
         stats["speed_ratio_area_weighted_mean"] = round(
@@ -325,6 +337,8 @@ def grade_cells(cells):
         stats["visibility_assumed_m2"], 1)
     stats["capped_410_to_408_m2"] = round(
         stats["capped_410_to_408_m2"], 1)
+    stats["pending_reject_m2"] = round(stats["pending_reject_m2"], 1)
+    stats["provisional_405_m2"] = round(stats["provisional_405_m2"], 1)
     if stats["aoa_threshold"] is not None:
         stats["aoa_threshold"] = round(float(stats["aoa_threshold"]), 4)
     return out, stats

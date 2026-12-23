@@ -89,3 +89,15 @@ grid-cache＋Esri 瓦片并日志公告，不静默缺失。
   `regression/test_prov405_gate_relabel.py`。
 - 同版本号 v6.70 重打包（未上传、未定新版号）；旧包校验码
   831ecbc3… 作废，以本包 SHA-256 为准。
+
+## 2026-12-21 夜 provisional405 / fail-open 修正（PR #7 未合并未放行）
+- 速度推断 405 不算已确认白：单列 `forest_provisional` provisional 账，
+  图面浅蓝、交付门与报告同口径，已确认 405 只认林地身份过半重叠的
+  `forest`；超适用域（AOA）/reject 块退浅蓝待勘，不再按速度落级。
+- fail-open 修复：终局异常合成 FAIL，绘后重判不得把 FAIL 翻回 PASS。
+- 侧车空目录与缺失同等入账 FAIL 并具名；同层（同认领组）面级重叠
+  切除并断言，olive 入层间重叠清单，未知 kind 入门 FAIL。
+- QE 同参数重跑：未决 14.0%、无身份 3.9%、provisional405 7.8%
+  （已确认 405 = 0）、五账并集 18.45%。该跑交付门 FAIL 唯一原因是
+  对账复算口径未同步新 kind（pending/provisional recount），已修并
+  合成回归通过；修正后未再全图重跑，不得宣称 PASS。

@@ -3025,10 +3025,10 @@ _RELAX_KIND = {
     "forest_unknown": {0: "forest", 1: "veg_slow", 2: "veg_walk"},
     "green_ground": {0: "veg_slow", 1: "veg_slow", 2: "veg_walk"},
 }
-_GRADE_OF_KIND = {"forest": 405, "veg_slow": 406, "veg_walk": 408}
+_GRADE_OF_KIND = {"forest": 405, "forest_provisional": 405, "veg_slow": 406, "veg_walk": 408}
 
 
-_KIND_CENTER = {"forest": 0.85, "veg_slow": 0.65,
+_KIND_CENTER = {"forest": 0.85, "forest_provisional": 0.85, "veg_pending": 0.85, "veg_slow": 0.65,
                 "under_slow": 0.65, "veg_walk": 0.40,
                 "under_fight": 0.40, "veg_fight": 0.10}
 # 速度比 -> 序数分：文献阈值 0.70/0.60/0.20 恰落在相邻
@@ -3563,8 +3563,8 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
 
     返回 (new_areas, stats, inferred_polys)。非目标 kind 原样
     保留；目标面切分后总面积守恒（余部归主导级，不静默
-    丢失）。inferred_polys 供下游 provisional_405 门认作
-    速度证据、不再转回待勘。
+    丢失）。inferred_polys 只含真绿落级面；速度 405 产
+    forest_provisional（浅蓝、provisional 账），不作确认证据。
     """
     from shapely.ops import unary_union as _uu_relax
 
@@ -3575,6 +3575,7 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
              "area_in_m2": 0.0, "area_graded_m2": 0.0,
              "by_grade_m2": {}, "by_source_m2": {},
              "area_direct_m2": 0.0, "area_neighbor_m2": 0.0,
+             "area_provisional405_m2": 0.0, "area_pending_m2": 0.0,
              "area_kind_dominant_m2": 0.0,
              "cover_min": RELAX_COVER_MIN,
              "rule": ("literature gate: merged engine continuous "
@@ -3591,9 +3592,19 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
     _grade_of.update({"under_slow": 407, "under_fight": 409})
 
     def _book(src, kind, area):
-        stats["by_grade_m2"][str(_grade_of[kind])] = \
-            stats["by_grade_m2"].get(str(_grade_of[kind]),
-                                     0.0) + area
+        if kind == "forest_provisional":
+            stats["by_grade_m2"]["405_provisional"] = \
+                stats["by_grade_m2"].get("405_provisional", 0.0) + area
+            stats["area_provisional405_m2"] += area
+        elif kind == "veg_pending":
+            stats["by_grade_m2"]["pending"] = \
+                stats["by_grade_m2"].get("pending", 0.0) + area
+            stats["area_pending_m2"] += area
+        else:
+            stats["by_grade_m2"][str(_grade_of[kind])] = \
+                stats["by_grade_m2"].get(str(_grade_of[kind]),
+                                         0.0) + area
+            stats["area_graded_m2"] += area
         stats["by_source_m2"][src] = \
             stats["by_source_m2"].get(src, 0.0) + area
         graded_by_source.setdefault(src, {})
@@ -3697,7 +3708,7 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
             if r is None:
                 continue
             kind = r["kind"]
-            if k == "green_ground" and kind == "forest":
+            if k == "green_ground" and kind in ("forest", "forest_provisional"):
                 # 身份下限 406：草坪身份已在落位前切出
                 # green_ground 重叠部（2026-12-20），余部
                 # 为非草坪植被地面，下限语义成立。
@@ -3717,11 +3728,16 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
         acc = {}
         for kind, geom, _sc in graded_units:
             acc[kind] = acc.get(kind, 0.0) + _frame_area(geom)
-        dom_kind = max(acc, key=lambda kk: acc[kk])
+        _green_acc = {kk: vv for kk, vv in acc.items()
+                      if kk in ("veg_slow", "veg_walk")}
+        dom_kind = (max(_green_acc, key=lambda kk: _green_acc[kk])
+                    if _green_acc else max(acc, key=lambda kk: acc[kk]))
         pieces = []
         piece_scores = []
         for kind, geom, _sc in graded_units:
-            kk = kind if _frame_area(geom) >= 150.0 else dom_kind
+            kk = kind if (_frame_area(geom) >= 150.0
+                          or kind in ("veg_pending", "forest_provisional")
+                          or dom_kind in ("veg_pending", "forest_provisional")) else dom_kind
             pieces.append((kk, geom))
             # 碎块并入 dom 时分亦归 dom 中心，防小块
             # 在场上拉出独立色斑
@@ -3735,15 +3751,19 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
             rest = None
         if rest is not None and not rest.is_empty \
                 and rest.area > 1.0:
-            pieces.append((dom_kind, rest))
-            piece_scores.append(
-                _KIND_CENTER.get(dom_kind, 0.5))
+            # 未覆盖余部无证据：待勘，不归主导级（面积守恒+不换账）
+            pieces.append(("veg_pending", rest))
+            piece_scores.append(0.85)
         # 界线圆滑化（2026-12-20 Lijian「不够圆滑，菱角
         # 太分明」）：内界速度场等值线 + 外边界圆角，
         # 单块/整面落级同样处理（旧版只平多块内界，
         # 外边界尖角原样落图）。见 _smooth_block_partition。
-        pieces, _sm_info = _smooth_block_partition(
-            pieces, p, dom_kind, scores=piece_scores)
+        if any(kk in ("veg_pending", "forest_provisional")
+               for kk, _g in pieces):
+            _sm_info = None  # 待勘/provisional 不进速度场平滑，防洗级
+        else:
+            pieces, _sm_info = _smooth_block_partition(
+                pieces, p, dom_kind, scores=piece_scores)
         if _sm_info is not None:
             _sm = stats.setdefault("block_boundary_smoothing", {
                 "faces": 0, "boundary_before_m": 0.0,
@@ -3755,13 +3775,17 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
                 _sm_info["boundary_after_m"]
         face_out = []
         for nk, g in pieces:
+            try:
+                g = g.intersection(p)
+            except Exception:
+                pass
             for q in LowBandGrid._polygonal_parts(g):
                 if q.area < 1.0:
                     continue
                 face_out.append((nk, q))
-                inferred_polys.append(q)
+                if nk in ("veg_slow", "veg_walk"):
+                    inferred_polys.append(q)
                 _book(k, nk, _frame_area(q))
-                stats["area_graded_m2"] += _frame_area(q)
                 stats["area_direct_m2"] += _frame_area(q)
         if face_out:
             stats["faces_graded"] += 1
@@ -3785,8 +3809,8 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
     # 无采样面：邻面主导 → 同类主导 → 保留待勘
     if pending_idx:
         graded = [(k2, p2) for k2, p2 in out
-                  if k2 in _grade_of and p2 is not None
-                  and not p2.is_empty]
+                  if k2 in ("veg_slow", "veg_walk")
+                  and p2 is not None and not p2.is_empty]
         for idx, src, p in pending_idx:
             kind = None
             try:
@@ -3803,14 +3827,16 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
                 kind = None
             _method = "neighbor" if kind is not None else None
             if kind is None and graded_by_source.get(src):
-                acc = graded_by_source[src]
-                kind = max(acc, key=lambda kk: acc[kk])
+                acc = {kk: vv for kk, vv in graded_by_source[src].items()
+                       if kk in ("veg_slow", "veg_walk")}
+                kind = max(acc, key=lambda kk: acc[kk]) if acc else None
                 stats["faces_kind_dominant"] += 1
                 _method = "kind_dominant"
             if kind is None:
                 stats["faces_kept_pending"] += 1
+                _book(src, "veg_pending", _frame_area(p))
                 continue
-            if src == "green_ground" and kind == "forest":
+            if src == "green_ground" and kind in ("forest", "forest_provisional"):
                 kind = "veg_slow"      # 身份下限 406（同上）
             # 整面推断同样圆角外边界（菱角修复同上）；
             # 守卫不过回退原面。面积账按圆滑后几何记。
@@ -3818,6 +3844,12 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
                 [(kind, p)], p, kind)
             _p_out = _uu_relax(
                 [g for _kk, g in _rounded]) if _r_info else p
+            try:
+                _p_out = _p_out.intersection(p)
+            except Exception:
+                pass
+            if _p_out is None or _p_out.is_empty:
+                _p_out = p
             if _r_info:
                 _sm = stats.setdefault(
                     "block_boundary_smoothing", {
@@ -3826,14 +3858,20 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
                         "sigma_m": 8.0})
                 _sm["faces"] += 1
             out[idx] = (kind, _p_out)
-            inferred_polys.append(_p_out)
+            if kind in ("veg_slow", "veg_walk"):
+                inferred_polys.append(_p_out)
             _book(src, kind, _frame_area(_p_out))
-            stats["area_graded_m2"] += _frame_area(_p_out)
             if _method:
                 stats[f"area_{_method}_m2"] += _frame_area(p)
 
+    stats["area_accounted_m2"] = round(
+        stats["area_graded_m2"] + stats["area_provisional405_m2"]
+        + stats["area_pending_m2"], 1)
+    stats["area_conservation_delta_m2"] = round(
+        stats["area_accounted_m2"] - stats["area_in_m2"], 1)
     for key in ("area_in_m2", "area_graded_m2", "area_direct_m2",
-                "area_neighbor_m2", "area_kind_dominant_m2"):
+                "area_neighbor_m2", "area_kind_dominant_m2",
+                "area_provisional405_m2", "area_pending_m2"):
         stats[key] = round(float(stats[key]), 1)
     stats["by_grade_m2"] = {kk: round(float(vv), 1)
                             for kk, vv in

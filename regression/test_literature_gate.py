@@ -33,14 +33,15 @@ def main():
     cells.append(cell(99, 0.5, canopy=0.0))       # 无冠绿门
     cells.append(cell(100, 0.99, rough=1.0, slope=60.0))  # 极慢
     out, stats = lg.grade_cells(cells)
-    assert out[0]["symbol"] == "405" and out[0]["kind"] == "forest", out[0]
+    assert out[0]["symbol"] == "405" and out[0]["kind"] == "forest_provisional", out[0]  # 速度405不进已确认白
     # visibility unknown -> poor 变体 406/408，绝不 407/409
     assert out[1]["symbol"] == "406", out[1]
     assert out[2]["symbol"] == "408", out[2]
     assert all(o["symbol"] not in ("407", "409") for o in out)
-    assert all(o["visibility_assumed"] for o in out)
-    # reject 不消失：无冠绿按速度档落 candidate 并记账
-    assert out[3]["layer"] == "reject_fallback", out[3]
+    assert all(o["visibility_assumed"] for o in out[:3])
+    # reject/超域退浅蓝待勘，不按速度落级
+    assert out[3]["layer"] == "reject_pending" and out[3]["kind"] == "veg_pending", out[3]
+    assert stats["pending_reject_m2"] == 729.0
     assert "NO_CANOPY_GREEN_GATE" in out[3]["reject_reasons"]
     assert stats["reject_reason_m2"].get(
         "NO_CANOPY_GREEN_GATE") == 729.0

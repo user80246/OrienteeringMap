@@ -368,6 +368,8 @@ for _pal_d in PALETTES.values():
     # （待核查），不作身份断言；OMAP 端故意不入 AREA_CODES、
     # 走未决通道（见 omap_export 注记）。
     _pal_d.setdefault("garden_unconfirmed", "#CFE8F7")
+    # 速度推断 405 provisional：浅蓝待勘呈现，不画已确认白
+    _pal_d.setdefault("forest_provisional", "#CFE8F7")
 
 
 # ---------------- 基础工具 ----------------
@@ -8131,6 +8133,31 @@ def _parking_defence(areas, canopy_draw, parking_polys):
 # 目录本身是随包资产（他处出图无文件命中属正常，
 # 目录不存在＝包不完整），故登记后入交付门 FAIL。
 _MISSING_SIDECAR_DIRS = []
+
+
+_EXPECTED_SIDECAR_DIRS = [
+    "bank-rulings", "building-verdicts", "builtfix-rulings",
+    "detailaudit-holes", "detailaudit-seams", "face-verdicts",
+    "identity-renames", "line-suppressions", "lot-bays",
+    "lot-steps", "osm-area-suppressions", "paved-supplements",
+    "pending-open", "plan-suppressions", "platform-edges",
+    "platform-outlines", "roof-verdicts", "ruling-faces",
+    "shore-bank-candidates", "stairways", "veg-overprint-cuts"]
+
+
+def _sidecar_completeness():
+    """交付门前全量扫描：目录缺失或空目录（文件被剥）均登记。
+    返回缺失/空目录名列表（与加载时登记并集）。"""
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "datasets")
+    bad = []
+    for d in _EXPECTED_SIDECAR_DIRS:
+        path = os.path.join(base, d)
+        if not os.path.isdir(path) or not any(
+                os.path.isfile(os.path.join(path, f))
+                for f in os.listdir(path)):
+            bad.append(d)
+    return sorted(set(bad) | set(_MISSING_SIDECAR_DIRS))
 
 
 def _note_missing_sidecar(_dir):
@@ -26071,10 +26098,13 @@ def main():
                       f"{_relax_st['faces_in']} 面"
                       f"/{_relax_st['area_in_m2']:.0f} m² → "
                       f"落级 {_relax_st['area_graded_m2']:.0f} m²"
-                      f"（405/406/408="
-                      f"{_relax_st['by_grade_m2'].get('405', 0):.0f}/"
+                      f"（406/408="
                       f"{_relax_st['by_grade_m2'].get('406', 0):.0f}/"
                       f"{_relax_st['by_grade_m2'].get('408', 0):.0f}"
+                      f"·405provisional="
+                      f"{_relax_st['by_grade_m2'].get('405_provisional', 0):.0f}"
+                      f"·待勘={_relax_st['by_grade_m2'].get('pending', 0):.0f}"
+                      f"·面积守恒差={_relax_st.get('area_conservation_delta_m2')}"
                       f" m²；露头直判 "
                       f"{_relax_st['faces_graded']} 面、邻面推断 "
                       f"{_relax_st['faces_neighbor']} 面、同类主导 "
@@ -26372,7 +26402,7 @@ def main():
             fusion=_fusion_proxy,
             evidence=locals().get("_evidence") or {})
         _gate_metrics["exclusive_partition"] = _pb_st
-        _gate_metrics["missing_sidecar_dirs"] = list(_MISSING_SIDECAR_DIRS)
+        _gate_metrics["missing_sidecar_dirs"] = _sidecar_completeness()
         try:
             import ortho_identity as _oi_gate
             _gate_metrics["ortho_identity"] = dict(
@@ -26448,7 +26478,29 @@ def main():
     except Exception as _gie:
         import traceback as _tb_gie
         _tb_gie.print_exc()
-        print(f"  综合：⚠ 地面身份默认/白面审计跳过（{_gie}）")
+        print(f"  综合：⚠ 地面身份默认/白面审计异常（{_gie}）"
+              "——交付门合成 FAIL，不无判定放行")
+        _fail_msg = (f"terminal ground-identity/gate stage raised "
+                     f"{type(_gie).__name__}: {_gie}")
+        _delivery_gate = {
+            "pass": False, "status": "FAIL",
+            "failures": [_fail_msg], "warnings": [],
+            "note_warn_en": None,
+            "note_en": ("Delivery gate: FAIL (" + _fail_msg
+                        + ") - working map, not for competition."),
+            "metrics": {"terminal_exception": _fail_msg}}
+        _gate_note = _delivery_gate["note_en"]
+        _alignment_note = ("provisional_405 account unavailable: "
+                           "terminal stage failed, gate FAIL")
+    if _delivery_gate is None:
+        _delivery_gate = {
+            "pass": False, "status": "FAIL",
+            "failures": ["delivery gate not computed (unknown != pass)"],
+            "warnings": [], "note_warn_en": None,
+            "note_en": ("Delivery gate: FAIL (gate not computed) "
+                        "- working map, not for competition."),
+            "metrics": {}}
+        _gate_note = _delivery_gate["note_en"]
     # 页脚未决警告（v6.64，FOOTER-WARNING-DESIGN.md）：一次计算、
     # 两处共用——final_finish 之后（areas/canopy 已终态）、
     # draw_map 之前汇总未决 kind，传给 draw_map（页脚）与
@@ -26596,15 +26648,42 @@ def main():
                         f"{_rr2.get('mouth_closed_n')}"
                       + "（与 run.json 同账）")
             _gate_final = _gi_gate2.delivery_gate(_gm2)
-            if _gate_final["pass"] != _delivery_gate["pass"]:
-                print("  交付门：⚠ 融合真账并入后判定翻转→"
-                      + ("PASS" if _gate_final["pass"]
-                         else "FAIL（" + "；".join(
-                             _gate_final["failures"]) + "）"))
-            _delivery_gate = _gate_final
+            if _gate_final["pass"] and not _delivery_gate["pass"]:
+                # 绘后重判不得把 FAIL 翻回 PASS（fail-open 修复）
+                print("  交付门：绘后重判为 PASS 但预绘/终局已 FAIL，"
+                      "保留 FAIL（不翻回）")
+                _delivery_gate = dict(_delivery_gate)
+                _delivery_gate["failures"] = list(
+                    _delivery_gate.get("failures") or []) + [
+                    "post-draw rejudge PASS suppressed: "
+                    "pre-draw FAIL retained"]
+                _delivery_gate["note_en"] = (
+                    "Delivery gate: FAIL ("
+                    + "; ".join(_delivery_gate["failures"])
+                    + ") - working map, not for competition.")
+            else:
+                if _gate_final["pass"] != _delivery_gate["pass"]:
+                    print("  交付门：⚠ 融合真账并入后判定翻转→FAIL（"
+                          + "；".join(_gate_final["failures"]) + "）")
+                _delivery_gate = _gate_final
             _gate_note = _delivery_gate["note_en"] or _delivery_gate.get("note_warn_en")
     except Exception as _gate2e:
-        print(f"  交付门：⚠ 终局判定跳过（{_gate2e}）")
+        print(f"  交付门：⚠ 终局判定异常（{_gate2e}）——合成/保留 FAIL")
+        _msg2 = (f"post-draw gate stage raised "
+                 f"{type(_gate2e).__name__}: {_gate2e}")
+        if _delivery_gate is None or _delivery_gate.get("pass"):
+            _delivery_gate = {
+                "pass": False, "status": "FAIL",
+                "failures": [_msg2], "warnings": [],
+                "note_warn_en": None,
+                "note_en": ("Delivery gate: FAIL (" + _msg2
+                            + ") - working map, not for competition."),
+                "metrics": (_delivery_gate or {}).get("metrics") or {}}
+        else:
+            _delivery_gate = dict(_delivery_gate)
+            _delivery_gate["failures"] = list(
+                _delivery_gate.get("failures") or []) + [_msg2]
+        _gate_note = _delivery_gate["note_en"]
     # ORIMAP_R12_NOLOTDETAIL（第十二轮诊断开关）：关停
     # 停车场细节层（岛面＋排线/带行）单独渲一张，用于
     # item 25 暗格增量的固定几何关层差分归因；生产默认

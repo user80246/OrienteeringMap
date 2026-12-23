@@ -26,8 +26,10 @@ EXPECTED_DIRS = [
 def main():
     base = os.path.join(os.path.dirname(__file__), "..", "datasets")
     missing = [d for d in EXPECTED_DIRS
-               if not os.path.isdir(os.path.join(base, d))]
-    assert not missing, f"sidecar dirs missing from package: {missing}"
+               if not os.path.isdir(os.path.join(base, d))
+               or not any(os.path.isfile(os.path.join(base, d, f))
+                          for f in os.listdir(os.path.join(base, d)))]
+    assert not missing, f"sidecar dirs missing/empty in package: {missing}"
 
     # QE 裁定面文件在场且含 U01 带与餐厅门前 520 集
     import json
