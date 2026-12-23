@@ -3692,7 +3692,33 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
         out.append((k, p))          # 占位，第二遍替换/展开
 
     # ---- 文献引擎统一判级（AOA 自参照需全帧 cell）----
-    results, lit_stats = _lit.grade_cells(all_cells)
+    # AOA 参照域扩全帧冠层块（桌面证据挖潜 2026-12-22）
+    _ref_cells = []
+    try:
+        if frame_poly is not None:
+            from shapely.geometry import box as _box
+            _fen = grid.poly_to_en(frame_poly)
+            _minx, _miny, _maxx, _maxy = _fen.bounds
+            _x = _minx
+            while _x < _maxx:
+                _y = _miny
+                while _y < _maxy:
+                    _tile = _box(_x, _y, _x + 27.0, _y + 27.0)
+                    _tile = _tile.intersection(_fen)
+                    if not _tile.is_empty and _tile.area >= 200.0:
+                        _c = _lit.aggregate_cell(
+                            grid, _tile,
+                            f"ref{len(_ref_cells)}", _tile.area)
+                        if _c is not None and \
+                                _c["canopy_occupancy"] >= 0.2:
+                            _ref_cells.append(_c)
+                    _y += 27.0
+                _x += 27.0
+    except Exception:
+        _ref_cells = []
+    results, lit_stats = _lit.grade_cells(
+        all_cells, reference_cells=_ref_cells or None)
+    lit_stats["reference_frame_cells"] = len(_ref_cells)
     stats["literature_gate"] = lit_stats
     result_by_id = {c["id"]: r for c, r in zip(all_cells, results)}
 

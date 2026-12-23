@@ -28,7 +28,10 @@ AOA factor 1.6）接进生成器的未知面判级门
    单独记账，层级 candidate 不是 verified。407/409 须等
    真能见度证据（实勘/独立观测）才产生。
 4. AOA/校准参照 = 本帧露头块（point_density>=3 且
-   occlusion<=0.75）自参照域样本（identity-frames v4 先例：
+   occlusion<=0.75）自参照域样本；2026-12-22 参照域扩到
+   全帧冠层块（调用方传 reference_cells），不只未知面
+   自身——未知面子集作参照会把本帧正常林地特征判超域
+   （处理中丢失）。identity-frames v4 先例：
    predicted=observed=raw speed，只作适用域参照、不是
    训练标签；成图不作输入）。AOA 外/reject 块退浅蓝
    待勘（2026-12-21 Finch 意见、Lijian「着你的意见」）：
@@ -232,7 +235,7 @@ def _speed_band_symbol(speed, visibility="poor"):
     return "405"
 
 
-def grade_cells(cells):
+def grade_cells(cells, reference_cells=None):
     """cells（aggregate_cell 产出）-> (results, stats)。
 
     results 与 cells 同序，每项 dict：kind（落图 kind，封顶
@@ -246,7 +249,7 @@ def grade_cells(cells):
     clean = [{k: v for k, v in c.items() if not k.startswith("_")}
              for c in cells]
     payload = {"cells": clean,
-               "calibration_samples": _reference_samples(cells),
+               "calibration_samples": _reference_samples(reference_cells or cells),
                "config": dict(GATE_CONFIG)}
     res = _merged.run_engine(payload)
     by_id = {r["id"]: r for r in res["cells"]}

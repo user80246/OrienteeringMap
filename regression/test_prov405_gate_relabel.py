@@ -29,11 +29,11 @@ def test():
     a, st = gi.relabel_provisional405_for_gate(areas, [])
     assert a[0][0] == "forest" and st["faces"] == 0, (a, st)
 
-    # CHM 密闭冠层佐证保留 405，不改标（v6.69 L9 口径一致）
+    # CHM 不豁免（2026-12-22 裁定）：改标进文献门判级
     areas = [("forest", box(0, 0, 100, 100))]
     a, st = gi.relabel_provisional405_for_gate(
         areas, [], chm_polys=[box(0, 0, 100, 60)])
-    assert a[0][0] == "forest" and st["chm_kept_faces"] == 1, (a, st)
+    assert a[0][0] == "forest_unknown" and st["chm_kept_faces"] == 1 and st["faces"] == 1, (a, st)
 
     # canopy 候选不改标（文献门只消费 areas），门后照旧转待勘
     canopy = [("forest", box(0, 0, 100, 100))]
