@@ -143,6 +143,30 @@ class OrthoImagery:
                 stored_meta = None
                 mosaic_exists = False
 
+        # 旧镶嵌完整性守卫（2026-12-20）：分瓦片不齐时
+        # 旧镶嵌可能是残缺拼接（QE 实测 27/483 瓦片拼的
+        # 镶嵌 94% 纯黑，却被「照旧命中」永久接受，Esri
+        # 夏季草坪补证静默失效——处理中丢失）。黑占比
+        # >50% 的旧镶嵌不命中，落到下方下载缺失瓦片重
+        # 建；下载全失败时按既有口径大声失败，不静默用
+        # 残图冒充影像证据。
+        _mosaic_black_frac = None
+        if mosaic_exists and not _tiles_complete():
+            try:
+                _chk = Image.open(png).convert("RGB")
+                _chk.load()
+                _arr = np.asarray(_chk)
+                _mosaic_black_frac = float(
+                    (_arr.sum(axis=2) == 0).mean())
+            except Exception:
+                _mosaic_black_frac = None
+            if _mosaic_black_frac is not None \
+                    and _mosaic_black_frac > 0.5:
+                self.log(
+                    f"  影像：⚠ 旧镶嵌 {key} 黑占比 "
+                    f"{_mosaic_black_frac:.0%}（残缺拼接），"
+                    f"不命中——下载缺失瓦片重建")
+                mosaic_exists = False
         # 旧镶嵌：分瓦片缓存不齐 → 登记镶嵌本身后照旧命中
         if mosaic_exists and not _tiles_complete():
             try:
@@ -261,6 +285,96 @@ class OrthoImagery:
         if m.sum() < 20:
             return None
         return float(mask_full[ya:yb, xa:xb][m].mean())
+
+    def path_transect(self, coords):
+        """步道正射横断面（v6.68 patch1/2 修订，Lijian
+        2026-12-17/18：未标宽度用映射估算、林地未知步道
+        按露出来的部分确认）。沿线每 ~4 m 取样，垂直剖面
+        ±3 m：中心非植被＝露段；露段中心铺装掩膜→paved、
+        土色/裸地→unpaved；宽度＝中心连续非植被带宽。
+        返回 dict 或 None（影像不可用/样本太少）。阴影与
+        冠下样本不计露段，不以遮挡冒充证据。"""
+        if not self.ok or not coords or len(coords) < 2:
+            return None
+        try:
+            from shapely.geometry import LineString
+            line = LineString(coords)
+            if line.length < 6.0:
+                return None
+            self._classify()
+            im = np.asarray(self.img).astype(np.int16)
+            R, G, B = im[:, :, 0], im[:, :, 1], im[:, :, 2]
+            bright = (R + G + B) / 3.0
+            soil = (R > G) & (G > B) & ((R - B) > 30) \
+                & (bright > 60) & (bright < 185)
+            bare = soil | ((bright > 70) & ~self._veg)
+            H, W = bright.shape
+            # 局部像素/米（帧心附近线性近似足够横断面）
+            la0, lo0 = self.proj.inverse(0.0, 0.0)
+            la1, lo1 = self.proj.inverse(100.0, 0.0)
+            px0 = _px_of(la0, lo0, self.meta)
+            px1 = _px_of(la1, lo1, self.meta)
+            ppm = max(0.5, abs(px1[0] - px0[0]) / 100.0)
+            n = max(3, min(60, int(line.length // 4.0)))
+            widths, exposed, paved_c, soil_c = [], 0, 0, 0
+            for i in range(n):
+                d = (i + 0.5) * line.length / n
+                p = line.interpolate(d)
+                p2 = line.interpolate(min(line.length, d + 2.0))
+                dx, dy = p2.x - p.x, p2.y - p.y
+                L = (dx * dx + dy * dy) ** 0.5 or 1.0
+                nx, ny = -dy / L, dx / L
+                prof = []
+                for off in np.arange(-3.0, 3.01, 0.25):
+                    x, y = p.x + nx * off, p.y + ny * off
+                    la, lo = self.proj.inverse(float(x), float(y))
+                    cx, cy = _px_of(la, lo, self.meta)
+                    ix, iy = int(round(cx)), int(round(cy))
+                    if not (0 <= ix < W and 0 <= iy < H):
+                        prof.append(None)
+                        continue
+                    prof.append((bool(self._veg[iy, ix]),
+                                 bool(self._paved[iy, ix]),
+                                 bool(soil[iy, ix]),
+                                 bool(bare[iy, ix]),
+                                 float(bright[iy, ix])))
+                c = prof[len(prof) // 2]
+                if c is None or c[0] or c[4] < 45:
+                    continue  # 冠下/阴影：不露，不作证据
+                exposed += 1
+                if c[1]:
+                    paved_c += 1
+                elif c[2]:
+                    soil_c += 1
+                # 中心连续非植被带宽
+                mid = len(prof) // 2
+                lo_i = mid
+                while lo_i > 0 and prof[lo_i - 1] \
+                        and not prof[lo_i - 1][0]:
+                    lo_i -= 1
+                hi_i = mid
+                while hi_i < len(prof) - 1 and prof[hi_i + 1] \
+                        and not prof[hi_i + 1][0]:
+                    hi_i += 1
+                widths.append((hi_i - lo_i + 1) * 0.25)
+            if exposed < 2:
+                return {"exposed_frac": exposed / n,
+                        "width_m": None, "surface": None,
+                        "samples": n, "exposed": exposed}
+            surf = None
+            if paved_c >= max(2, 0.6 * exposed):
+                surf = "paved"
+            elif soil_c >= max(2, 0.5 * exposed):
+                surf = "unpaved"
+            return {"exposed_frac": exposed / n,
+                    "width_m": float(np.median(widths))
+                    if widths else None,
+                    "surface": surf, "samples": n,
+                    "exposed": exposed,
+                    "paved_frac": paved_c / exposed,
+                    "soil_frac": soil_c / exposed}
+        except Exception:
+            return None
 
     def paved_fraction(self, poly_xy):
         return self._fraction(poly_xy, "_paved")

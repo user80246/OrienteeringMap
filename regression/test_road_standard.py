@@ -92,9 +92,9 @@ plans = [
 ]
 c = rs.census_plans(plans)
 check("census tier lengths",
-      c["tier_len"][("501", "heavy")] == 100
-      and c["tier_len"][("501", "light")] == 50
-      and c["tier_len"][("505", "light")] == 60)
+      c["tier_len"]["501|heavy"] == 100
+      and c["tier_len"]["501|light"] == 50
+      and c["tier_len"]["505|light"] == 60)
 check("census NC-3 paved505 separate from context",
       c["paved505_n"] == 1 and c["paved505_m"] == 30
       and c["context505_n"] == 1
@@ -108,7 +108,7 @@ check("declaration zero-deviation still announced",
       "0 段" in rs.declaration_lines(
           rs.census_plans([]))[1])
 
-# ---- 分类器字段：铺装 footway 仍 505（不翻）＋账字段 ----
+# ---- 分类器字段：铺装 footway 改判 501（NC-3 已取消，v6.68 patch1；v6.70 更新本断言）＋账字段 ----
 import generalisation as gen
 recs = gen.build_road_records([
     {"highway": "footway", "surface": "asphalt"},
@@ -116,8 +116,8 @@ recs = gen.build_road_records([
     {"highway": "footway", "surface": "dirt"},
     {"highway": "primary", "surface": "asphalt"},
 ], style="sprint")
-check("NC-3 not flipped: paved footway still 505",
-      recs[0]["symbol"] == "505"
+check("NC-3 cancelled: paved footway is 501 (v6.68 patch1)",
+      recs[0]["symbol"] == "501"
       and recs[0]["surface_class"] == "paved")
 check("context prior flagged, dirt not",
       recs[1]["context_paved_prior"] is True
@@ -133,9 +133,10 @@ check("plan carries surface/context fields",
       and plans2[1]["context_paved_prior"] is True
       and plans2[3]["hw"] == "primary")
 c2 = rs.census_plans(plans2)
-check("census over real plans",
-      c2["paved505_m"] == 30 and c2["context505_m"] == 20
-      and c2["tier_len"][("501", "heavy")] == 100)
+check("census over real plans (NC-3 cancelled: no paved505)",
+      c2["paved505_m"] == 0 and c2["context505_m"] == 0
+      and c2["tier_len"]["501|heavy"] == 100
+      and c2["tier_len"]["501|light"] == 50)
 
 # ---- omap 出口：501.3 分流＋档位足迹＋notes ----
 import orienteering_map as om

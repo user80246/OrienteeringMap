@@ -1,0 +1,361 @@
+{
+ "baseline_id": "qe-hrdem-baseline-v1",
+ "created_utc": "2026-11-30T03:56:55.667089+00:00",
+ "status": "locked-ready",
+ "frame": {
+  "lat": 49.24211,
+  "lon": -123.1124,
+  "extent_w": 1100.0,
+  "extent_h": 860.0,
+  "decl_deg": 15.341405523385944
+ },
+ "selection_rule": "bbox 完整覆盖图框 ∧ 同时带 dtm+dsm 资产；按 datetime 降序、同值 id 升序取第一景",
+ "candidates": [
+  {
+   "id": "2_3-mosaic-1m",
+   "datetime": "2023-08-13T12:00:00Z",
+   "created": "2024-02-06T19:38:07Z",
+   "updated": "2026-11-26T12:50:51Z",
+   "bbox": [
+    -123.539605,
+    45.326489,
+    -114.831135,
+    51.143568
+   ],
+   "covers_frame": true,
+   "has_dtm": true,
+   "has_dsm": true
+  }
+ ],
+ "source": {
+  "collection": "hrdem-mosaic-1m",
+  "stac_api": "https://datacube.services.geo.ca/stac/api/collections/hrdem-mosaic-1m/items",
+  "item_id": "2_3-mosaic-1m",
+  "item_datetime": "2023-08-13T12:00:00Z",
+  "item_created": "2024-02-06T19:38:07Z",
+  "item_updated": "2026-11-26T12:50:51Z",
+  "item_bbox": [
+   -123.539605,
+   45.326489,
+   -114.831135,
+   51.143568
+  ],
+  "item_props": {
+   "created": "2024-02-06T19:38:07Z",
+   "updated": "2026-11-26T12:50:51Z",
+   "datetime": "2023-08-13T12:00:00Z",
+   "proj:code": "EPSG:3979",
+   "proj:epsg": 3979,
+   "collection": "hrdem-mosaic-1m",
+   "proj:shape": [
+    500000,
+    500000
+   ],
+   "proj:geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -1500000.0,
+       0.0
+      ],
+      [
+       -1500000.0,
+       500000.0
+      ],
+      [
+       -2000000.0,
+       500000.0
+      ],
+      [
+       -2000000.0,
+       0.0
+      ],
+      [
+       -1500000.0,
+       0.0
+      ]
+     ]
+    ]
+   },
+   "proj:transform": [
+    1.0,
+    0.0,
+    -2000000.0,
+    0.0,
+    -1.0,
+    500000.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ },
+ "assets": {
+  "dtm": {
+   "href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-1m/2_3-mosaic-1m-dtm.tif",
+   "etag": "\"6af5ce3ffc6d44efff8a6c179cca19b3-487\"",
+   "last_modified": "Tue, 27 Jan 2026 14:55:18 GMT",
+   "content_length": 130541079459,
+   "source_crs": "EPSG:3979",
+   "source_dtype": "float32",
+   "source_nodata": -32767.0,
+   "source_shape": [
+    500000,
+    500000
+   ],
+   "source_transform": [
+    1.0,
+    0.0,
+    -2000000.0,
+    0.0,
+    -1.0,
+    500000.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "clip_file": "dtm.tif",
+   "clip_bytes": 26317981,
+   "clip_sha256": "22018b8ffbdb06cade9981edf09082319f33192582532b0b4d8a5843cdd6ab3a",
+   "clip_shape": [
+    2902,
+    2797
+   ],
+   "clip_transform": [
+    1.0,
+    0.0,
+    -1980601.0,
+    0.0,
+    -1.0,
+    473005.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "clip_window_in_source_px": [
+    26995,
+    19399,
+    29896,
+    22195
+   ],
+   "resolution_m": 1.0,
+   "vertical_datum": "CGVD2013（NRCan HRDEM 产品规范口径；COG 文件本身未嵌垂直基准元数据，CRS 为 EPSG:3979 二维）"
+  },
+  "dsm": {
+   "href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-1m/2_3-mosaic-1m-dsm.tif",
+   "etag": "\"c54439cc879d959f68a2899b610a9308-497\"",
+   "last_modified": "Tue, 27 Jan 2026 14:55:18 GMT",
+   "content_length": 133335592634,
+   "source_crs": "EPSG:3979",
+   "source_dtype": "float32",
+   "source_nodata": -32767.0,
+   "source_shape": [
+    500000,
+    500000
+   ],
+   "source_transform": [
+    1.0,
+    0.0,
+    -2000000.0,
+    0.0,
+    -1.0,
+    500000.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "clip_file": "dsm.tif",
+   "clip_bytes": 27150272,
+   "clip_sha256": "33b3740e29a537bd796c909a2269873848247932800c988c7eed7d3e3d243058",
+   "clip_shape": [
+    2902,
+    2797
+   ],
+   "clip_transform": [
+    1.0,
+    0.0,
+    -1980601.0,
+    0.0,
+    -1.0,
+    473005.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "clip_window_in_source_px": [
+    26995,
+    19399,
+    29896,
+    22195
+   ],
+   "resolution_m": 1.0,
+   "vertical_datum": "CGVD2013（NRCan HRDEM 产品规范口径；COG 文件本身未嵌垂直基准元数据，CRS 为 EPSG:3979 二维）"
+  }
+ },
+ "consumed_grids": [
+  {
+   "key": "dsm|123x96|32d5f116aee701707fa9",
+   "role": "dsm",
+   "nx": 123,
+   "ny": 96,
+   "xs_sha256": "b863d98676d4f62a90a6a36f4bda3866cd177e7cc151440b6e83b1a352a28fa0",
+   "ys_sha256": "fcf74304afc523bbd444532b3cf550eaf20ba58ad19f6ca80bc9a7de20fa68fe",
+   "grid_sha256": "23135900c71087b7fd487cd99fd8a36dfca0dad84a33f4e5166605ba531a9495",
+   "grid_min": 71.66290283203125,
+   "grid_max": 151.14085388183594
+  },
+  {
+   "key": "dtm|1000x782|e9d28c8fc6e1cec4703f",
+   "role": "dtm",
+   "nx": 1000,
+   "ny": 782,
+   "xs_sha256": "f52529e6fd3be2e47e1043a19ee52cced853966b1ec8f4dc9a8e42e465b9d491",
+   "ys_sha256": "f4d070e14274210cd29a416dfb7953464c77f4ad31f9722df281c54195b216c7",
+   "grid_sha256": "4c71eccffe02d8c8b18c67ef4eb0aa55b235ab8b3562c6217ec71502b583376f",
+   "grid_min": 71.18340301513672,
+   "grid_max": 127.20441436767578
+  },
+  {
+   "key": "dtm|123x96|32d5f116aee701707fa9",
+   "role": "dtm",
+   "nx": 123,
+   "ny": 96,
+   "xs_sha256": "b863d98676d4f62a90a6a36f4bda3866cd177e7cc151440b6e83b1a352a28fa0",
+   "ys_sha256": "fcf74304afc523bbd444532b3cf550eaf20ba58ad19f6ca80bc9a7de20fa68fe",
+   "grid_sha256": "7c976ef1a05eb6c90041ac64dd38c824e4cb88eac01a1945f18a4010fa6a91fa",
+   "grid_min": 71.53710174560547,
+   "grid_max": 127.18692779541016
+  },
+  {
+   "key": "dtm|261x204|48b76d2d5acb5a182ebf",
+   "role": "dtm",
+   "nx": 261,
+   "ny": 204,
+   "xs_sha256": "cd0795c82512c0152d29c237e1574016f0c6dbd75fe297d98baf84e3e80a464a",
+   "ys_sha256": "3b22183638d7fe6d148d2b211cd1dc9491c46a12c36effe3ab1e0edfb7723c6f",
+   "grid_sha256": "5afe4e155bf4f562c5ef150eddb8af57c6d0e3858b80e6f48003917e5a4a325c",
+   "grid_min": 71.22645568847656,
+   "grid_max": 127.19375610351562
+  },
+  {
+   "key": "dtm|276x216|f2be8dbfb34673a444b5",
+   "role": "dtm",
+   "nx": 276,
+   "ny": 216,
+   "xs_sha256": "063472b8469a36288f913674b303f5aa5c8c7c7317cfdf09d37c58c2c1ea464b",
+   "ys_sha256": "d789c41066284ca43fb7f4293b5842ee57606003a1996e2aa90e347c8dd9fe41",
+   "grid_sha256": "a4f1b82a3ce52852027a23ff48454b83e8dfb551d02779caf2bc6686b9c2a536",
+   "grid_min": 71.5194091796875,
+   "grid_max": 127.19720458984375
+  },
+  {
+   "key": "dtm|551x431|80dafe1a0dc899bf4235",
+   "role": "dtm",
+   "nx": 551,
+   "ny": 431,
+   "xs_sha256": "e7d7c0e23555bb80d5653c44473e029dc021e84ed1b33439033286d4abb5bcb3",
+   "ys_sha256": "19d5397c2a37b8107aa2992a4ae678853041196eec4ea3a60bf2d3de677cc7b6",
+   "grid_sha256": "a4cda51b6eddb87254dc7fe1fbfab6df8b9bf88b7daa073913e3b425b685d229",
+   "grid_min": 71.18340301513672,
+   "grid_max": 127.19741821289062
+  }
+ ],
+ "consumed_grids_file": "consumed-grids.npz",
+ "notes": [
+  "源资产为整幅镶嵌 COG（单文件约 130 GB），不全量下载；以 S3 ETag＋Last-Modified＋Content-Length 作源版本指纹，引擎实际消费的裁剪栅格（clip）落盘并记 SHA-256。",
+  "锁定重放时消费栅格逐个按 consumed_grids 的 SHA-256 核验，不符停机（引擎 _hrdem_sample 基线分支）。"
+ ],
+ "record_selection": {
+  "rule": "bbox 完整覆盖图框 ∧ 同时带 dtm+dsm 资产；按 datetime 降序、同值 id 升序取第一景",
+  "frame_bbox_wsen": [
+   -123.1212634395868,
+   49.23704379002935,
+   -123.10353656041319,
+   49.24717620997065
+  ],
+  "candidates": [
+   {
+    "id": "2_3-mosaic-1m",
+    "datetime": "2023-08-13T12:00:00Z",
+    "created": "2024-02-06T19:38:07Z",
+    "updated": "2026-11-26T12:50:51Z",
+    "bbox": [
+     -123.539605,
+     45.326489,
+     -114.831135,
+     51.143568
+    ],
+    "covers_frame": true,
+    "has_dtm": true,
+    "has_dsm": true
+   }
+  ],
+  "chosen": {
+   "id": "2_3-mosaic-1m",
+   "datetime": "2023-08-13T12:00:00Z",
+   "created": "2024-02-06T19:38:07Z",
+   "updated": "2026-11-26T12:50:51Z",
+   "bbox": [
+    -123.539605,
+    45.326489,
+    -114.831135,
+    51.143568
+   ],
+   "covers_frame": true,
+   "has_dtm": true,
+   "has_dsm": true
+  },
+  "chosen_props": {
+   "created": "2024-02-06T19:38:07Z",
+   "updated": "2026-11-26T12:50:51Z",
+   "datetime": "2023-08-13T12:00:00Z",
+   "proj:code": "EPSG:3979",
+   "proj:epsg": 3979,
+   "collection": "hrdem-mosaic-1m",
+   "proj:shape": [
+    500000,
+    500000
+   ],
+   "proj:geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -1500000.0,
+       0.0
+      ],
+      [
+       -1500000.0,
+       500000.0
+      ],
+      [
+       -2000000.0,
+       500000.0
+      ],
+      [
+       -2000000.0,
+       0.0
+      ],
+      [
+       -1500000.0,
+       0.0
+      ]
+     ]
+    ]
+   },
+   "proj:transform": [
+    1.0,
+    0.0,
+    -2000000.0,
+    0.0,
+    -1.0,
+    500000.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ },
+ "locked_utc": "2026-11-30T04:05:10.462903+00:00"
+}

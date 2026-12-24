@@ -67,8 +67,29 @@
 每个对象带 <tags><t k="finch">类别</t></tags> 溯源标签（如
 road:L3、veg:408、contour:index），在 OOM 里可按标签筛选，
 本类别的原分类不因符号回退而丢失。
+
+待勘/未决浅蓝（2026-12-23 评审阻断项修复）：veg_pending、
+forest_provisional、forest_unknown、garden_unconfirmed 四类
+不再「不导」——进 .omap 的**自定义工作符号 X901**（组合符号：
+浅蓝实填＋蓝色虚线边；code 以 X 开头、name 明示 working /
+non-ISSprOM，绝不冒充 405/401/520 等标准符号）。浅蓝填色是
+全图最低颜色优先级（priority 最大、排在全部标准色之下），
+对象也排在对象表最前：已确认基底（草坪/绿级/铺装/橄榄等）
+在 OOM 渲染时压在浅蓝之上，浅蓝不得覆盖正确基底；虚线边
+只作待勘范围定位、不遮基底身份。每对象带 tags 字段
+confirmed_class（恒空——未确认不许写已确认类）/
+candidate_class（forest_provisional=405、garden_unconfirmed
+=520、其余空）/pending_reason（reason code，非空）/
+render_class（PNG 呈现 kind）/export_status
+（exported_working_symbol）及 kind/object_id/source 溯源。
+导出后 audit_pending_omap_export() 回读生成的 .omap XML
+对账：对象数/唯一面积 vs 输入台账（pending_ledger）、字段
+完整性、provisional 不冒充 confirmed、与已确认基底的重叠
+面积（几何互斥切分是上游 exclusive partition 的职责，
+导出层不改几何，但审计必须能发现重叠并报告）。
 """
 
+from version import ENGINE_VERSION  # .omap notes 版本号单一出处
 import copy
 import math
 import xml.etree.ElementTree as ET
@@ -157,12 +178,16 @@ AREA_CODES = {
     # PALETTES 注记：修剪草坪按 401 地面色呈现，不作身份断言）。
     # garden_unconfirmed 故意不入表（phase4 批，2026-12-03）：
     # garden 确认守卫的异常队列 kind——身份未确认，不许以任何
-    # 符号冒充；同走未决通道报警＋侧车登记，PNG 端按待核查色
-    # （veg_pending 同色）呈现。
+    # 标准符号冒充；PNG 端按待核查色（veg_pending 同色）呈现，
+    # .omap 端进自定义工作符号 X901（candidate_class=520、
+    # confirmed_class 空，见 PENDING_KINDS）。
     # forest_unknown 故意不入表：身份＝林地但无密度/通行性
     # 证据，405 是「典型开敞可跑林」的肯定语义、不许充未知
     # （B-11／ISSprOM 405 条文），401 冒充草坪更错——保持
-    # 未决：导出时报警、不进 OMAP 对象集（见 _area_codes）。
+    # 未决分类，.omap 端进工作符号 X901（不冒充任何标准类）。
+    # veg_pending / forest_provisional 同理不入本表：本表只收
+    # 已确认身份→标准符号映射；四类 pending 由 pending 通道
+    # 单独导出 X901，绝不经本表兜底成 401/405。
 }
 # v6.62：容器型用地（大学/学校/医院 campus）无面符号——刻意
 # 不导出，且不进未决报警通道（未决通道只收「符号裁定待定」
@@ -171,18 +196,590 @@ AREA_CODES = {
 # summarize_unresolved 共用同一集合（v6.64 页脚警告）。
 _SKIP_KINDS = {"campus"}
 
+# ---------- 待勘/未决浅蓝工作符号（2026-12-23） ----------
+# 四类 pending/provisional 的 .omap 出口：自定义工作符号
+# X901。code 以 X 开头与全部 ISOM/ISSprOM 数字编号不重叠
+# （三套符号集实查无非数字 code），name 明示 working /
+# non-ISSprOM——编辑器里一眼可辨不是标准符号、不冒充已
+# 确认类。X901.1＝浅蓝填（隐藏子符号）、X901.2＝蓝色虚线
+# 边（隐藏子符号），组合方式同官方 301（combined_symbol
+# parts 引用子符号 id）。
+PENDING_KINDS = ("veg_pending", "forest_provisional",
+                 "forest_unknown", "garden_unconfirmed")
+PENDING_WORKING_CODE = "X901"
+PENDING_EXPORT_STATUS = "exported_working_symbol"
+# PNG 浅蓝 #CFE8F7 的 CMYK 近似（与图面同色，工作色非
+# ISSprOM 色板色）。
+_PENDING_FILL_CMYK = ("0.162", "0.061", "0", "0.031")
+# 每类默认字段。confirmed_class 恒空：pending 的定义就是
+# 未确认，任何上游 meta 都不许把它写成已确认类（防
+# provisional 冒充 confirmed 的结构性守卫，不靠自觉）。
+# candidate_class 只写有明确候选语义者：forest_provisional
+# 候选 405（速度/CHM/OSM 推断不构成确认，Lijian 2026-12-21
+# 裁定）、garden_unconfirmed 候选 520（确认是花园才成立）；
+# veg_pending/forest_unknown 无单一候选、留空，不猜。
+_PENDING_DEFAULTS = {
+    "veg_pending": {
+        "candidate_class": "",
+        "pending_reason": "understorey_runnability_unverified",
+    },
+    "forest_provisional": {
+        "candidate_class": "405",
+        "pending_reason": "provisional_405_not_confirmed",
+    },
+    "forest_unknown": {
+        "candidate_class": "",
+        "pending_reason":
+            "forest_identity_without_runnability_evidence",
+    },
+    "garden_unconfirmed": {
+        "candidate_class": "520",
+        "pending_reason": "garden_identity_unconfirmed",
+    },
+}
+
+
+def _pending_fields(kind, override=None):
+    """一面 pending 的导出字段（tags 落点）。
+
+    override（上游 per-object meta，可选）只许细化
+    pending_reason / render_class；confirmed_class 强制空、
+    forest_provisional 的 candidate_class 强制 405——这两条
+    是防冒充守卫，不接受覆盖。pending_reason 覆盖为空串时
+    回退默认（reason code 非空是审计硬项）。
+    """
+    d = _PENDING_DEFAULTS[kind]
+    ov = override or {}
+    reason = str(ov.get("pending_reason") or "").strip() \
+        or d["pending_reason"]
+    cand = d["candidate_class"]
+    if kind != "forest_provisional" \
+            and ov.get("candidate_class") is not None:
+        cand = str(ov["candidate_class"]).strip()
+    return {
+        "confirmed_class": "",
+        "candidate_class": cand,
+        "pending_reason": reason,
+        "render_class": str(ov.get("render_class") or kind),
+        "export_status": PENDING_EXPORT_STATUS,
+    }
+
+
+def pending_ledger(areas, canopy, frame_poly=None,
+                   pending_meta=None):
+    """pending 输入台账：areas+canopy 中四类 pending 面逐面
+    登记（导出与审计共用同一份，数量/面积对账的输入侧）。
+
+    每条记录：object_id（source:index:kind，与
+    ground_identity.gate_metrics 的 _oid 同格式）、source、
+    source_index、kind、geom（图框裁剪后几何，frame_poly
+    缺省时为原几何）、parts（裁剪后逐 Polygon，导出逐 part
+    成对象）、input_area_m2（裁剪前）、clipped_area_m2、
+    expected_objects（=len(parts)；图框外整面为 0 并记
+    dropped_outside_frame）、五字段（见 _pending_fields）。
+    pending_meta 可选：{object_id 或 (source, index) 或
+    kind: {pending_reason/render_class/candidate_class}}，
+    上游有 per-object reason 时经此细化；缺省用类默认
+    reason code。纯计算，不写盘。
+    """
+    meta = pending_meta or {}
+    records = []
+    for source, faces in (("canopy", canopy), ("areas", areas)):
+        for i, face in enumerate(faces or []):
+            kind, poly = face[0], face[1]
+            if kind not in PENDING_KINDS:
+                continue
+            oid = f"{source}:{i}:{kind}"
+            ov = meta.get(oid) or meta.get((source, i)) \
+                or meta.get(kind) or {}
+            try:
+                in_area = float(poly.area) \
+                    if poly is not None else 0.0
+            except Exception:
+                in_area = 0.0
+            if frame_poly is not None and poly is not None:
+                parts = _clip(poly, frame_poly)
+            else:
+                parts = _parts(poly)
+            # 退化碎片（原生坐标取整后成2点环，QE实测7个）
+            # 不导出：面积<0.5m2的part丢弃并记账，审计回读
+            # 不再因退化几何失败，唯一面积差在容差内。
+            _deg=[q for q in parts if q is None or q.is_empty or q.area<0.5]
+            parts=[q for q in parts if q is not None and not q.is_empty and q.area>=0.5]
+            clipped = _union_geoms(parts)
+            rec = {
+                "object_id": oid, "source": source,
+                "source_index": i, "kind": kind,
+                "geom": clipped, "parts": parts,
+                "input_area_m2": round(in_area, 1),
+                "clipped_area_m2": round(
+                    float(clipped.area) if clipped else 0.0, 1),
+                "expected_objects": len(parts),
+                "dropped_outside_frame": len(parts) == 0,
+                "dropped_degenerate_parts": len(_deg),
+            }
+            rec.update(_pending_fields(kind, ov))
+            records.append(rec)
+    return records
+
+
+def _union_geoms(geoms):
+    """几何并集（唯一面积口径）；空/全无效返回 None。"""
+    gs = [g for g in (geoms or [])
+          if g is not None and not g.is_empty]
+    if not gs:
+        return None
+    try:
+        from shapely.ops import unary_union
+        u = unary_union(gs)
+    except Exception:
+        try:
+            from shapely.ops import unary_union
+            u = unary_union([g.buffer(0) for g in gs])
+        except Exception:
+            return None
+    return None if u is None or u.is_empty else u
+
+
+def _pending_symbol_ids(symbols_el):
+    """工作符号三件套的 id：现有符号 max id 之后顺排
+    （fill, boundary, combined）。id 只在单份文件内有效，
+    不硬编码——符号集换版自动跟随。"""
+    ids = [int(s.get("id")) for s in symbols_el.findall(_q("symbol"))
+           if (s.get("id") or "").lstrip("-").isdigit()]
+    base = (max(ids) + 1) if ids else 0
+    return base, base + 1, base + 2
+
+
+def _inject_pending_symbol(colors_el, symbols_el, ids):
+    """把浅蓝工作色＋X901 三件套注入（副本）颜色表/符号表。
+
+    填色 priority＝现有最大 priority+1（OOM 颜色优先级数值
+    越小越靠上：紫色线路 0 在最上、黄/绿面色在下）——浅蓝
+    排在全部标准色之下，已确认基底渲染时压住浅蓝，浅蓝
+    不得覆盖正确基底。虚线边借用符号集既有「Blue 70%」
+    （无此色时回退任一 Blue 色、再回退浅蓝填色本身），只
+    定位待勘范围。返回 info dict（审计/统计用）。
+    """
+    fill_id, line_id, comb_id = ids
+    prios = [int(c.get("priority"))
+             for c in colors_el.findall(_q("color"))]
+    fill_prio = (max(prios) + 1) if prios else 0
+    c_el = ET.SubElement(colors_el, _q("color"), {
+        "priority": str(fill_prio),
+        "name": "Finch pending pale blue "
+                "(working colour, non-ISSprOM)",
+        "c": _PENDING_FILL_CMYK[0], "m": _PENDING_FILL_CMYK[1],
+        "y": _PENDING_FILL_CMYK[2], "k": _PENDING_FILL_CMYK[3],
+        "opacity": "1"})
+    colors_el.set("count",
+                  str(len(colors_el.findall(_q("color")))))
+    line_prio = fill_prio
+    for c in colors_el.findall(_q("color")):
+        if c.get("name") == "Blue 70%":
+            line_prio = int(c.get("priority"))
+            break
+    else:
+        for c in colors_el.findall(_q("color")):
+            if "Blue" in (c.get("name") or "") \
+                    and int(c.get("priority")) != fill_prio:
+                line_prio = int(c.get("priority"))
+                break
+    fill = ET.SubElement(symbols_el, _q("symbol"), {
+        "type": "4", "id": str(fill_id),
+        "code": PENDING_WORKING_CODE + ".1",
+        "name": "Pending verification fill "
+                "(Finch working symbol, non-ISSprOM)",
+        "is_hidden": "true"})
+    ET.SubElement(fill, _q("area_symbol"), {
+        "inner_color": str(fill_prio), "min_area": "0",
+        "patterns": "0"})
+    line = ET.SubElement(symbols_el, _q("symbol"), {
+        "type": "2", "id": str(line_id),
+        "code": PENDING_WORKING_CODE + ".2",
+        "name": "Pending verification boundary "
+                "(Finch working symbol, non-ISSprOM)",
+        "is_hidden": "true"})
+    ET.SubElement(line, _q("line_symbol"), {
+        "color": str(line_prio), "line_width": "120",
+        "minimum_length": "0", "join_style": "1",
+        "cap_style": "0", "start_offset": "0",
+        "end_offset": "0", "segment_length": "4000",
+        "end_length": "0", "show_at_least_one_symbol": "true",
+        "minimum_mid_symbol_count": "0",
+        "minimum_mid_symbol_count_when_closed": "0",
+        "dash_length": "1200", "break_length": "600",
+        "dashes_in_group": "1", "in_group_break_length": "500",
+        "mid_symbols_per_spot": "1", "mid_symbol_distance": "0"})
+    comb = ET.SubElement(symbols_el, _q("symbol"), {
+        "type": "16", "id": str(comb_id),
+        "code": PENDING_WORKING_CODE,
+        "name": "Pending verification "
+                "(Finch working symbol, non-ISSprOM)"})
+    cs = ET.SubElement(comb, _q("combined_symbol"),
+                       {"parts": "2"})
+    ET.SubElement(cs, _q("part"), {"symbol": str(fill_id)})
+    ET.SubElement(cs, _q("part"), {"symbol": str(line_id)})
+    if symbols_el.get("count") is not None:
+        symbols_el.set(
+            "count",
+            str(len(symbols_el.findall(_q("symbol")))))
+    return {"code": PENDING_WORKING_CODE,
+            "symbol_id": comb_id, "fill_symbol_id": fill_id,
+            "boundary_symbol_id": line_id,
+            "fill_color_priority": fill_prio,
+            "boundary_color_priority": line_prio}
+
+
+def _omap_object_polys(obj_el):
+    """一个 .omap 面对象的 coords → shapely 几何（原生单位
+    1/1000 mm 帧）。子路径以 flags=18 收尾（_encode_coords
+    约定）：首子路径外环、其余孔洞。解析失败返回 None。"""
+    from shapely.geometry import Polygon as _Poly
+    coords_el = obj_el.find(_q("coords"))
+    if coords_el is None or not (coords_el.text or "").strip():
+        return None
+    rings, ring = [], []
+    for tok in coords_el.text.split(";"):
+        p = tok.split()
+        if len(p) < 2:
+            continue
+        ring.append((float(p[0]), float(p[1])))
+        if len(p) >= 3:            # flags：子路径收尾
+            if len(ring) >= 3:
+                rings.append(ring)
+            ring = []
+    if ring and len(ring) >= 3:
+        rings.append(ring)
+    if not rings:
+        return None
+    try:
+        poly = _Poly(rings[0], holes=rings[1:])
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        return None if poly.is_empty else poly
+    except Exception:
+        return None
+
+
+def audit_pending_omap_export(omap_path, ledger=None,
+                              base_geoms=None,
+                              unresolved_summary=None):
+    """浅蓝导出审计：回读生成的 .omap XML 校验（不信导出
+    时的内存状态，文件里有什么就审什么）。
+
+    硬项（failures，ok=False）：工作符号 X901 缺失/冒充
+    标准编号/填色不是最低颜色优先级；pending 对象符号
+    不是 X901；五字段缺失、pending_reason 空、
+    confirmed_class 非空（provisional 冒充 confirmed）、
+    forest_provisional 的 candidate_class 不是 405、
+    export_status 不符；对象数与台账 expected_objects
+    （逐 object_id 及逐 kind）不符；导出唯一面积（XML
+    坐标回算，georef 比例尺/格网因子换算）与台账裁剪
+    唯一面积差超容差 max(2 m², 1.5%)（容差吸收原生坐标
+    量化与管线帧↔UTM 面积比差——Projector ky 近似使
+    温哥华纬度系统差约 +0.7%、高纬更大；漏面/多面由
+    对象数逐 object_id 对账抓，不靠面积容差）。
+    报告项（warnings，不翻 ok）：与 unresolved_summary
+    的面数/面积差（汇总为 exclusive-union 台账口径、与
+    导出唯一面积本可不同，差值明示不隐藏）；与已确认
+    基底的重叠面积 base_overlap_m2（base_geoms＝已确认
+    基底面几何，管线帧；几何互斥切分是上游 exclusive
+    partition 职责，导出层不改几何，但重叠必须被发现
+    并报告，>1 m² 记 warning）。
+    ledger 缺省时只审文件内自洽（符号/字段），数量面积
+    无对账对象、明示 ledger_reconciled=False。
+    返回纯 dict（可 JSON 化，无几何对象）。
+    """
+    failures, warnings = [], []
+    root = ET.parse(str(omap_path)).getroot()
+    symbols = {}
+    for s in root.iter(_q("symbol")):
+        if s.get("id") is not None:
+            symbols[s.get("id")] = s
+    code_of = {sid: (s.get("code") or "")
+               for sid, s in symbols.items()}
+    colors = root.find(_q("colors"))
+    prios = [int(c.get("priority"))
+             for c in colors.findall(_q("color"))] \
+        if colors is not None else []
+    geo_el = root.find(_q("georeferencing"))
+    scale = float(geo_el.get("scale")) if geo_el is not None \
+        and geo_el.get("scale") else 4000.0
+    gsf = float(geo_el.get("grid_scale_factor") or 1.0) \
+        if geo_el is not None else 1.0
+    # 原生单位→地面米：1 原生＝0.001 mm 纸面，纸面 mm 地面
+    # 米数＝grid_factor×scale/1000（_Georef 同式）。
+    m_per_native = gsf * scale / 1_000_000.0
+    area_factor = m_per_native ** 2
+
+    work = [s for s in symbols.values()
+            if (s.get("code") or "") == PENDING_WORKING_CODE]
+    sym_info = None
+    if work:
+        s = work[0]
+        name = s.get("name") or ""
+        if "working" not in name or "non-" not in name:
+            failures.append(
+                f"工作符号 {PENDING_WORKING_CODE} name 未明示 "
+                f"working/non-ISSprOM：{name!r}")
+        fill_prio = None
+        comb = s.find(_q("combined_symbol"))
+        if comb is None:
+            failures.append(
+                f"工作符号 {PENDING_WORKING_CODE} 不是组合符号")
+        else:
+            for part in comb.findall(_q("part")):
+                ps = symbols.get(part.get("symbol"))
+                if ps is None:
+                    failures.append(
+                        "工作符号子符号引用悬空："
+                        f"{part.get('symbol')}")
+                    continue
+                a = ps.find(_q("area_symbol"))
+                if a is not None and a.get("inner_color") \
+                        not in (None, "-1"):
+                    fill_prio = int(a.get("inner_color"))
+        if fill_prio is None:
+            failures.append("工作符号无浅蓝填色子符号")
+        elif prios and fill_prio != max(prios):
+            failures.append(
+                f"浅蓝填色 priority {fill_prio} 不是最低"
+                f"（最大 {max(prios)}）：会覆盖已确认基底")
+        sym_info = {"code": PENDING_WORKING_CODE,
+                    "symbol_id": int(s.get("id")),
+                    "name": name,
+                    "fill_color_priority": fill_prio,
+                    "max_color_priority":
+                        max(prios) if prios else None}
+
+    # 只审 map part 的对象：符号定义内部也有 <object> 元素
+    # （mid-symbol/图案元素），不得混入对象计数。
+    _obj_els = []
+    for _objs_el in root.iter(_q("objects")):
+        _obj_els += _objs_el.findall(_q("object"))
+    if not _obj_els:
+        _obj_els = list(root.iter(_q("object")))
+    objs = []
+    for o in _obj_els:
+        tags = {}
+        t_el = o.find(_q("tags"))
+        if t_el is not None:
+            for t in t_el.findall(_q("t")):
+                tags[t.get("k")] = t.text
+        if code_of.get(o.get("symbol")) \
+                == PENDING_WORKING_CODE \
+                or tags.get("export_status") \
+                == PENDING_EXPORT_STATUS:
+            objs.append((o, tags))
+
+    by_kind, polys_by_kind, count_by_oid = {}, {}, {}
+    for o, tags in objs:
+        kind = tags.get("kind") or ""
+        oid = tags.get("object_id") or ""
+        count_by_oid[oid] = count_by_oid.get(oid, 0) + 1
+        if code_of.get(o.get("symbol")) != PENDING_WORKING_CODE:
+            failures.append(
+                f"pending 对象 {oid or '?'} 符号不是 "
+                f"{PENDING_WORKING_CODE}（实际 "
+                f"{code_of.get(o.get('symbol'))!r}）：冒充"
+                "标准符号")
+        if kind not in PENDING_KINDS:
+            failures.append(
+                f"pending 对象 {oid or '?'} kind 不在四类内："
+                f"{kind!r}")
+        for f in ("confirmed_class", "candidate_class",
+                  "pending_reason", "render_class",
+                  "export_status"):
+            if f not in tags:
+                failures.append(
+                    f"pending 对象 {oid or '?'} 缺字段 {f}")
+        if not (tags.get("pending_reason") or "").strip():
+            failures.append(
+                f"pending 对象 {oid or '?'} pending_reason 空")
+        if (tags.get("confirmed_class") or "").strip():
+            failures.append(
+                f"pending 对象 {oid or '?'} confirmed_class="
+                f"{tags.get('confirmed_class')!r} 非空："
+                "未确认冒充已确认")
+        if kind == "forest_provisional" \
+                and (tags.get("candidate_class") or "") != "405":
+            failures.append(
+                f"forest_provisional 对象 {oid} "
+                f"candidate_class="
+                f"{tags.get('candidate_class')!r}，应为 405")
+        if tags.get("export_status") != PENDING_EXPORT_STATUS:
+            failures.append(
+                f"pending 对象 {oid or '?'} export_status="
+                f"{tags.get('export_status')!r}")
+        if not (tags.get("render_class") or "").strip():
+            failures.append(
+                f"pending 对象 {oid or '?'} render_class 空")
+        poly = _omap_object_polys(o)
+        if poly is None:
+            failures.append(
+                f"pending 对象 {oid or '?'} 几何回读失败")
+        else:
+            polys_by_kind.setdefault(kind, []).append(poly)
+        by_kind.setdefault(kind, {"objects": 0})
+        by_kind[kind]["objects"] += 1
+    total_polys = [p for ps in polys_by_kind.values()
+                   for p in ps]
+    total_u = _union_geoms(total_polys)
+    unique_m2 = round(float(total_u.area) * area_factor, 1) \
+        if total_u else 0.0
+    for kind, rec in by_kind.items():
+        u = _union_geoms(polys_by_kind.get(kind))
+        rec["unique_area_m2"] = round(
+            float(u.area) * area_factor, 1) if u else 0.0
+
+    ledger_info = None
+    if ledger is not None:
+        exp_by_kind, exp_by_oid = {}, {}
+        for rec in ledger:
+            exp_by_kind[rec["kind"]] = \
+                exp_by_kind.get(rec["kind"], 0) \
+                + rec["expected_objects"]
+            exp_by_oid[rec["object_id"]] = \
+                rec["expected_objects"]
+        for oid, exp in sorted(exp_by_oid.items()):
+            got = count_by_oid.get(oid, 0)
+            if got != exp:
+                failures.append(
+                    f"台账对账：{oid} 期望 {exp} 对象，"
+                    f".omap 回读 {got}")
+        for oid in sorted(count_by_oid):
+            if oid not in exp_by_oid:
+                failures.append(
+                    f"台账对账：.omap 有台账外 pending 对象 "
+                    f"{oid} ×{count_by_oid[oid]}")
+        led_by_kind = {}
+        for kind in PENDING_KINDS:
+            recs = [r for r in ledger if r["kind"] == kind]
+            if not recs:
+                continue
+            u = _union_geoms([r["geom"] for r in recs])
+            led_area = round(float(u.area), 1) if u else 0.0
+            got_area = by_kind.get(kind, {}).get(
+                "unique_area_m2", 0.0)
+            tol = max(2.0, 0.015 * led_area)
+            if abs(got_area - led_area) > tol:
+                failures.append(
+                    f"台账对账：{kind} 唯一面积台账 "
+                    f"{led_area} m² vs .omap 回读 "
+                    f"{got_area} m²（容差 {tol:.1f}）")
+            led_by_kind[kind] = {
+                "faces": len(recs),
+                "expected_objects": exp_by_kind.get(kind, 0),
+                "clipped_unique_area_m2": led_area,
+                "exported_unique_area_m2": got_area,
+                "area_delta_m2": round(got_area - led_area, 1)}
+        if any(r["expected_objects"] for r in ledger) \
+                and not work:
+            failures.append(
+                "台账有 pending 面但 .omap 无工作符号 "
+                f"{PENDING_WORKING_CODE}")
+        ledger_info = {"faces": len(ledger),
+                       "by_kind": led_by_kind}
+
+    summary_delta = None
+    if unresolved_summary is not None:
+        summary_delta = {}
+        for kind in PENDING_KINDS:
+            recs = [r for r in (ledger or [])
+                    if r["kind"] == kind]
+            summ = unresolved_summary.get(kind)
+            if not recs and not summ:
+                continue
+            u = _union_geoms([r["geom"] for r in recs])
+            led_area = round(float(u.area), 1) if u else 0.0
+            d = {"ledger_faces": len(recs),
+                 "ledger_unique_area_m2": led_area,
+                 "summary_faces":
+                     int(summ.get("faces", 0)) if summ else None,
+                 "summary_area_m2":
+                     float(summ.get("area_m2", 0.0))
+                     if summ else None}
+            if summ is None and recs:
+                warnings.append(
+                    f"{kind} 已导出工作符号但未决汇总无此"
+                    " kind（汇总缺失/旧口径），侧车与页脚"
+                    "不含此项")
+            elif summ is not None:
+                d["faces_delta"] = d["ledger_faces"] \
+                    - d["summary_faces"]
+                d["area_delta_m2"] = round(
+                    led_area - d["summary_area_m2"], 1)
+                if abs(d["area_delta_m2"]) > max(
+                        5.0, 0.05 * led_area):
+                    warnings.append(
+                        f"{kind} 台账唯一面积 {led_area} m² 与"
+                        f"未决汇总 {d['summary_area_m2']} m² 差"
+                        f" {d['area_delta_m2']} m²（汇总为 "
+                        "exclusive-union 口径，差值明示）")
+            summary_delta[kind] = d
+
+    overlap_m2, overlap_by_kind = None, None
+    if base_geoms is not None and ledger is not None:
+        base_u = _union_geoms(list(base_geoms))
+        pend_u = _union_geoms([r["geom"] for r in ledger])
+        overlap_by_kind = {}
+        if base_u is not None and pend_u is not None:
+            try:
+                overlap_m2 = round(
+                    float(pend_u.intersection(base_u).area), 1)
+            except Exception:
+                overlap_m2 = None
+            for kind in PENDING_KINDS:
+                ku = _union_geoms(
+                    [r["geom"] for r in ledger
+                     if r["kind"] == kind])
+                if ku is None:
+                    continue
+                try:
+                    overlap_by_kind[kind] = round(
+                        float(ku.intersection(base_u).area), 1)
+                except Exception:
+                    overlap_by_kind[kind] = None
+        else:
+            overlap_m2 = 0.0
+        if overlap_m2 and overlap_m2 > 1.0:
+            warnings.append(
+                f"浅蓝与已确认基底重叠 {overlap_m2} m²"
+                "（填色最低优先级不覆盖基底；几何互斥"
+                "切分属上游 exclusive partition，须上游"
+                "消除或实勘裁定）")
+
+    return {
+        "ok": not failures,
+        "failures": failures, "warnings": warnings,
+        "symbol": sym_info,
+        "objects": len(objs),
+        "by_kind": by_kind,
+        "unique_area_m2": unique_m2,
+        "ledger_reconciled": ledger is not None,
+        "ledger": ledger_info,
+        "summary_delta": summary_delta,
+        "base_overlap_m2": overlap_m2,
+        "base_overlap_by_kind": overlap_by_kind,
+    }
+
 
 def summarize_unresolved(areas, canopy, sea_fill, frame_poly=None):
     """未决 kind 汇总（v6.64 页脚警告，FOOTER-WARNING-DESIGN.md）。
 
-    口径（v6.66 验收复核写明）：未决＝AREA_CODES 无符号
-    裁定的 kind，逐面计数至导出时点仍存活的管线面。
+    口径（v6.66 验收复核写明）：未决＝AREA_CODES 无标准
+    符号裁定的 kind，逐面计数至导出时点仍存活的管线面。
     PNG 色板呈现不构成符号裁定——green_ground（#CDFABE
     植被地面呈现）、pitch_grass（401 地面色呈现）、
     garden_unconfirmed（待核查色呈现）均无 AREA_CODES
-    条目、不进 OMAP 对象集，照计未决，页脚「pending
-    verification」与侧车/notes 同数披露，不因图面有色
-    而隐藏，也不把已裁定 kind 计入。green_ground 面数
+    条目，照计未决，页脚「pending verification」与侧车/
+    notes 同数披露，不因图面有色而隐藏，也不把已裁定
+    kind 计入。2026-12-23 起四类 pending（PENDING_KINDS）
+    进 .omap 工作符号 X901，但分类上仍是未决——本表口径
+    不变（页脚/侧车/notes 同数不破），导出状态由侧车
+    export_status 字段与对象 tags 披露，不靠本表消失来
+    「清零」未决。green_ground 面数
     在 v6.66 QE 由 0 增至 662 不是口径变更：正射身份
     层面此前被 NE 小场片裸 zip 截断尾面连带删掉大半，
     zip 守关修复后身份面存活至导出，未决披露随之如实
@@ -195,10 +792,12 @@ def summarize_unresolved(areas, canopy, sea_fill, frame_poly=None):
     notes 同数；旧裁剪前管线面积口径使 UBC 页脚虚高
     12 倍）。遍历的 kind 来源与
     _area_codes 的三处调用点一致：林冠定级面（canopy）、
-    sea_fill 分片的水面、area 面；其中 veg_pending（待勘浅蓝
-    工作图专用类）与 construction（已撤 709、按底层地面落
-    图）两类在 export_omap 里先于 _area_codes 跳过（只注记、
-    不计未决），此处同样跳过。返回 {kind: {"faces": n,
+    sea_fill 分片的水面、area 面；其中 construction（已撤
+    709、按底层地面落图）在 export_omap 里先于 _area_codes
+    跳过（只注记、不计未决），此处同样跳过；veg_pending
+    等四类 pending 计入未决（fix6 exclusive-union 口径），
+    .omap 导出状态另见工作符号 X901 通道。返回
+    {kind: {"faces": n,
     "area_m2": round(a, 1)}}；无未决 kind 时返回 {}。
 
     用途：main() 在 final_finish 之后、draw_map 之前调一次，
@@ -207,6 +806,14 @@ def summarize_unresolved(areas, canopy, sea_fill, frame_poly=None):
     调用时无汇总传入，内部用同一函数现算（回退路径，同一
     函数、同一口径）。本函数为纯汇总，不写盘、不打印。
     """
+    try:  # fix6 exclusive union areas, same builder as gate
+        import ground_identity as _gi6
+        _t,_i=_gi6.unresolved_table(areas,canopy,frame_poly,AREA_CODES,_SKIP_KINDS)
+        # sea_fill water faces: fall through to legacy only if present unmapped
+        if not sea_fill:
+            return _t
+    except Exception as _e6:
+        print(f"警告：未决互斥汇总失败，回退旧口径 {_e6!r}", file=__import__("sys").stderr)
     _out = {}
 
     def _count(kind, geom):
@@ -236,7 +843,10 @@ def summarize_unresolved(areas, canopy, sea_fill, frame_poly=None):
     for _kind, _poly in canopy or []:
         _count(_kind, _poly)
     for _kind, _poly in areas or []:
-        if _kind in ("veg_pending", "construction"):
+        # construction 不计未决（按底层地面落图）；四类
+        # pending 计入未决（与 fix6 口径一致，2026-12-23
+        # 起 .omap 进工作符号 X901、分类仍未决）。
+        if _kind == "construction":
             continue
         if _kind == "water" and sea_fill:
             from shapely.geometry import MultiPolygon as _MP
@@ -574,7 +1184,11 @@ def export_omap(out_path, ctx):
     contour_pack, elev。可选键 unresolved_summary（未决汇总，
     与 PNG 页脚同份）与 grading_anchor_note（v6.66 外国地
     判级提示，与页脚同文）：两者非空时写入 .omap 本体
-    notes 节点，未决警告不再只存在于侧车。
+    notes 节点，未决警告不再只存在于侧车。可选键
+    pending_meta（per-object pending_reason 等细化，见
+    pending_ledger）。四类 pending 进工作符号 X901（见
+    模块头注），导出后回读审计入 stats["_pending_export"]
+    与 stats["_pending_export_audit"]。
     返回 (路径字符串, 统计字典)。统计含每类「管线计数 →
     对象计数」与回退/取舍记名，供验收对照表使用。"""
     proj = ctx["proj"]
@@ -617,7 +1231,9 @@ def export_omap(out_path, ctx):
     # AREA_CODES 无条目的 kind 不再译作 401——逐 kind 累计
     # （面数/管线面积），导出末尾报警入 notes_fb＋统计＋
     # .omap.unresolved.json 侧车，几何不进 OMAP 对象集，
-    # 图面与账面都不冒充任何符号（先例：veg_pending 不导）。
+    # 图面与账面都不冒充任何符号。四类 pending 例外走
+    # 工作符号 X901 通道（2026-12-23，见下），其余未映射
+    # kind（green_ground/pitch_grass 等）维持不导＋报警。
     # v6.64 页脚警告：调用方（main）可在 final_finish 之后、
     # draw_map 之前用 summarize_unresolved() 一次算出未决汇总
     # 经 ctx["unresolved_summary"] 传入；传入时（非 None，含
@@ -679,8 +1295,62 @@ def export_omap(out_path, ctx):
             bump(cat, "objects")
 
     # ===== 绘制顺序与渲染器 zorder 对齐：面 → 线 → 点 =====
-    # 1) 林冠定级面（背景层）
+    # 0) 待勘浅蓝工作符号 X901（2026-12-23）：对象排最前
+    # ＋填色最低颜色优先级（组装时注入），已确认基底在
+    # OOM 渲染时压在浅蓝之上。台账先行登记（pending_ledger
+    # 与审计共用同一份），逐 part 成对象、五字段入 tags。
+    # 几何不切分：与基底重叠由审计报告，上游 exclusive
+    # partition 负责消除。
+    _pending = pending_ledger(ctx["areas"], ctx["canopy"],
+                              frame,
+                              ctx.get("pending_meta"))
+    _pend_ids = _pending_symbol_ids(symbols_src)
+    _pend_objects = 0
+    for _rec in _pending:
+        bump(f"pending:{_rec['kind']}", "pipeline")
+        for _part in _rec["parts"]:
+            _subs = _poly_subpaths(gr, proj, _part)
+            if not _subs:
+                continue
+            objects.append(_obj(
+                _pend_ids[2], 1, subpaths=_subs,
+                tag=f"pending:{_rec['kind']}",
+                extra_tags={
+                    "kind": _rec["kind"],
+                    "object_id": _rec["object_id"],
+                    "source": _rec["source"],
+                    "source_index": _rec["source_index"],
+                    "confirmed_class":
+                        _rec["confirmed_class"],
+                    "candidate_class":
+                        _rec["candidate_class"],
+                    "pending_reason":
+                        _rec["pending_reason"],
+                    "render_class": _rec["render_class"],
+                    "export_status":
+                        _rec["export_status"],
+                    "working_symbol":
+                        PENDING_WORKING_CODE,
+                }))
+            bump(f"pending:{_rec['kind']}", "objects")
+            _pend_objects += 1
+    if _pending:
+        _pk = {}
+        for _rec in _pending:
+            _pk[_rec["kind"]] = _pk.get(_rec["kind"], 0) + 1
+        notes_fb.append(
+            "pending 浅蓝："
+            + "、".join(f"{_k} {_pk[_k]} 面"
+                        for _k in PENDING_KINDS if _k in _pk)
+            + f" → 工作符号 {PENDING_WORKING_CODE}"
+              "（自定义、非 ISSprOM/ISOM，填色最低颜色"
+              "优先级不覆盖基底；confirmed_class 空、"
+              "reason code 入对象 tags）")
+    # 1) 林冠定级面（背景层；pending 已由 0) 导出，跳过
+    # 防重复且不进未映射累计）
     for kind, poly in ctx["canopy"]:
+        if kind in PENDING_KINDS:
+            continue
         cat = f"canopy:{kind}"
         _ccodes = _area_codes(kind, poly)
         if _ccodes is None:
@@ -734,16 +1404,11 @@ def export_omap(out_path, ctx):
                         add_area(f"area:{kind}", f"area:{kind}", rq,
                                  _wcodes)
                 continue
-            if kind == "veg_pending":
-                # 待勘浅蓝（定案判级链移植）：工作图专用
-                # 类，ISSprOM 无对应符号——不导（不许走
-                # AREA_CODES 兜底冒充 401 草坪），注记在册。
-                if "veg_pending" not in _noted:
-                    _noted.add("veg_pending")
-                    notes_fb.append(
-                        "area:veg_pending：待勘浅蓝为工作图"
-                        "专用类，ISSprOM 无对应符号，.omap "
-                        "不导（不兜底成 401）")
+            if kind in PENDING_KINDS:
+                # 待勘浅蓝四类：已由 0) 工作符号 X901 通道
+                # 导出（不走 AREA_CODES 兜底冒充 401/405），
+                # 此处跳过防重复、不进未映射累计；分类仍
+                # 未决，侧车/notes 以 export_status 披露。
                 continue
             if kind == "construction":
                 # 施工面（第十四轮）：709 赛事临时符号退
@@ -1154,10 +1819,34 @@ def export_omap(out_path, ctx):
     # 未决汇总定稿（v6.66 提前到组装前）：传入汇总时以该汇总
     # 为准（与 PNG 页脚同一份），否则用内部 _area_codes 累计；
     # 以下 notes 警告、侧车、统计三处共用这份定稿、数字同源。
+    # 2026-12-23：侧车逐 kind 加 export_status——四类 pending
+    # 已进工作符号 X901（exported_working_symbol），其余未决
+    # 仍未导出（not_exported_no_symbol_ruling）；faces/area_m2
+    # 口径不变，页脚-侧车同数不破。无汇总传入时内部累计不含
+    # pending（已走 X901 通道），侧车 pending 项由台账补齐
+    # （面数=台账面数、面积=裁剪唯一面积）。
     if _summary_in is not None:
         _unresolved = {k: [int(v.get("faces", 0)),
                            float(v.get("area_m2", 0.0))]
                        for k, v in _summary_in.items()}
+    _sidecar = {}
+    for _k, (_n, _a) in _unresolved.items():
+        _sidecar[_k] = {
+            "faces": int(_n), "area_m2": round(float(_a), 1),
+            "export_status": PENDING_EXPORT_STATUS
+            if _k in PENDING_KINDS
+            else "not_exported_no_symbol_ruling"}
+    if _summary_in is None:
+        for _k in PENDING_KINDS:
+            _recs = [r for r in _pending if r["kind"] == _k]
+            if not _recs:
+                continue
+            _u = _union_geoms([r["geom"] for r in _recs])
+            _sidecar[_k] = {
+                "faces": len(_recs),
+                "area_m2": round(float(_u.area), 1) if _u
+                else 0.0,
+                "export_status": PENDING_EXPORT_STATUS}
 
     # ===== 组装文件 =====
     root = ET.Element(_q("map"), {"version": "9"})
@@ -1169,20 +1858,37 @@ def export_omap(out_path, ctx):
     # 求和，与侧车逐项相加一致），并注明面积为裁剪前管线
     # 面积口径。外国地判级提示同文进 notes（ctx 传入）。
     _notes_warn = ""
-    if _unresolved:
-        _uf = sum(int(_v[0]) for _v in _unresolved.values())
-        _ua = round(sum(round(float(_v[1]), 1)
-                        for _v in _unresolved.values()), 1)
+    _pend_sentence = (
+        f"Pending kinds exported as Finch working symbol "
+        f"{PENDING_WORKING_CODE} (custom, non-ISSprOM/ISOM; "
+        f"{len(_pending)} faces / {_pend_objects} objects; "
+        f"pale-blue fill at lowest colour priority so the "
+        f"confirmed base paints over it; confirmed_class "
+        f"empty, candidate_class/pending_reason in object "
+        f"tags).") if _pend_objects else ""
+    if _sidecar:
+        _uf = sum(int(_v["faces"]) for _v in _sidecar.values())
+        _ua = round(sum(round(float(_v["area_m2"]), 1)
+                        for _v in _sidecar.values()), 1)
         _udetail = "; ".join(
-            f"{_k} {int(_unresolved[_k][0])} faces / "
-            f"{round(float(_unresolved[_k][1]), 1)} m²"
-            for _k in sorted(_unresolved))
+            f"{_k} {int(_sidecar[_k]['faces'])} faces / "
+            f"{round(float(_sidecar[_k]['area_m2']), 1)} m²"
+            for _k in sorted(_sidecar))
+        _other = [k for k in _sidecar
+                  if k not in PENDING_KINDS]
         _notes_warn += (
             f" | WARNING Unresolved areas: {_uf} faces / "
-            f"{_ua} m² pending verification - not exported "
-            f"(no symbol ruling yet): {_udetail}. Areas are "
-            f"pipeline areas before frame clipping; see "
-            f".omap.unresolved.json sidecar.")
+            f"{_ua} m² pending verification: {_udetail}. "
+            + (_pend_sentence + " " if _pend_sentence else "")
+            + ("Other unresolved kinds not exported "
+               "(no symbol ruling yet). " if _other else "")
+            + "See .omap.unresolved.json sidecar for "
+              "per-kind export_status.")
+    elif _pend_sentence:
+        # 汇总传入为空但确有 pending 导出：notes 本体仍须
+        # 披露（侧车/页脚同数口径下侧车为空，审计会报
+        # summary 缺失 warning）。
+        _notes_warn += f" | WARNING {_pend_sentence}"
     _gnote = ctx.get("grading_anchor_note")
     if _gnote:
         _notes_warn += f" | WARNING {_gnote}"
@@ -1201,17 +1907,26 @@ def export_omap(out_path, ctx):
     _anote = ctx.get("alignment_note")
     if _anote:
         _notes_warn += " | " + str(_anote).replace("\n", " | ")
-    notes.text = (f"{ctx['title']} | Finch 定向地图生成器 .omap "
+    notes.text = (f"{ctx['title']} | Finch 定向地图生成器 {ENGINE_VERSION} .omap "
                   f"导出（单向桥，供 OpenOrienteering Mapper 精修）"
                   f" | 符号集 {SET_LABELS[key]} © OpenOrienteering "
                   f"Mapper 项目（GPLv3，见 omap_data/COPYING-"
-                  f"GPLv3.txt） | 地物带 finch 标签标明来源类别"
+                  f"GPLv3.txt） | Data: © OpenStreetMap contributors "
+                  f"(ODbL) | 地物带 finch 标签标明来源类别"
                   + _notes_warn)
     root.append(gr.georef_element())
-    root.append(copy.deepcopy(colors_src))
+    _colors_out = copy.deepcopy(colors_src)
+    _symbols_out = _clean_symbols(symbols_src)
+    _pend_sym_info = None
+    if _pend_objects:
+        # 工作符号只在确有 pending 对象时注入：无 pending
+        # 的导出与旧版逐字节同构（颜色/符号表不动）。
+        _pend_sym_info = _inject_pending_symbol(
+            _colors_out, _symbols_out, _pend_ids)
+    root.append(_colors_out)
     barrier = ET.SubElement(root, _q("barrier"),
                             {"version": "6", "required": "0.6.0"})
-    barrier.append(_clean_symbols(symbols_src))
+    barrier.append(_symbols_out)
     parts = ET.SubElement(barrier, _q("parts"),
                           {"count": "1", "current": "0"})
     part = ET.SubElement(parts, _q("part"), {"name": "default part"})
@@ -1234,19 +1949,25 @@ def export_omap(out_path, ctx):
     tree = ET.ElementTree(root)
     tree.write(out_path, encoding="UTF-8", xml_declaration=True)
     # 未决汇总已在组装文件前定稿（v6.66，notes 警告与此处
-    # 侧车／注记／统计共用同一份）。
-    if _unresolved:
-        # 未决报警（阶段二乙）：逐 kind 明示面数/面积，入导出
-        # 日志（调用方打印 _fallbacks）＋统计＋侧车清单文件。
-        _unres = {}
-        for _k in sorted(_unresolved):
-            _n, _a = _unresolved[_k]
-            _unres[_k] = {"faces": _n, "area_m2": round(_a, 1)}
-            notes_fb.append(
-                f"area:{_k}：未映射 kind（AREA_CODES 无条目、"
-                f"无符号裁定），{_n} 面／{_a:.1f} m² 未导出"
-                f"——不兜底成 401，待 kind-mapping 裁定"
-                f"（2026-12-03 阶段二乙）")
+    # 侧车／注记／统计共用同一份；2026-12-23 侧车逐 kind
+    # 带 export_status，pending 已导出工作符号、其余未导出）。
+    if _sidecar:
+        _unres = {k: _sidecar[k] for k in sorted(_sidecar)}
+        for _k in sorted(_unres):
+            _n = _unres[_k]["faces"]
+            _a = _unres[_k]["area_m2"]
+            if _k in PENDING_KINDS:
+                notes_fb.append(
+                    f"area:{_k}：未决 {_n} 面／{_a:.1f} m² "
+                    f"已导出工作符号 {PENDING_WORKING_CODE}"
+                    "（非标准符号、confirmed_class 空），"
+                    "分类仍待实勘/裁定")
+            else:
+                notes_fb.append(
+                    f"area:{_k}：未映射 kind（AREA_CODES 无"
+                    f"条目、无符号裁定），{_n} 面／{_a:.1f} "
+                    "m² 未导出——不兜底成 401，待 "
+                    "kind-mapping 裁定（2026-12-03 阶段二乙）")
         stats["_unresolved_kinds"] = _unres
         try:
             import json as _json
@@ -1254,8 +1975,67 @@ def export_omap(out_path, ctx):
                       encoding="utf-8") as _f:
                 _json.dump(_unres, _f, ensure_ascii=False,
                            indent=1)
-        except Exception:
-            pass
+        except Exception as _e6s:
+            print(f"警告：.unresolved.json 写出失败 {_e6s!r}", file=__import__("sys").stderr)
+    if not _sidecar:  # fix6 clear stale sidecar
+        try:
+            import os as _os6
+            _up=str(out_path)+".unresolved.json"
+            if _os6.path.exists(_up): _os6.remove(_up)
+        except Exception as _e6c:
+            print(f"警告：旧 .unresolved.json 清理失败 {_e6c!r}", file=__import__("sys").stderr)
+    # 浅蓝导出回读审计（2026-12-23）：解析刚写出的 .omap
+    # XML 与台账对账（数量/唯一面积/字段/不冒充），并报告
+    # 与已确认基底的重叠面积。基底＝areas+canopy 中有
+    # AREA_CODES 裁定的已确认面＋oob＋buildings（管线帧
+    # 输入几何；forest 为裁冠层前输入面，重叠为上界口径，
+    # 明示于 basis）。审计失败不静默：入 stats、导出日志
+    # ⚠ 行与 stderr，调用方打印 _fallbacks 即可见。
+    _base_geoms = [p for _src in (ctx["canopy"], ctx["areas"])
+                   for _k, p in _src
+                   if _k not in PENDING_KINDS
+                   and AREA_CODES.get(_k) is not None
+                   and p is not None]
+    _base_geoms += [p for p in (ctx.get("oob") or [])
+                    if p is not None]
+    _base_geoms += [p for p in (ctx.get("buildings") or [])
+                    if p is not None]
+    try:
+        _pend_audit = audit_pending_omap_export(
+            out_path, ledger=_pending,
+            base_geoms=_base_geoms,
+            unresolved_summary=_summary_in)
+    except Exception as _pa_e:
+        _pend_audit = {"ok": False,
+                       "failures": [f"审计执行失败 {_pa_e!r}"],
+                       "warnings": [], "objects": 0,
+                       "unique_area_m2": 0.0,
+                       "base_overlap_m2": None}
+    stats["_pending_export_audit"] = _pend_audit
+    stats["_pending_export"] = {
+        "symbol": _pend_sym_info,
+        "faces": len(_pending), "objects": _pend_objects,
+        "unique_area_m2": _pend_audit.get("unique_area_m2"),
+        "base_overlap_m2": _pend_audit.get("base_overlap_m2"),
+        "base_overlap_basis":
+            "pending clipped union ∩ confirmed base input "
+            "faces (AREA_CODES kinds + oob + buildings)",
+        "audit_ok": _pend_audit.get("ok"),
+    }
+    if _pending:
+        notes_fb.append(
+            f"pending 审计：回读 .omap 对象 "
+            f"{_pend_audit.get('objects')} 个、唯一面积 "
+            f"{_pend_audit.get('unique_area_m2')} m²、与已"
+            f"确认基底重叠 "
+            f"{_pend_audit.get('base_overlap_m2')} m²、"
+            f"{'通过' if _pend_audit.get('ok') else '⚠ 失败'}")
+        for _w in _pend_audit.get("warnings") or []:
+            notes_fb.append(f"pending 审计警告：{_w}")
+        for _f in _pend_audit.get("failures") or []:
+            notes_fb.append(f"pending 审计 ⚠ 失败：{_f}")
+            print(f"警告：pending 浅蓝导出审计失败：{_f}",
+                  file=__import__("sys").stderr)
     stats["_total_objects"] = len(objects)
     stats["_symbol_set"] = SET_LABELS[key]
     stats["_georef"] = {"zone": gr.zone, "north": gr.north,

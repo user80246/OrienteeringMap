@@ -77,6 +77,131 @@ CNAME = {-1: "reserved", 0: "open_other", 1: "lawn401", 5: "405",
 CODELIST = [-1, 0, 1, 5, 6, 8, 9, 10]
 KIND_OF = {1: "open", 5: "forest", 6: "veg_slow", 8: "veg_walk",
            9: "veg_pending", 10: "veg_fight"}
+
+# ---- 410 双链守卫（2026-12-23 评审阻断修复）----
+# 病灶：本链逐格码 sL1=band/tot>0.32 直接出 10
+# （410/veg_fight），文献门却封顶 408（410 须正面
+# 证据）——双链标准不一，西坡陡坡 band/tot 被坡面
+# 几何抬高（地面回波稀、带内回波占比虚高）时整片
+# 误判 410（2,896 m² vs 成图 ~4 m²）。守卫：份额
+# 阈值产生的 410 须有 class-3 低植被份额
+# share_c3=band_c3/tot >= 0.10 正面佐证，否则封顶
+# 8（408/veg_walk）并记账 downgraded_410_no_c3。
+# 断崖阶段 E 的 410 是地形证据（坡度>=50°，Lijian
+# 「断崖听我的」），不在本守卫内；后续同化/众数/
+# 靠色只传播已佐证或断崖 410，不新造无佐证 410 源。
+#
+# 0.10 出处（如实）：既有 GATE410_C3_HI
+# （lidar_lowband.py，v1.6 定值），源头
+# lowband-city2022-rerun-2026-11-17 §五：KEW 9 m
+# 格级 lb_share_c3 保守切点（真 405 误报 0.10 时
+# 召回 0.584），标签是 KEW 成图等级——即成图标签
+# 校准的候选门高置信值，不是实地标定值；本守卫
+# 复用它作佐证门，来源不干净、尺度亦不同（9 m
+# 格级 vs 本链 1 m 格/3x5 窗汇集），登记待实勘
+# 样段重标，不得宣称独立验证。取高置信档而非
+# 入选档 0.06 的理由：410 是最重级断言，佐证门
+# 应取既有定值的决定性档，与文献门封顶口径对齐。
+C3_410_MIN_SHARE = 0.10
+# 高度带份额 -> c3 等效份额锚点：镜像
+# lidar_lowband.HB_TO_C3_ANCHORS（2026-12-20 冻结，
+# QE+KEW 双口径重叠地面分位等价）。本模块不 import
+# lidar_lowband（保持判级链独立可跑），回归测试
+# 断言两表逐字相等防漂移。无 c3 数据时按此换算
+# 口径判佐证——注意此时佐证与 sL1 同源（高度带
+# 自证），守卫实际不独立，ledger caliber 明记
+# height_band_c3eq_no_c3_data，不冒充 c3 佐证。
+HB_TO_C3_ANCHORS = ((0.0, 0.0), (0.0394, 0.020),
+                    (0.0494, 0.028), (0.0707, 0.045),
+                    (0.0822, 0.055), (0.1281, 0.100))
+
+
+def hb_share_to_c3eq(share):
+    """高度带 lb_share -> c3 等效份额（分段线性，
+    锚点外按末段斜率外推；标量或 ndarray）。"""
+    xs = [a for a, _ in HB_TO_C3_ANCHORS]
+    ys = [b for _, b in HB_TO_C3_ANCHORS]
+    slope = (ys[-1] - ys[-2]) / (xs[-1] - xs[-2])
+    arr = np.asarray(share, dtype=float)
+    out = np.interp(np.nan_to_num(arr, nan=0.0), xs, ys)
+    out = np.where(arr > xs[-1],
+                   ys[-1] + (arr - xs[-1]) * slope, out)
+    out = np.where(np.isnan(arr), np.nan, out)
+    return float(out) if np.ndim(share) == 0 else out
+
+
+def share_c3eq(band_c3, band_hb, tot):
+    """(share_c3 等效份额数组, caliber)。
+
+    band_c3 可用（厂商 class 3 计数格，与 band 同帧
+    同形）时 share_c3=band_c3/tot，caliber='c3'；
+    无 c3 数据时以高度带份额 band_hb/tot 经锚点换算
+    c3 等效，caliber 明记同源自证。tot<=0 处份额 0
+    （无采样不作佐证）。
+    """
+    tot = np.asarray(tot, dtype=float)
+    if band_c3 is not None:
+        num = np.asarray(band_c3, dtype=float)
+        return (np.where(tot > 0,
+                         num / np.maximum(tot, 1.0), 0.0),
+                "c3")
+    hb = np.where(tot > 0,
+                  np.asarray(band_hb, dtype=float)
+                  / np.maximum(tot, 1.0), 0.0)
+    return hb_share_to_c3eq(hb), \
+        "height_band_c3eq_no_c3_data"
+
+
+def cap_410_without_c3(codes, share_c3eq_arr,
+                       min_share=C3_410_MIN_SHARE):
+    """码数组中无 c3 佐证的 10 封顶 8。
+
+    返回 (新码数组, 降级掩膜)。share 为 NaN/负/缺失
+    一律无佐证（证据缺席不放行最重级）。
+    """
+    codes = np.asarray(codes)
+    share = np.asarray(share_c3eq_arr, dtype=float)
+    downgraded = (codes == 10) & ~(share >= min_share)
+    out = np.where(downgraded, 8, codes)
+    return out.astype(codes.dtype, copy=False), downgraded
+
+
+def guard410_status(caliber):
+    """410 守卫是否真正应用（2026-12-23 五项清单1）。
+
+    caliber='c3'（厂商 class-3 计数）时守卫独立应用；
+    无 c3 时高度带换算与判级份额同源，且 410 触发份额
+    >0.32 换算后约 0.288、远高于佐证门 0.10，守卫实际
+    永不降级——必须显式标注 guard_not_applied，禁止把
+    「跑过守卫代码」冒充「守卫已生效」。守卫目前只作用
+    于本判级链（QE 链，STAGE_LAT0/LON0 写死 QE 帧）；
+    UBC 等未走本链的地点通用性未验证。"""
+    applied = (caliber == "c3")
+    return {
+        "guard_applied": applied,
+        "guard_not_applied": not applied,
+        "guard_not_applied_reason": None if applied else
+            "no_c3_data_height_band_conversion_same_source_"
+            "never_downgrades",
+        "guard_scope": "grading_chain_only_QE_frame; "
+                       "sites not running this chain "
+                       "(e.g. UBC local fallback) are "
+                       "NOT guard-verified",
+    }
+
+
+def code_from_share(share, share_c3eq_arr=None):
+    """低带份额 -> 逐格码 5/6/8/10（0.03/0.15/0.32
+    阶梯），10 经 c3 守卫封顶。返回 (码, 降级掩膜)；
+    share_c3eq_arr=None 时不守卫（仅供对照，生产
+    路径必须传）。"""
+    share = np.asarray(share, dtype=float)
+    code = np.where(share <= 0.03, 5, np.where(
+        share <= 0.15, 6, np.where(
+            share <= 0.32, 8, 10))).astype(np.uint8)
+    if share_c3eq_arr is None:
+        return code, np.zeros(code.shape, bool)
+    return cap_410_without_c3(code, share_c3eq_arr)
 STAGE_LAT0, STAGE_LON0 = 49.2417, -123.1120
 KXB = 111319.9 * math.cos(math.radians(STAGE_LAT0))
 KYB = 111319.9
@@ -240,6 +365,21 @@ def compute(proj, areas, buildings, roads, road_widths, lidar_dir,
     mid = mz["mid"].astype(np.float64)
     tot = mz["tot"].astype(np.float64)
     gnd = mz["gnd"].astype(np.float64)
+    # 410 c3 守卫数据（2026-12-23）：M1 npz 本就带
+    # band_c3（class 3 计数，1230 格同帧），旧链未
+    # 加载。缺键/形不合时 band_c3=None，守卫走高度
+    # 带等效换算并在 ledger 明记 caliber，不静默。
+    band_c3 = None
+    _c3_note = None
+    if "band_c3" in mz.files:
+        _bc3 = mz["band_c3"].astype(np.float64)
+        if _bc3.shape == band.shape:
+            band_c3 = _bc3
+        else:
+            _c3_note = (f"band_c3 形 {_bc3.shape} 与 band "
+                        f"{band.shape} 不合，作无 c3 数据")
+    else:
+        _c3_note = "M1 npz 无 band_c3 键，作无 c3 数据"
     maxh = mz["maxh"].astype(np.float64)
     PPEN = pg["PPEN"].astype(np.float64)
     PEN1 = (pg["PPEN"] > 0).astype(np.float64)
@@ -456,15 +596,24 @@ def compute(proj, areas, buildings, roads, road_widths, lidar_dir,
         s6 = np.where(tot > 0, (band + mid) / np.maximum(tot, 1),
                       0.0)
     suff1 = (band + gnd) >= 4.0
+    # 410 c3 守卫（逐格口径）：sL1>0.32 出 10 须
+    # share_c3>=0.10 佐证，否则封顶 8。林外 s6
+    # （低+中带）出 10 同守卫——同一最重级断言、
+    # 同一佐证标准，不留林外后门。降级掩膜留账，
+    # 有效降级数在窗口重判后合并记（见 guard410_c3）。
+    _share_c3_cell, _c3_caliber = share_c3eq(
+        band_c3, band, tot)
+    _c_in_raw, _down_in = code_from_share(
+        sL1, _share_c3_cell)
     CODE1 = np.zeros((NF, NF), np.uint8)
-    c_in = np.where(~suff1, 9, np.where(
-        sL1 <= 0.03, 5, np.where(sL1 <= 0.15, 6,
-                                 np.where(sL1 <= 0.32, 8, 10))))
+    c_in = np.where(~suff1, 9, _c_in_raw)
     CODE1[W1] = c_in[W1]
     outm = ~W1 & ~LAWN
     c_out = np.where(tot < 10, 9, np.where(
         s6 <= 0.03, 0, np.where(s6 <= 0.15, 6,
                                 np.where(s6 <= 0.32, 8, 10))))
+    c_out, _down_out = cap_410_without_c3(
+        c_out.astype(np.uint8), _share_c3_cell)
     CODE1[outm] = c_out[outm]
     codes5 = [5, 6, 8, 9, 10]
     cnt_arr = np.stack([ndimage.uniform_filter(
@@ -540,8 +689,17 @@ def compute(proj, areas, buildings, roads, road_widths, lidar_dir,
     with np.errstate(invalid="ignore", divide="ignore"):
         SLp = np.where(TPp > 0, BPp / np.maximum(TPp, 1), 0.0)
         COVf = CVp / np.maximum(NCp, 1)
-    GSTRUCT = np.where(SLp <= 0.03, 5, np.where(
-        SLp <= 0.15, 6, np.where(SLp <= 0.32, 8, 10))).astype(np.uint8)
+    # 窗口口径 c3 佐证：与 SLp 同一 3x5 OBJ 汇集窗
+    # （判级单元与佐证单元同尺度）；无 c3 数据时
+    # SLp 经锚点换算 c3 等效（同源自证，账明记）。
+    if band_c3 is not None:
+        _share_c3_pool = np.where(
+            TPp > 0,
+            pooled(band_c3) / np.maximum(TPp, 1), 0.0)
+    else:
+        _share_c3_pool = hb_share_to_c3eq(SLp)
+    GSTRUCT, _down_pool = code_from_share(
+        SLp, _share_c3_pool)
     suff = (PPp >= 100) & (COVf >= 0.60)
     g = np.where(suff, GSTRUCT, 9).astype(np.uint8)
     MAIN = CODE1.copy()
@@ -550,6 +708,54 @@ def compute(proj, areas, buildings, roads, road_widths, lidar_dir,
         cd: int((MAIN[WIN] == cd).sum()) for cd in codes5}
     lg("窗口重判毕，西窗 MAIN",
        {cd: int((MAIN[WIN] == cd).sum()) for cd in codes5})
+    # 410 c3 守卫记账：有效降级 = 真正改变 MAIN 的
+    # 格（W1 内窗口重判 suff 格＋林外 CODE1 格）；
+    # 逐格 CODE1 林内降级会被窗口重判覆盖，单列
+    # 不并入有效数，防双计。1 格 = 1 m²。
+    _down_eff = ((_down_pool & W1 & suff)
+                 | (_down_out & outm & (tot >= 10)))
+    _retained410 = int((MAIN == 10).sum())
+    _gstat = guard410_status(_c3_caliber)
+    _guard_not_applied_mask = (MAIN == 10) \
+        if _gstat["guard_not_applied"] \
+        else np.zeros(MAIN.shape, bool)
+    led["guard410_c3"] = {
+        **_gstat,
+        "guard_not_applied_410_cells_main":
+            int(_guard_not_applied_mask.sum()),
+        "guard_not_applied_410_m2_main":
+            float(_guard_not_applied_mask.sum()),
+        "rule": "share-threshold 410 (sL1/SLp/s6>0.32) "
+                "requires share_c3>=0.10 corroboration, "
+                "else cap 408; cliff stage E exempt "
+                "(terrain evidence)",
+        "caliber": _c3_caliber,
+        "c3_data_note": _c3_note,
+        "min_share_c3": C3_410_MIN_SHARE,
+        "min_share_source": "GATE410_C3_HI v1.6; "
+                            "lowband-city2022-rerun-"
+                            "2026-11-17 KEW 9m cells, "
+                            "finished-map labels "
+                            "(not field-calibrated)",
+        "downgraded_410_no_c3_cells": int(_down_eff.sum()),
+        "downgraded_410_no_c3_m2": float(_down_eff.sum()),
+        "downgraded_window_cells":
+            int((_down_pool & W1 & suff).sum()),
+        "downgraded_outside_forest_cells":
+            int((_down_out & outm & (tot >= 10)).sum()),
+        "downgraded_code1_inside_forest_cells_raw":
+            int((_down_in & W1 & suff1).sum()),
+        "retained_410_cells_main": _retained410,
+    }
+    if _gstat["guard_not_applied"]:
+        lg("410 c3 守卫未应用（guard_not_applied，",
+           _c3_caliber, "）：无 c3 数据、高度带换算同源"
+           "永不降级，MAIN 保留 410", _retained410,
+           "格全部标 guard_not_applied，不得称已守")
+    else:
+        lg("410 c3 守卫（", _c3_caliber, "）：无佐证降级",
+           int(_down_eff.sum()), "格→408，MAIN 保留 410",
+           _retained410, "格")
     # 逐格溯源（engine-landing 第七轮）：记录每格现级的
     # 最后写入阶段，供判级争议逐格归因（不影响判级本
     # 身）。码：1 窗口实测 CODE1/MAIN、2 身份门 D、3 阶
@@ -1178,7 +1384,9 @@ def compute(proj, areas, buildings, roads, road_widths, lidar_dir,
         _idg = None
     return {"faces": faces, "coverage_xy": coverage, "grid": G4,
             "grid_preH": G_preH, "prior": PRIOR, "prov": PROV,
-            "ledger": led, "identity_ground_mask": _idg}
+            "ledger": led, "identity_ground_mask": _idg,
+            "guard410_not_applied_mask":
+                _guard_not_applied_mask}
 
 
 def residual_faces(areas, extra_polys, grid, proj):
@@ -2029,6 +2237,29 @@ def _stage_D(G2, RESERVED, gap24, bed, CLIFF, lg, suff=None):
     _wg_cells = 0
     _wg_comps = 0
     _wg_seen = set()
+    # 补丁3 条目4：已判 406/408/410 小分量不得仅凭颜色被邻居
+    # 多数改判 open_other/lawn401（证据守卫；开关关）。
+    import os as _os_gg
+    _gg_on = _os_gg.environ.get(
+        "ORIMAP_STAGE_D_GREEN_GUARD", "1").strip().lower() \
+        not in ("0", "false", "off", "no")
+    _gg_cells = 0
+    _gg_comps = 0
+    _gg_seen = set()
+    # fix5 QE 绿簇推断（Lijian：有限数据推未知区域）：守卫只保护「成簇」的绿——
+    # 分量周围 (2R+1)² 窗内、分量以外的绿格占比 ≥ 阈值（判断值，格数口径，
+    # ORIMAP_STAGE_D_CLUSTER_MIN 可调）；孤立小分量不再无差别保留，
+    # 按邻接语境多数身份归并（走原靠色路径），逐分量留溯源记录。
+    _gc_R = 3
+    _gc_W2 = float((2 * _gc_R + 1) ** 2)
+    try:
+        _gc_min = float(os.environ.get("ORIMAP_STAGE_D_CLUSTER_MIN", "0.12"))
+    except ValueError:
+        _gc_min = 0.12
+    _gc_kept = {"comps": 0, "cells": 0}
+    _gc_merged = {"comps": 0, "cells": 0}
+    _gc_merged_seen = set()
+    _gc_trace = []
     cidx = {c: k for k, c in enumerate(CODELIST)}
     for it in range(200):
         cid, info = comp_labels(G)
@@ -2041,6 +2272,16 @@ def _stage_D(G2, RESERVED, gap24, bed, CLIFF, lg, suff=None):
         frozen_in = np.bincount(
             cid.ravel(), weights=FROZEN.ravel().astype(float),
             minlength=ncomp + 1)
+        if _gg_on:
+            _isg = np.isin(G, GREEN).astype(np.float32)
+            _dens = ndimage.uniform_filter(
+                _isg, size=2 * _gc_R + 1, mode="constant")
+            _dm = np.bincount(cid.ravel(), weights=_dens.ravel(),
+                              minlength=ncomp + 1) / np.maximum(sizes, 1)
+            _dens_ex = np.maximum(0.0, _dm * _gc_W2 - sizes) / _gc_W2
+            _uu, _fi = np.unique(cid.ravel(), return_index=True)
+            _first = np.zeros(ncomp + 1, np.int64)
+            _first[_uu] = _fi
         srcs, dsts = [], []
         for (Aa, Bb) in ((cid[:, :-1], cid[:, 1:]),
                          (cid[:-1, :], cid[1:, :])):
@@ -2090,11 +2331,41 @@ def _stage_D(G2, RESERVED, gap24, bed, CLIFF, lg, suff=None):
                 if not bool(suff[cid == i].all()):
                     # 台账按分量去重（v6.65：旧法逐轮重计，
                     # 47,824 格膨胀数，真实约 1.5k 格）。
-                    if i not in _wg_seen:
-                        _wg_seen.add(i)
+                    _k = int(np.flatnonzero(
+                        (cid == i).ravel())[0])
+                    if _k not in _wg_seen:
+                        _wg_seen.add(_k)
                         _wg_cells += int(n)
                         _wg_comps += 1
                     continue
+            if _gg_on and int(cls) in (6, 8, 10) \
+                    and tgt in (0, 1):
+                _k = int(_first[i])
+                _d = float(_dens_ex[i])
+                if _d >= _gc_min:
+                    if _k not in _gg_seen:
+                        _gg_seen.add(_k)
+                        _gg_cells += int(n)
+                        _gg_comps += 1
+                        _gc_kept["comps"] += 1
+                        _gc_kept["cells"] += int(n)
+                        if len(_gc_trace) < 300:
+                            _gc_trace.append(
+                                {"first_cell": _k, "class": int(cls),
+                                 "cells": int(n), "cluster_density":
+                                 round(_d, 3), "decision": "kept_clustered"})
+                    continue
+                if _k not in _gc_merged_seen:
+                    _gc_merged_seen.add(_k)
+                    _gc_merged["comps"] += 1
+                    _gc_merged["cells"] += int(n)
+                    if len(_gc_trace) < 300:
+                        _gc_trace.append(
+                            {"first_cell": _k, "class": int(cls),
+                             "cells": int(n), "cluster_density":
+                             round(_d, 3),
+                             "decision": "merged_by_context_majority",
+                             "to": CNAME.get(int(tgt))})
             change[i] = tgt
         if not change:
             break
@@ -2104,5 +2375,14 @@ def _stage_D(G2, RESERVED, gap24, bed, CLIFF, lg, suff=None):
             cells += int(sizes[i])
     lg("阶段D 靠色：", events, "个分量 /", cells, "m²")
     lg("阶段D 靠色白门保留：", _wg_cells, "格 /", _wg_comps, "分量")
+    lg("阶段D 绿级守卫保留（不靠色改判 open/lawn）：",
+       _gg_cells, "格 /", _gg_comps, "分量")
     return G, {"whitegate_kept_cells": int(_wg_cells),
-               "whitegate_kept_comps": int(_wg_comps)}
+               "whitegate_kept_comps": int(_wg_comps),
+               "green_guard_kept_cells": int(_gg_cells),
+               "green_guard_kept_comps": int(_gg_comps),
+               "green_cluster_min_density": _gc_min,
+               "green_cluster_kept": dict(_gc_kept),
+               "green_isolated_merged": dict(_gc_merged),
+               "green_guard_grid_shape": [int(G.shape[0]), int(G.shape[1])],
+               "green_guard_trace": _gc_trace}

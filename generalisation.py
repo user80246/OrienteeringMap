@@ -1367,6 +1367,16 @@ def _surface_class(surf):
     return "unknown"
 
 
+def _paved_footway_501_on():
+    """v6.68 patch1 开关：城市铺装步道改判 501（NC-3 取消）。
+
+    默认开；ORIMAP_PAVED_FOOTWAY_501=0 恢复 r101 口径
+    （步行来源一律 505 线/带）。依据：Lijian 2026-12-17
+    裁定「城市道路都是铺装面」＋ ISSprOM §4.5-505 定义
+    （无平整硬表面）——505 只留确有未铺装证据者。"""
+    return os.environ.get("ORIMAP_PAVED_FOOTWAY_501", "1") != "0"
+
+
 def _classify_one_road(meta, style):
     """单段道路 → 双轴记录（六字段 + 符号 + 预判三元组）。
 
@@ -1542,6 +1552,68 @@ def _classify_one_road(meta, style):
         else:
             if rec["distinctness"] == "indistinct":
                 rec["symbol"] = "507"
+            elif _ped_src and scls == "paved":
+                rec["symbol"] = "501"
+                _notes.append(
+                    f"铺装表面证据 surface={surf} → 501"
+                    "（含林地语境，证据压语境）")
+            elif _ped_src and scls == "unknown" \
+                    and meta.get("ortho_surface") in (
+                        "paved", "unpaved") \
+                    and (meta.get("ortho_exposed_frac") or 0) >= 0.25:
+                # v6.68 修订（Lijian 2026-12-18）：林地/公园
+                # 未知表面步道按正射露出来的部分确认——露段
+                # 铺装→501、土面→505，不再一律城市默认或
+                # 林地默认。遮挡段不作证据（露段占比门）。
+                rec["symbol"] = "501" \
+                    if meta["ortho_surface"] == "paved" else "505"
+                _notes.append(
+                    "正射露段确认表面（v6.68 修订）：露段占比 "
+                    f"{meta.get('ortho_exposed_frac'):.0%}、"
+                    f"露面={meta['ortho_surface']} → "
+                    f"{rec['symbol']}")
+            elif _ped_src and scls == "unknown" \
+                    and meta.get("park_land") \
+                    and not meta.get("campus_ctx") \
+                    and not meta.get("near_building"):
+                # v6.68 修订（Lijian 2026-12-17）：公园步道
+                # 无表面证据按宽度分——≥1.8 m→501、<1.8 m
+                # →505；未标宽度用正射横断面估算，不默认
+                # 2.0 m。无估算（全遮挡）→505＋实勘注记，
+                # 不以默认宽冒充铺装。
+                _w_eff = w_tag if w_tag is not None \
+                    else meta.get("ortho_width_m")
+                if _w_eff is not None and _w_eff >= 1.8:
+                    rec["symbol"] = "501"
+                else:
+                    rec["symbol"] = "505"
+                _notes.append(
+                    "公园步道宽度分流（v6.68 修订）：宽 "
+                    + (f"{_w_eff:.1f} m（"
+                       + ("width 标签" if w_tag is not None
+                          else "正射横断面估算") + "）"
+                       if _w_eff is not None
+                       else "未标且正射无露段估算、待实勘")
+                    + f" → {rec['symbol']}（1.8 m 门）")
+            elif _paved_footway_501_on() and _ped_src \
+                    and not meta.get("woodland_ctx") \
+                    and scls != "unpaved" \
+                    and meta.get("sac_scale") not in _ROUGH_SAC:
+                # v6.68 patch1（NC-3 取消，Lijian 2026-12-17
+                # 「城市道路都是铺装面」）：非林地语境的
+                # footway/path 无未铺装证据者一律 501 铺装
+                # 带，推翻 r101「步行来源不成带」在城市语
+                # 境的适用；505 只留确有未铺装证据
+                # （scls=="unpaved"）与林地语境步道。
+                # trail_visibility 差证据（507）与 sac 险径
+                # 证据在上方/此处保留，不被城市默认吞掉。
+                rec["symbol"] = "501"
+                _notes.append(
+                    "城市铺装步道改判 501（v6.68 patch1，"
+                    "NC-3 取消；表面"
+                    + (f"证据 surface={surf}" if scls == "paved"
+                       else "无标签、城市默认铺装")
+                    + "）")
             elif scls == "paved" \
                     or (hw == "cycleway" and surf == "compacted") \
                     or ((meta.get("near_building")
@@ -1645,7 +1717,7 @@ def _classify_one_road(meta, style):
             # 变窄 → 切簇级联翻掉 q7/q9 探针面）。
             rec["corridor_line"] = True
         if style != "forest" and _ped_src \
-                and rec["symbol"] == "505" \
+                and rec["symbol"] in ("505", "501") \
                 and not rec.get("bridge_tag") \
                 and meta.get("park_land") \
                 and (meta.get("seg_len_m") or 0) >= 200.0:
@@ -1685,13 +1757,33 @@ def _classify_one_road(meta, style):
                     "公园主路逐段判（R-A3 改判）：未铺装证"
                     f"据 surface={surf} → 505；批量升 501"
                     "撤销，宽度无证据记未核")
+            elif _paved_footway_501_on() \
+                    and not meta.get("woodland_ctx") \
+                    and rec["symbol"] == "501":
+                # v6.68 修订：公园主路无表面证据已由上方
+                # 1.8 m 宽度分流定案（宽→501/窄→505），
+                # 此处只记账不翻案；林地维持 R-A3 的 505。
+                rec["symbol"] = "501"
+                rec["render"] = None
+                rec["main_road_outcome"] = \
+                    "501_no_surface_evidence_city_default"
+                _notes.append(
+                    "公园主路逐段判（v6.68 patch1）：无表面"
+                    "证据、非林地 → 501 城市默认铺装；宽度"
+                    "不赋模型值")
             else:
+                rec["symbol"] = "505"
                 rec["main_road_outcome"] = \
                     "505_no_surface_evidence"
                 _notes.append(
                     "公园主路逐段判（R-A3 改判）：无表面证"
                     "据 → 505（不得判铺装面）；批量升 501"
                     "撤销，宽度未核")
+        if rec["symbol"] in ("501", "505") \
+                and rec["width_m"] is None \
+                and meta.get("ortho_width_m"):
+            rec["width_m"] = float(meta["ortho_width_m"])
+            rec["width_src"] = "imagery_estimate"
         if rec["symbol"] in ("501", "505") \
                 and rec["width_m"] is None:
             rec["width_m"] = _PATH_DEFAULT_W.get(hw, 2.0)

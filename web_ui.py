@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-定向越野地图生成器 · 本地网页界面 v6.66
+定向越野地图生成器 · 本地网页界面 v6.70
 布局：左侧 MapLibre 互动地图（选制图范围），右侧参数面板。
 运行：python web_ui.py  然后浏览器打开 http://127.0.0.1:18765
 只监听本机，不对外开放。地图瓦片与数据均为全球服务，本软件全球可用。
@@ -14,6 +14,8 @@ import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from version import ENGINE_VERSION
 
 BASE = Path(__file__).resolve().parent
 PORT = 32917
@@ -87,7 +89,7 @@ PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>定向越野地图生成器</title>
+<title>定向越野地图生成器 __ENGINE_VERSION__</title>
 <link href="/static/maplibre-gl.css" rel="stylesheet">
 <style>
   * { box-sizing: border-box; }
@@ -228,9 +230,9 @@ PAGE = """<!DOCTYPE html>
     <circle cx="78" cy="31.5" r="1.8" fill="#1a1a1a"/>
     <line x1="5" y1="86" x2="78" y2="92" stroke="#7A4E22" stroke-width="4" stroke-linecap="round"/>
   </svg>
-  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">v6.66 新版</span></h1>
-  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 v6.66</p>
-  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>v6.66 守关编码与图面披露</b>：areas/area_meta 配对守关全覆盖（错位具名报警、面不截断）；退化缝/点接触叶瓣普查公告；QE 框外地图页脚明示植被判级锚定 QE 参考数据，.omap 内写入未决区警告；页脚不再裁切。已知限制：P679-B 维持 19/27、外国地判级仍 QE 锚定（Phase 5），见包内 RESIDUALS-v6.66.md。</p>
+  <h1>🧭 定向越野地图生成器 <span style="background:#C2185B;color:#fff;border-radius:999px;padding:2px 12px;font-size:15px;vertical-align:middle;white-space:nowrap">__ENGINE_VERSION__ 新版</span></h1>
+  <p>左侧地图选范围，右侧设参数 — 数据全球覆盖（OpenStreetMap；高程：加拿大 LiDAR / 其余 Copernicus DEM GLO-30） · 版本 __ENGINE_VERSION__</p>
+  <p style="background:#fdf6e3;color:#6b5410;border:1px solid #e5c07b;border-radius:8px;padding:6px 10px;font-size:13px;margin:6px 0 0">🆕 <b>__ENGINE_VERSION__ 混合候选整理版</b>：Claude v6.69 底座＋Finch 机制（放松判级、文献判级门、草坪切分/平滑、判级面让草坪、green_ground 地面证据收紧、道路融合修复、圆滑 A 小圆角、裁定侧车接回、矿坑花园 520 优先）；三守卫齐全（侧车完整性、交付门真判定、无覆盖互斥差分）；生成图页脚标注版本号。已知差距：520 少认约 28k m²、冠下草坪、410 少判、绿过涂约 1.4×、QE 单站迁移未验，见 RELEASE-NOTES-v6.70.md。</p>
 </header>
 <main>
   <div id="mapWrap">
@@ -1393,6 +1395,8 @@ def run_generation(job_id, req):
         JOBS[job_id] = {"state": "error", "error": str(e)}
 
 
+PAGE = PAGE.replace("__ENGINE_VERSION__", ENGINE_VERSION)
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a):
@@ -1535,8 +1539,8 @@ if __name__ == "__main__":
         raise SystemExit(1)
     url = f"http://127.0.0.1:{port}"
     print("=" * 52)
-    print(f"定向地图生成器 v6.66已启动：{url}")
-    print("看到上面这行 v6.66 字样，说明运行的是新版程序。")
+    print(f"定向地图生成器 {ENGINE_VERSION}已启动：{url}")
+    print(f"看到上面这行 {ENGINE_VERSION} 字样，说明运行的是新版程序。")
     if DEP_MISSING:
         print(f"⚠️ 缺少必需组件：{'、'.join(DEP_MISSING)}——生成会被拦截并提示，"
               "请用 start_webui.bat 重启以自动补装。")

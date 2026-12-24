@@ -55,7 +55,7 @@ GND_GATE = 0.15                      # 地面回波门（pts/m²）
 COVER_MIN = 0.80                     # 林分内有点格覆盖率下限
 # 410 候选门（v1.6 定值；c3 口径为主、高度带口径为平行代行）
 GATE410_C3, GATE410_C3_HI = 0.06, 0.10
-GATE410_HB, GATE410_HB_HI = 0.055, 0.113
+GATE410_HB, GATE410_HB_HI = GATE410_C3, GATE410_C3_HI  # share is c3-equivalent after basis conversion
 CAND_CELL = 9.0                      # 候选检出格（m）
 CAND_MIN_CELLS = 2                   # 候选最小连通格数（≈162 m²）
 # 【T-1 登记，2026-11-20】此为检出层工序门（单格
@@ -85,6 +85,101 @@ SEG_ABS_CLUSTER = 4                  # 绝对簇门：少数区成簇 ≥ 此块
                                      # 不受占比门限制——巨型林分里少数
                                      # 区占比天然低（KEW 整帧低区 21%）
 PLURALITY_DECISIVE = 0.60            # 主导区占比 ≥ 此值视为决定性
+
+# lb_share basis conversion (generic, frozen 2026-12-20).
+# Ladder/candidate thresholds were calibrated on class-3 share
+# (band_c3/tot, CoV 2022).  Applying them raw to height-band share
+# (band/tot, no class 3, e.g. LidarBC) is a changed feature
+# definition: numerator and denominator both drift.  Conversion
+# anchors below are quantile-equivalent thresholds measured ONLY
+# on overlap ground where both bases exist (QE+KEW CoV 2022,
+# forest blocks mid>=2/m2, 27 m; 9 m anchors within 0.005):
+# c3 thr 0.020/0.028/0.045/0.055/0.100 <-> hb 0.039/0.049/
+# 0.071/0.082/0.128.  Never fit on a blind site.  Raw hb share
+# is preserved as lb_share_hb_raw for disclosure.
+HB_TO_C3_ANCHORS = ((0.0,0.0),(0.0394,0.020),(0.0494,0.028),
+                    (0.0707,0.045),(0.0822,0.055),(0.1281,0.100))
+
+def hb_share_to_c3eq(share):
+    """Height-band lb_share -> class-3-equivalent share (piecewise
+    linear on frozen QE+KEW quantile anchors; scalar or ndarray)."""
+    xs=[a for a,_ in HB_TO_C3_ANCHORS]; ys=[b for _,b in HB_TO_C3_ANCHORS]
+    if isinstance(share, np.ndarray):
+        out=np.interp(np.nan_to_num(share,nan=0.0), xs, ys)
+        # extrapolate beyond last anchor with last segment slope
+        slope=(ys[-1]-ys[-2])/(xs[-1]-xs[-2])
+        out=np.where(share>xs[-1], ys[-1]+(share-xs[-1])*slope, out)
+        return np.where(np.isnan(share), np.nan, out)
+    if share is None or (isinstance(share,float) and math.isnan(share)):
+        return share
+    if share<=xs[-1]:
+        return float(np.interp(share,xs,ys))
+    slope=(ys[-1]-ys[-2])/(xs[-1]-xs[-2])
+    return ys[-1]+(share-xs[-1])*slope
+
+
+# ---- green_ground 身份地面证据（2026-12-20 收紧）----
+# 病灶：green_ground 身份此前只凭冬照 VEGD（深绿/粗糙植被色）
+# 成面——那是冠层读数，冠下草坪同样读 VEGD；身份一旦成立又
+# 带 406 下限，冠层读数被放大成地面减速（QE 影像恢复后
+# green_ground 27.6k→64.6k m²、406 过涂、绿 IoU 0.314→0.262）。
+# 收紧口径（通用机制，阈值全部复用既有定值、不新造）：
+# VEGD 格须有地面层佐证才认 green_ground 身份——15 m 窗
+# lb_share（c3 口径，高度带口径经 hb_share_to_c3eq 换算）
+# ≥ LADDER_406（既有阶梯「出 405 区」界，与身份 406 下限
+# 同一语义）。地面回波密度 < GND_GATE（既有地面门）处证据
+# 缺席≠证据为负：保留身份并记 unknown，不因遮蔽清掉真灌木。
+# 地面采样充足而份额不足者判冠层读数，不落 green_ground，
+# 地面身份交回下层（草坪/林地判级无 406 下限）。SOIL 是裸土
+# 地面读数，不走本门。无低带格时调用方公告降级、保留旧口径。
+GG_GROUND_WIN_M = 15.0
+
+
+def ground_identity_evidence(grid, EX, EY):
+    """引擎 XY 格坐标 (EX, EY) -> 地面证据掩膜 dict。
+
+    keep: 身份可保留（佐证通过或证据缺席）；sampled: 地面
+    采样充足可裁决；share: c3 等效 lb_share（15 m 窗）。
+    grid 为 None 返回 None（调用方须公告，不得静默）。"""
+    if grid is None:
+        return None
+    from scipy import ndimage as _ndi_gg
+    num = grid.band_c3 if (getattr(grid, "has_c3", False)
+                           and getattr(grid, "band_c3", None)
+                           is not None) else grid.band
+    win = int(GG_GROUND_WIN_M)
+    num_s = _ndi_gg.uniform_filter(
+        np.asarray(num, dtype=np.float32), win, mode="constant")
+    den_s = _ndi_gg.uniform_filter(
+        np.asarray(grid.tot, dtype=np.float32), win,
+        mode="constant")
+    gnd_s = _ndi_gg.uniform_filter(
+        np.asarray(grid.gnd, dtype=np.float32), win,
+        mode="constant")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        share_g = np.where(den_s > 0, num_s / np.maximum(den_s, 1e-9),
+                           np.nan)
+    if not (getattr(grid, "has_c3", False)
+            and getattr(grid, "band_c3", None) is not None):
+        share_g = hb_share_to_c3eq(share_g)
+    # 引擎 XY -> 真北 EN（同 LowBandGrid.to_en 公式，向量化）
+    e = EX * grid._cos + EY * grid._sin
+    n = -EX * grid._sin + EY * grid._cos
+    g = float(grid.g_half)
+    ix = np.floor(e + g).astype(int)
+    iy = np.floor(g - n).astype(int)
+    inside = (ix >= 0) & (ix < share_g.shape[1]) & \
+        (iy >= 0) & (iy < share_g.shape[0])
+    ixc = np.clip(ix, 0, share_g.shape[1] - 1)
+    iyc = np.clip(iy, 0, share_g.shape[0] - 1)
+    share = share_g[iyc, ixc]
+    gnd_d = gnd_s[iyc, ixc]
+    sampled = inside & (gnd_d >= GND_GATE) & np.isfinite(share)
+    keep = (~sampled) | (share >= LADDER_406)
+    return {"keep": keep, "sampled": sampled, "share": share,
+            "win_m": GG_GROUND_WIN_M, "thr": LADDER_406,
+            "gnd_gate": GND_GATE}
+
 
 # kind ↔ 速度档（保留可见性家族：407/409 是 406/408 的高可见变体）
 _RUNG = {"forest": 405, "veg_slow": 406, "under_slow": 406,
@@ -769,6 +864,16 @@ def apply_cliff_foot_floor(records, floor_polys,
                 continue
             if r.get("field_override"):
                 continue
+            # 文献门封顶 408 标记面不得被后续工序升
+            # 410（2026-12-23 双链守卫）。密灌合成
+            # 本身有 S27 c3 密灌＋崖脚双证据，对未
+            # 标记面保留；带 lit_capped_410 标记者
+            # 说明其 410 速度档已被文献门否决自动
+            # 定级，升档须实勘正面证据、不走合成。
+            if _target == 410 and r.get("lit_capped_410"):
+                _st["lit_capped_410_skipped"] = \
+                    _st.get("lit_capped_410_skipped", 0) + 1
+                continue
             poly = r.get("poly")
             if poly is None or poly.is_empty:
                 continue
@@ -861,6 +966,8 @@ def apply_cliff_foot_floor(records, floor_polys,
                 stats["hits"] += _s1["hits"]
                 stats["dense410"] = _s1["converted"] \
                     + _s1["split"]
+                stats["lit_capped_410_skipped"] = \
+                    _s1.get("lit_capped_410_skipped", 0)
     _a2, _s2 = _apply(
         _pool, dom, 408, 406,
         "；崖下带下限（DTM 坡折坡脚位置判 ≥408，r102）")
@@ -917,9 +1024,35 @@ def apply_cliff_foot_floor_all(records, areas, org_meta,
     rec = [{"kind": _k, "poly": _p, "evidence": "",
             "_area_meta": _meta_at(_i)}
            for _i, (_k, _p) in enumerate(areas) if _k in veg]
+    # 文献门封顶几何标记（infer_exposed_grades 存
+    # grid._lit_capped_410_polys）：areas 面与封顶
+    # 几何重叠 >=50% 面面积者打 lit_capped_410，
+    # 密灌合成跳过升 410（双链守卫）。无标记几何
+    # 时行为逐字不变。
+    _capped = getattr(grid, "_lit_capped_410_polys", None)
+    if _capped:
+        try:
+            from shapely.ops import unary_union as _uu_cap
+            _cap_u = _uu_cap(list(_capped))
+            _marked = 0
+            for _r in rec:
+                _p = _r["poly"]
+                if _p is None or _p.is_empty or \
+                        not _p.intersects(_cap_u):
+                    continue
+                if _p.intersection(_cap_u).area \
+                        >= 0.5 * _p.area:
+                    _r["lit_capped_410"] = True
+                    _marked += 1
+            stats["lit_capped_410_faces_marked"] = _marked
+        except Exception as _cap_e:
+            stats["lit_capped_410_mark_error"] = repr(_cap_e)
     add2, st2 = apply_cliff_foot_floor(rec, faces, protect,
                                        dense_polys=_dense,
                                        complex_polys=_cplx)
+    stats["lit_capped_410_skipped"] = (
+        st.get("lit_capped_410_skipped", 0)
+        + st2.get("lit_capped_410_skipped", 0))
     if st2["converted"] or st2["split"]:
         kept = [((_k, _p), _meta_at(_i))
                 for _i, (_k, _p) in enumerate(areas)
@@ -1139,10 +1272,15 @@ class LowBandGrid:
             _out_area = 0.0
         cov = float((tot > 0).sum()) / (ncells + _out_area) \
             if ncells else 0.0
+        _hb_raw = nb / nt if nt > 0 else float("nan")
         feats = {
             "lb_dens": nb / ncells,
             "lb_occ1": float((band > 0).mean()),
-            "lb_share": nb / nt if nt > 0 else float("nan"),
+            # no class 3: lb_share is c3-equivalent (converted),
+            # raw height-band share disclosed separately
+            "lb_share": (_hb_raw if (self.has_c3 and self.band_c3 is not None)
+                         else hb_share_to_c3eq(_hb_raw)),
+            "lb_share_hb_raw": _hb_raw,
             "gnd_dens": ng / ncells,
             "tot_dens": nt / ncells,
             "coverage": cov,
@@ -1216,6 +1354,8 @@ class LowBandGrid:
         with np.errstate(invalid="ignore", divide="ignore"):
             share = np.where(tot > 0, share_src / np.maximum(tot, 1),
                              np.nan)
+        if not has:
+            share = hb_share_to_c3eq(share)
         return share, tot, has
 
     def share_grid9(self):
@@ -2892,3 +3032,1015 @@ def write_diag_maps(base, grid, records, candidates, decl_deg):
     plt.close(fig)
     paths.append(p2)
     return paths
+
+
+# ------------------------------------------------------------------
+# 放松判级：露头推断未知（Lijian 2026-12-20「那就放松了判」）
+# ------------------------------------------------------------------
+# 病灶：forest_unknown（OSM 林地、无 density 标注）与
+# green_ground（正射植被地面、无速度证据）从未进入低带裁决
+# 通道——低带格 100% 覆盖、证据就在输入端，终局却整面转
+# veg_pending 浅蓝（QE 实测 82,747 + 16,538 m²）。这是处理中
+# 丢失，不是没数据。
+#
+# 放松口径（通用机制，不按地点分叉）：
+# 1. 覆盖门 COVER_MIN 0.80 → 0.15：面内露头（有点格）采样
+#    够判即可，遮蔽部按同面露头份额推断（举一反三）；
+# 2. 地面回波门 GND_GATE 不再否决：地面回波稀本身是林下
+#    遮蔽信号，只记录不拒绝；
+# 3. 分布定级不再要求决定性主导/未定对立项：27 m 块逐块
+#    分区（405/406/408 区），面按块区切分落级，余部归主导
+#    区；小面走聚合阶梯，阶梯结果直接落级不倾斜；
+# 4. 无采样面借邻面推断：27 m 邻域内已判级面面积主导级，
+#    再无则同类已判面全图主导级（同类泛化）；
+# 5. 封顶 408：410 仍须正面证据/实勘，不自动定级；
+# 6. green_ground 身份下限 406：正射已认植被地面（非草坪），
+#    低份额只说明灌木稀疏，不洗白成 405/401。
+# 仍无任何推断依据者保留原 kind，终局照旧转待勘并公告。
+
+RELAX_COVER_MIN = 0.15
+_RELAX_KIND = {
+    "forest_unknown": {0: "forest", 1: "veg_slow", 2: "veg_walk"},
+    "green_ground": {0: "veg_slow", 1: "veg_slow", 2: "veg_walk"},
+}
+_GRADE_OF_KIND = {"forest": 405, "forest_provisional": 405, "veg_slow": 406, "veg_walk": 408}
+
+
+_KIND_CENTER = {"forest": 0.85, "forest_provisional": 0.85, "veg_pending": 0.85, "veg_slow": 0.65,
+                "under_slow": 0.65, "veg_walk": 0.40,
+                "under_fight": 0.40, "veg_fight": 0.10}
+# 速度比 -> 序数分：文献阈值 0.70/0.60/0.20 恰落在相邻
+# kind 中心中点（0.75/0.525/0.25），等值线落界与块判级
+# 同口径，不另设阈值。
+_SPEED_ANCHOR = ((0.0, 0.05), (0.20, 0.25), (0.60, 0.525),
+                 (0.70, 0.75), (1.0, 0.95))
+
+
+def _speed_to_score(speed):
+    xs = [a for a, _b in _SPEED_ANCHOR]
+    ys = [b for _a, b in _SPEED_ANCHOR]
+    return float(np.interp(float(speed), xs, ys))
+
+
+# 棋盘格圆法模式（2026-12-20 合并轮，待 Lijian 裁决）：
+# guarded=原守卫回退（现状）；corner=A 小σ圆角（守卫回退时
+# 降 σ 只切角、保逐等级面积，Chaikin 兜底）；redistribute=
+# B 面积再分配（守卫回退时放宽逐等级漂移、连续场溶解棋盘
+# 格，代价是中间等级系统性增面积）。CLI --veg-smooth-mode
+# 切换，默认 guarded 不改现状行为。
+VEG_SMOOTH_MODE = "guarded"
+# B 模式再分配预算（有界，非无界放行）：换级面积（逐 kind
+# 正漂移之和）≤ 连通域面积 35%；逐 kind 绝对漂移 ≤ 域面积
+# 35%；原 ≥150 m² 的 kind 不得被溶解到 <10%（不消灭等级）；
+# 外边界漂移仍 ≤10%（身份外界不随等级再分配漂移）。依据：
+# 合成等量三等级 27 m 棋盘格 σ=8 场平滑的机制固有再分配
+# 为域面积 32%、中间级 +96%（场平均向中间档收敛）；预算
+# 35% 恰容纳该固有量级、拒绝更大失控，超预算降 σ 重试。
+REDISTRIBUTE_BUDGET = 0.35
+
+
+def _chaikin_partition(pieces, face_poly, dom_kind, kinds):
+    """A 模式兜底：逐面加密 5 m 段 + Chaikin 两轮只切角，
+    再按 dom 优先互斥重组（重叠切除、缝隙归 dom），不改
+    等级归属域。返回 (new_pieces, outer_area) 或 None。"""
+    from shapely.geometry import Polygon as _Pg_ck
+    from shapely.ops import unary_union as _uu_ck
+    smoothed = {}
+    for k in kinds:
+        parts = []
+        for kk, g in pieces:
+            if kk != k:
+                continue
+            for q in LowBandGrid._polygonal_parts(g):
+                try:
+                    q2 = q.segmentize(5.0)
+                    for _rnd in range(2):
+                        q2 = _Pg_ck(
+                            _chaikin_ring(
+                                list(q2.exterior.coords)),
+                            [_chaikin_ring(list(r.coords))
+                             for r in q2.interiors])
+                    if not q2.is_valid:
+                        q2 = q2.buffer(0)
+                    parts.append(q2 if not q2.is_empty else q)
+                except Exception:
+                    parts.append(q)
+        if parts:
+            smoothed[k] = _uu_ck(parts)
+    if not smoothed:
+        return None
+    outer_u = _uu_ck(list(smoothed.values()))
+    order = [dom_kind] + [k for k in kinds if k != dom_kind]
+    claimed = None
+    final = {}
+    for k in order:
+        g = smoothed.get(k)
+        if g is None or g.is_empty:
+            continue
+        if claimed is not None:
+            try:
+                g = g.difference(claimed)
+            except Exception:
+                pass
+        if g is None or g.is_empty:
+            continue
+        final[k] = g
+        claimed = g if claimed is None else _uu_ck([claimed, g])
+    if claimed is None:
+        return None
+    try:
+        gap = outer_u.difference(claimed)
+    except Exception:
+        gap = None
+    if gap is not None and not gap.is_empty and gap.area > 0.5:
+        final[dom_kind] = _uu_ck(
+            [final.get(dom_kind, gap), gap]) \
+            if dom_kind in final else gap
+        claimed = _uu_ck([claimed, gap])
+    new_pieces = []
+    for k in kinds:
+        g = final.get(k)
+        if g is None:
+            continue
+        for q in LowBandGrid._polygonal_parts(g):
+            if q.area >= 1.0:
+                new_pieces.append((k, q))
+    if not new_pieces:
+        return None
+    return new_pieces, float(claimed.area)
+
+
+def _smooth_block_partition(pieces, face_poly, dom_kind,
+                            sigma_m=8.0, scores=None,
+                            mode=None):
+    """植被分区界线圆滑化（2026-12-20 Lijian「不够圆滑，
+    菱角太分明」）。
+
+    病灶：推断落级在终局平滑之后才跑，旧平滑只处理多块
+    面的内界（sigma=4.5 m 投票）、外边界原样保留身份面
+    的直边尖角，单块/整面落级者更是一点没平滑——图上
+    白/绿面呈多边形菱角，与成图手绘曲线不符。
+
+    做法（通用机制）：1 m 格上建连续场再取等值线落界。
+    内界：每块以其文献速度比（scores 与 pieces 同序；
+    缺省用 kind 中心分）填场，高斯平滑（sigma=8 m，约
+    块边长 1/3）后按相邻 kind 中心中点分档——界线随
+    沿界速度变化弯曲，不再是 27 m 直段拼角。外界：面
+    掩膜同场高斯投票，0.5 等值线为新外边界，凸/凹角
+    同步圆角（半径 ~sigma）。矢量化后抽稀 1.4 m + Chaikin
+    两轮去格阶梯，分区内互斥重组（重叠按 dom 优先、
+    缝隙归 dom），不留黄缝。
+    守卫：新外界面面积漂移 >10% 或逐 kind（≥150 m²）
+    漂移 >35% 时降 sigma 重试。
+    棋盘格回退处置按 mode（见 VEG_SMOOTH_MODE 注释）：
+    guarded 回退原 pieces；corner 降 σ（3.2/2.4/1.8 m）
+    只切角、同守卫，再不过 Chaikin 切角兜底；redistribute
+    以再分配预算守卫（REDISTRIBUTE_BUDGET）重试 σ
+    8/6.4/5.1 m 溶解棋盘格。小面 sigma 按 sqrt(面积)
+    收缩，防小面被抹掉。返回 (new_pieces, info)，info
+    含 path/sigma/逐 kind 漂移记账，不静默改图。
+    """
+    from shapely.ops import unary_union as _uu_sm
+
+    mode = mode or VEG_SMOOTH_MODE or "guarded"
+    kinds = sorted({k for k, _g in pieces},
+                   key=lambda k: -_KIND_CENTER.get(k, 0.5))
+    if face_poly is None or face_poly.is_empty \
+            or face_poly.area < 25.0:
+        return pieces, None
+    if scores is None:
+        scores = [_KIND_CENTER.get(k, 0.5) for k, _g in pieces]
+    centers = [_KIND_CENTER.get(k, 0.5) for k in kinds]
+    cuts = [(centers[i] + centers[i + 1]) / 2.0
+            for i in range(len(kinds) - 1)]
+    a_old = {k: sum(g.area for kk, g in pieces if kk == k)
+             for k in kinds}
+
+    def _internal_boundary(ps):
+        tot = 0.0
+        for k in kinds:
+            u = _uu_sm([g for kk, g in ps if kk == k])
+            tot += u.length
+        return max(0.0, (tot - face_poly.length) / 2.0)
+
+    def _drift(new_pieces):
+        return {k: sum(g.area for kk, g in new_pieces
+                       if kk == k) - a_old[k] for k in kinds}
+
+    def _guarded_ok(new_pieces, outer_area):
+        if abs(outer_area - face_poly.area) \
+                > 0.10 * face_poly.area:
+            return False
+        d = _drift(new_pieces)
+        return all(abs(d[k]) <= 0.35 * a_old[k]
+                   for k in kinds if a_old[k] >= 150.0)
+
+    def _redistribute_ok(new_pieces, outer_area):
+        if abs(outer_area - face_poly.area) \
+                > 0.10 * face_poly.area:
+            return False
+        d = _drift(new_pieces)
+        budget = REDISTRIBUTE_BUDGET * face_poly.area
+        if sum(max(0.0, v) for v in d.values()) > budget:
+            return False
+        for k in kinds:
+            if abs(d[k]) > budget:
+                return False
+            if a_old[k] >= 150.0 and \
+                    a_old[k] + d[k] < 0.10 * a_old[k]:
+                return False
+        return True
+
+    def _accept(new_pieces, outer_area, sigma_try, path):
+        d = _drift(new_pieces)
+        info = {
+            "boundary_before_m": round(
+                _internal_boundary(pieces), 1),
+            "boundary_after_m": round(
+                _internal_boundary(new_pieces), 1),
+            "sigma_m": round(sigma_try, 2),
+            "outer_area_drift": round(
+                outer_area / face_poly.area - 1.0, 4),
+            "mode": mode,
+            "path": path,
+            "kind_drift_m2": {k: round(v, 1)
+                              for k, v in d.items()},
+            "redistributed_m2": round(
+                sum(max(0.0, v) for v in d.values()), 1),
+        }
+        return new_pieces, info
+
+    def _try_field(sigma_try, ok_fn, path):
+        try:
+            got = _smooth_partition_once(
+                pieces, scores, face_poly, dom_kind,
+                kinds, cuts, sigma_try)
+        except Exception:
+            got = None
+        if got is None:
+            return None
+        new_pieces, outer_area = got
+        if not ok_fn(new_pieces, outer_area):
+            return None
+        return _accept(new_pieces, outer_area, sigma_try, path)
+
+    sigma_eff = min(float(sigma_m),
+                    max(2.5, 0.18 * math.sqrt(face_poly.area)))
+    for sigma_try in (sigma_eff, sigma_eff * 0.6):
+        got = _try_field(sigma_try, _guarded_ok, "field")
+        if got is not None:
+            return got
+    # ---- 守卫回退处置：棋盘格两种圆法 ----
+    if mode == "corner":
+        for sigma_try in (3.2, 2.4, 1.8):
+            if sigma_try >= sigma_eff * 0.6:
+                continue
+            got = _try_field(sigma_try, _guarded_ok,
+                             "corner_field")
+            if got is not None:
+                return got
+        try:
+            got = _chaikin_partition(pieces, face_poly,
+                                     dom_kind, kinds)
+        except Exception:
+            got = None
+        if got is not None:
+            new_pieces, outer_area = got
+            if _guarded_ok(new_pieces, outer_area):
+                return _accept(new_pieces, outer_area, 0.0,
+                               "corner_chaikin")
+    elif mode == "redistribute":
+        for sigma_try in (sigma_eff, sigma_eff * 0.8,
+                          sigma_eff * 0.64):
+            got = _try_field(sigma_try, _redistribute_ok,
+                             "redistribute_field")
+            if got is not None:
+                return got
+    return pieces, None
+
+
+def _smooth_partition_once(pieces, scores, face_poly,
+                           dom_kind, kinds, cuts, sigma_m):
+    """单次场平滑：返回 (new_pieces, 外界面面积) 或 None。"""
+    from scipy import ndimage as _ndi_sm
+    from shapely.geometry import MultiPolygon as _MP_sm
+    from shapely.geometry import Polygon as _Pg_sm
+    from shapely.ops import unary_union as _uu_sm
+
+    margin = int(math.ceil(2.0 * sigma_m)) + 2
+    minx, miny, maxx, maxy = face_poly.bounds
+    minx -= margin
+    miny -= margin
+    maxx += margin
+    maxy += margin
+    w = int(math.ceil(maxx - minx)) + 1
+    h = int(math.ceil(maxy - miny)) + 1
+    if w < 8 or h < 8 or w * h > 4_000_000:
+        return None
+    from matplotlib.path import Path as _MplPath_sm
+    _gx = minx + np.arange(w) + 0.5
+    _gy = maxy - np.arange(h) - 0.5
+    _XX, _YY = np.meshgrid(_gx, _gy)
+    _pts = np.stack([_XX.ravel(), _YY.ravel()], 1)
+
+    def _raster(geom):
+        m = np.zeros((h, w), bool)
+        parts = (list(geom.geoms)
+                 if isinstance(geom, _MP_sm) else [geom])
+        for p in parts:
+            if not isinstance(p, _Pg_sm) or p.is_empty:
+                continue
+            inside = _MplPath_sm(
+                np.asarray(p.exterior.coords)
+            ).contains_points(_pts).reshape(h, w)
+            for ring in p.interiors:
+                inside &= ~_MplPath_sm(
+                    np.asarray(ring.coords)
+                ).contains_points(_pts).reshape(h, w)
+            m |= inside
+        return m
+
+    face_m = _raster(face_poly)
+    if not face_m.any():
+        return None
+    # 连续分场：块分填面内，归一化卷积平滑（面外外推）
+    score_m = np.zeros((h, w), np.float32)
+    for (_k, g), s in zip(pieces, scores):
+        score_m[_raster(g)] = float(s)
+    # pieces 未覆盖的面内余部（理论上已归 dom）填 dom 中心
+    rest = face_m & (score_m == 0)
+    if rest.any():
+        score_m[rest] = _KIND_CENTER.get(dom_kind, 0.5)
+    wgt = _ndi_sm.gaussian_filter(
+        face_m.astype(np.float32), sigma_m, mode="nearest")
+    field = _ndi_sm.gaussian_filter(
+        score_m * face_m, sigma_m, mode="nearest") \
+        / np.maximum(wgt, 1e-6)
+    # 阈值 <0.5 补偿 Chaikin 切角的系统性缩面；小面/
+    # 窄面周长面积比大、缩面占比高，阈值随之再降，
+    # 否则面积守卫把小面整批回退、菱角原样落图。
+    _pa = face_poly.length / max(face_poly.area, 1.0)
+    _thr = max(0.36, 0.475 - 0.25 * max(0.0, _pa - 0.05))
+    outer_m = wgt >= _thr
+    if not outer_m.any():
+        return None
+    # 分档：cuts 降序，label 0..len(kinds)-1
+    lab = np.zeros((h, w), np.int32)
+    for c in cuts:
+        lab += (field < c)
+    lab_in = np.where(outer_m, lab + 1, 0).astype(np.int32)
+    from rasterio.features import shapes as _rshapes
+    from rasterio.transform import Affine as _Affine
+    from shapely.geometry import shape as _shp_shape
+
+    tr = _Affine(1.0, 0.0, minx, 0.0, -1.0, maxy)
+    by_kind = {k: [] for k in kinds}
+    for geom_d, val in _rshapes(lab_in, mask=outer_m,
+                                transform=tr):
+        by_kind[kinds[int(val) - 1]].append(_shp_shape(geom_d))
+    # 矢量圆滑：抽稀去格阶梯 + Chaikin 一轮
+    smoothed = {}
+    for k in kinds:
+        if not by_kind[k]:
+            continue
+        u = _uu_sm(by_kind[k]).simplify(
+            min(1.4, max(0.4, math.sqrt(face_poly.area) / 15.0)),
+            preserve_topology=True)
+        parts = []
+        for q in LowBandGrid._polygonal_parts(u):
+            try:
+                # 先加密到 4 m 段再 Chaikin：长直边不加密
+                # 时切角量随边长放大（54 m 方块两轮缩面
+                # 16%，守卫整组回退、棋盘格菱角原样落图）
+                q2 = q.segmentize(4.0)
+                for _rnd in range(2):
+                    q2 = _Pg_sm(
+                        _chaikin_ring(
+                            list(q2.exterior.coords)),
+                        [_chaikin_ring(list(r.coords))
+                         for r in q2.interiors])
+                if not q2.is_valid:
+                    q2 = q2.buffer(0)
+                parts.append(q2 if not q2.is_empty else q)
+            except Exception:
+                parts.append(q)
+        if parts:
+            smoothed[k] = _uu_sm(parts)
+    if not smoothed:
+        return None
+    outer_u = _uu_sm(list(smoothed.values()))
+    # 互斥重组：dom 先 claim，其余依次切除重叠；缝隙归 dom
+    order = [dom_kind] + [k for k in kinds if k != dom_kind]
+    claimed = None
+    final = {}
+    for k in order:
+        g = smoothed.get(k)
+        if g is None or g.is_empty:
+            continue
+        if claimed is not None:
+            try:
+                g = g.difference(claimed)
+            except Exception:
+                pass
+        if g is None or g.is_empty:
+            continue
+        final[k] = g
+        claimed = g if claimed is None else _uu_sm(
+            [claimed, g])
+    if claimed is None:
+        return None
+    try:
+        gap = outer_u.difference(claimed)
+    except Exception:
+        gap = None
+    if gap is not None and not gap.is_empty and gap.area > 0.5:
+        final[dom_kind] = _uu_sm(
+            [final.get(dom_kind, gap), gap]) \
+            if dom_kind in final else gap
+        claimed = _uu_sm([claimed, gap])
+    new_pieces = []
+    for k in kinds:
+        g = final.get(k)
+        if g is None:
+            continue
+        for q in LowBandGrid._polygonal_parts(g):
+            if q.area >= 1.0:
+                new_pieces.append((k, q))
+    if not new_pieces:
+        return None
+    return new_pieces, float(claimed.area)
+
+
+
+
+
+_VEG_PART_KINDS = ("forest", "veg_slow", "veg_walk",
+                   "veg_fight", "under_slow", "under_fight")
+
+
+def smooth_veg_partition(areas, canopy_draw):
+    """终局植被分区圆滑化（2026-12-20 Lijian「不够圆滑，
+    菱角太分明」补完）。
+
+    推断落级面已在 infer_exposed_grades 内圆滑，但图上
+    仍有大片棋盘格直边——那是更早判级链产出的植被面
+    （冠层/块判级），不在推断通道内，终局平滑又排在
+    判级链之前被后续切分重新棱角化。此处在终局互斥
+    差分之前，把 areas+canopy_draw 全部植被等级面按
+    连通域成组，逐组走 _smooth_block_partition 场平滑
+    （内界等值线弯曲、外边界圆角、分区互斥守恒），
+    产出统一回 areas（绘制层序由终局差分固定，不靠
+    列表位置）。非植被面原样保留；组守卫不过整组回退
+    原面。返回 (areas, canopy_draw, stats)。
+    """
+    from shapely.ops import unary_union as _uu_vp
+
+    stats = {"components": 0, "components_smoothed": 0,
+             "faces_in": 0, "area_in_m2": 0.0,
+             "mode": VEG_SMOOTH_MODE,
+             "components_by_path": {},
+             "components_fallback": 0,
+             "kind_drift_m2": {},
+             "redistributed_m2": 0.0,
+             # 410 不扩张守卫（2026-12-23 双链守卫）：
+             # 文献门封顶 408 的面与真 408 在 areas 里
+             # 无标记可分，平滑场再分配（漂移预算 35%）
+             # 可把相邻 veg_fight 扩张进封顶区＝变相
+             # 升 410。通用规则：平滑不得使 veg_fight
+             # 面积增长（>1 m² 栅格容差），违者整组
+             # 回退原面并记账——410 面积只能由正面
+             # 证据工序产生，不能由界线圆滑产生。
+             "veg_fight_growth_blocked_components": 0,
+             "veg_fight_growth_blocked_m2": 0.0}
+    veg = []
+    keep_a, keep_c = [], []
+    for k, p in areas or ():
+        if k in _VEG_PART_KINDS and p is not None \
+                and not p.is_empty:
+            veg.append((k, p))
+        else:
+            keep_a.append((k, p))
+    for k, p in canopy_draw or ():
+        if k in _VEG_PART_KINDS and p is not None \
+                and not p.is_empty:
+            veg.append((k, p))
+        else:
+            keep_c.append((k, p))
+    if not veg:
+        return areas, canopy_draw, stats
+    stats["faces_in"] = len(veg)
+    stats["area_in_m2"] = round(sum(p.area for _k, p in veg), 1)
+    try:
+        # 终局面可能带无效环（切分残留），先修复再并集，
+        # 否则 unary_union 抛错整项跳过（QE 实测 692 面
+        # 0 连通域即此病，静默不平滑）。
+        from shapely import make_valid as _mv_vp
+        veg = [(k, _mv_vp(p) if not p.is_valid else p)
+               for k, p in veg]
+        veg = [(k, p) for k, p in veg
+               if p is not None and not p.is_empty]
+        union = _uu_vp([p for _k, p in veg])
+    except Exception as _e_vp:
+        stats["error"] = repr(_e_vp)
+        return areas, canopy_draw, stats
+    comps = [c for c in LowBandGrid._polygonal_parts(union)
+             if c.area >= 25.0]
+    # 碎面（<25 m² 连通域）原样保留，不参与场平滑
+    small = [c for c in LowBandGrid._polygonal_parts(union)
+             if c.area < 25.0]
+    out_veg = []
+    if small:
+        small_u = _uu_vp(small)
+        for k, p in veg:
+            try:
+                inter = p.intersection(small_u)
+            except Exception:
+                continue
+            for q in LowBandGrid._polygonal_parts(inter):
+                if q.area >= 1.0:
+                    out_veg.append((k, q))
+    for comp in comps:
+        stats["components"] += 1
+        pieces = []
+        for k, p in veg:
+            if not p.intersects(comp):
+                continue
+            try:
+                inter = p.intersection(comp)
+            except Exception:
+                continue
+            for q in LowBandGrid._polygonal_parts(inter):
+                if q.area >= 1.0:
+                    pieces.append((k, q))
+        if not pieces:
+            continue
+        acc = {}
+        for k, q in pieces:
+            acc[k] = acc.get(k, 0.0) + q.area
+        dom = max(acc, key=lambda kk: acc[kk])
+        new_pieces, info = _smooth_block_partition(
+            pieces, comp, dom)
+        if info is not None:
+            _fight_old = sum(q.area for k, q in pieces
+                             if k == "veg_fight")
+            _fight_new = sum(q.area for k, q in new_pieces
+                             if k == "veg_fight")
+            if _fight_new > _fight_old + max(
+                    1.0, 0.001 * _fight_old):
+                stats["veg_fight_growth_blocked_components"] += 1
+                stats["veg_fight_growth_blocked_m2"] = round(
+                    stats["veg_fight_growth_blocked_m2"]
+                    + (_fight_new - _fight_old), 1)
+                info = None
+        if info is None:
+            stats["components_fallback"] += 1
+            out_veg.extend(pieces)
+        else:
+            stats["components_smoothed"] += 1
+            _path = info.get("path", "field")
+            stats["components_by_path"][_path] = \
+                stats["components_by_path"].get(_path, 0) + 1
+            for _k, _v in (info.get("kind_drift_m2")
+                           or {}).items():
+                stats["kind_drift_m2"][_k] = round(
+                    stats["kind_drift_m2"].get(_k, 0.0) + _v, 1)
+            stats["redistributed_m2"] = round(
+                stats["redistributed_m2"]
+                + info.get("redistributed_m2", 0.0), 1)
+            out_veg.extend(new_pieces)
+    return keep_a + out_veg, keep_c, stats
+
+
+def infer_exposed_grades(areas, grid, frame_poly=None):
+    """forest_unknown / green_ground 面经文献引擎判级门落级。
+
+    2026-12-20 接入：判级不再用低带份额单变量阶梯，改走
+    literature_gate（合并文献引擎连续速度比 + 能见度双条件，
+    系数冻结、visibility unknown 保守变体、reject 分层记账
+    不转浅蓝，见 literature_gate 模块头）。27 m 块逐块分区，
+    小面整面一 cell；无采样面邻面/同类主导回退保留；
+    green_ground 身份下限 406、封顶 408 保留。
+
+    返回 (new_areas, stats, inferred_polys)。非目标 kind 原样
+    保留；目标面切分后总面积守恒（余部归主导级，不静默
+    丢失）。inferred_polys 只含真绿落级面；速度 405 产
+    forest_provisional（浅蓝、provisional 账），不作确认证据。
+    """
+    from shapely.ops import unary_union as _uu_relax
+
+    import literature_gate as _lit
+
+    stats = {"faces_in": 0, "faces_graded": 0, "faces_neighbor": 0,
+             "faces_kind_dominant": 0, "faces_kept_pending": 0,
+             "area_in_m2": 0.0, "area_graded_m2": 0.0,
+             "by_grade_m2": {}, "by_source_m2": {},
+             "area_direct_m2": 0.0, "area_neighbor_m2": 0.0,
+             "area_provisional405_m2": 0.0, "area_pending_m2": 0.0,
+             "area_kind_dominant_m2": 0.0,
+             "cover_min": RELAX_COVER_MIN,
+             "rule": ("literature gate: merged engine continuous "
+                      "speed ratio (density/slope/veg-roughness, "
+                      "frozen coefficients) + visibility unknown "
+                      "conservative variant; 27m blocks, cap 408, "
+                      "reject layered not pale-blue, neighbour/"
+                      "kind dominant fallback")}
+    out = []
+    pending_idx = []          # (out_index, source_kind, poly)
+    inferred_polys = []
+    graded_by_source = {}     # source -> {kind: area}
+    _grade_of = dict(_GRADE_OF_KIND)
+    _grade_of.update({"under_slow": 407, "under_fight": 409})
+
+    def _book(src, kind, area):
+        if kind == "forest_provisional":
+            stats["by_grade_m2"]["405_provisional"] = \
+                stats["by_grade_m2"].get("405_provisional", 0.0) + area
+            stats["area_provisional405_m2"] += area
+        elif kind == "veg_pending":
+            stats["by_grade_m2"]["pending"] = \
+                stats["by_grade_m2"].get("pending", 0.0) + area
+            stats["area_pending_m2"] += area
+        else:
+            stats["by_grade_m2"][str(_grade_of[kind])] = \
+                stats["by_grade_m2"].get(str(_grade_of[kind]),
+                                         0.0) + area
+            stats["area_graded_m2"] += area
+        stats["by_source_m2"][src] = \
+            stats["by_source_m2"].get(src, 0.0) + area
+        graded_by_source.setdefault(src, {})
+        graded_by_source[src][kind] = \
+            graded_by_source[src].get(kind, 0.0) + area
+
+    def _frame_area(p):
+        if frame_poly is None:
+            return float(p.area)
+        try:
+            return float(p.intersection(frame_poly).area)
+        except Exception:
+            return float(p.area)
+
+    # ---- 第一遍：收集目标面与判级 cell（块/整面）----
+    # face_rec: (out_pos_placeholder, src, poly, units)
+    # unit: (cell_or_None, geom_xy)  geom 为该块切分几何
+    face_recs = []
+    all_cells = []
+    for k, p in areas or ():
+        if k not in _RELAX_KIND or p is None or p.is_empty:
+            out.append((k, p))
+            continue
+        fa = _frame_area(p)
+        if fa <= 0:
+            out.append((k, p))
+            continue
+        stats["faces_in"] += 1
+        stats["area_in_m2"] += fa
+        units = []
+        try:
+            poly_en = grid.poly_to_en(p)
+            feats = grid.unit_feats(poly_en)
+        except Exception:
+            poly_en, feats = None, None
+        if feats is not None and feats.get("coverage", 0) \
+                >= RELAX_COVER_MIN and feats.get("cells", 0) >= 25:
+            blocks = None
+            try:
+                blocks = _stand_blocks(grid, poly_en)
+            except Exception:
+                blocks = None
+            if blocks is not None and len(blocks[1]) >= 2 \
+                    and p.area >= 700.0:
+                _zones, vals, org, bk, e0n1 = blocks
+                for a, b, _s, _t, _z in vals:
+                    sub_en = _blocks_poly({(a, b)}, org, bk,
+                                          e0n1, poly_en)
+                    if sub_en is None or sub_en.is_empty:
+                        continue
+                    sub = grid.poly_to_xy(sub_en)
+                    try:
+                        sub = sub.intersection(p)
+                    except Exception:
+                        continue
+                    if sub is None or sub.is_empty:
+                        continue
+                    cell = None
+                    try:
+                        cell = _lit.aggregate_cell(
+                            grid, sub_en,
+                            f"f{len(face_recs)}b{a}_{b}",
+                            _frame_area(sub))
+                    except Exception:
+                        cell = None
+                    if cell is not None and \
+                            cell["_coverage"] < RELAX_COVER_MIN:
+                        cell = None
+                    units.append((cell, sub))
+                    if cell is not None:
+                        all_cells.append(cell)
+            if not units:
+                # 小面/块不足：整面一 cell
+                cell = None
+                try:
+                    cell = _lit.aggregate_cell(
+                        grid, poly_en, f"f{len(face_recs)}whole",
+                        fa)
+                except Exception:
+                    cell = None
+                if cell is not None:
+                    units.append((cell, p))
+                    all_cells.append(cell)
+        face_recs.append((len(out), k, p, units))
+        out.append((k, p))          # 占位，第二遍替换/展开
+
+    # ---- 文献引擎统一判级（AOA 参照域 fail-closed）----
+    # AOA 参照域扩全帧冠层块（桌面证据挖潜 2026-12-22）；
+    # 2026-12-23 评审阻断修复：参照生成失败/为空禁止
+    # reference_cells=_ref_cells or None 静默回退候选
+    # cells 自参照——旧代码一失败就换参照分布且账上
+    # 无痕。现按 ORIMAP_AOA_REFERENCE=frame（默认，
+    # 全帧 27 m 冠层块）|legacy（旧未知面子集参照，
+    # 同输入 A/B）分流，开关与状态进 stats；frame
+    # 参照无效时 grade_cells 返回 AOA_REFERENCE_INVALID
+    # 全批 pending（见 literature_gate），本函数随之
+    # 禁用邻面/同类主导借级（见下 pending 回退段）。
+    # 27 m = BLOCK27 分布定级尺度（阶梯在此尺度定标）；
+    # 200 m² 边缘块下限与 canopy>=0.2 冠层块过滤为
+    # 2026-12-22 扩域时的工程过滤值，代码/报告无定标
+    # 出处（2026-12-23 查无），如实登记待裁定，不冒充
+    # 定标值。
+    _aoa_mode_raw = os.environ.get("ORIMAP_AOA_REFERENCE")
+    _aoa_mode = ((_aoa_mode_raw or "frame").strip().lower())
+    _ref_cells = []
+    _ref_error = None
+    _ref_partial = 0
+    if _aoa_mode == "frame":
+        if frame_poly is None:
+            _ref_error = ("frame_poly 缺失，无法生成全帧"
+                          "参照（禁止回退候选自参照）")
+        else:
+            try:
+                from shapely.geometry import box as _box
+                _fen = grid.poly_to_en(frame_poly)
+                _minx, _miny, _maxx, _maxy = _fen.bounds
+                _x = _minx
+                while _x < _maxx:
+                    _y = _miny
+                    while _y < _maxy:
+                        _tile = _box(_x, _y,
+                                     _x + 27.0, _y + 27.0)
+                        _tile = _tile.intersection(_fen)
+                        if not _tile.is_empty and \
+                                _tile.area >= 200.0:
+                            _c = _lit.aggregate_cell(
+                                grid, _tile,
+                                f"ref{len(_ref_cells)}",
+                                _tile.area)
+                            if _c is not None and \
+                                    _c["canopy_occupancy"] >= 0.2:
+                                _ref_cells.append(_c)
+                        _y += 27.0
+                    _x += 27.0
+            except Exception as _ref_e:
+                # 部分参照不凑数：整批作废、具名上报，
+                # 候选 pending——半帧参照的分布偏差
+                # 不可知，凑合用即静默换口径。
+                _ref_partial = len(_ref_cells)
+                _ref_cells = []
+                _ref_error = (
+                    f"{type(_ref_e).__name__}: {_ref_e}"
+                    f"（已生成 {_ref_partial} 个参照 cell "
+                    f"整批作废）")
+    elif _aoa_mode != "legacy":
+        _ref_error = (f"ORIMAP_AOA_REFERENCE="
+                      f"{_aoa_mode_raw!r} 非法"
+                      f"（只许 legacy|frame）")
+    results, lit_stats = _lit.grade_cells(
+        all_cells,
+        reference_cells=(_ref_cells
+                         if _aoa_mode == "frame" else None),
+        reference_mode=_aoa_mode_raw,
+        reference_error=_ref_error)
+    lit_stats["reference_frame_cells"] = len(_ref_cells)
+    lit_stats["reference_partial_discarded"] = _ref_partial
+    lit_stats["reference_tile_m"] = 27.0
+    lit_stats["reference_tile_min_area_m2"] = 200.0
+    lit_stats["reference_canopy_min"] = 0.2
+    stats["literature_gate"] = lit_stats
+    stats["aoa_reference_mode"] = \
+        lit_stats.get("aoa_reference_mode")
+    stats["aoa_reference_status"] = \
+        lit_stats.get("aoa_reference_status")
+    _aoa_invalid = (lit_stats.get("aoa_reference_status")
+                    == "AOA_REFERENCE_INVALID")
+    result_by_id = {c["id"]: r for c, r in zip(all_cells, results)}
+
+    # ---- 第二遍：按判级切分落图 ----
+    # out 占位展开会移位，先记每面产出再重组 out
+    produced = {}               # out_pos -> [(kind, poly), ...]
+    _capped_polys = []          # 文献门封顶 410->408 的几何
+    # areas 元组无标记通道：封顶几何存 grid，供后续
+    # apply_cliff_foot_floor_all 按重叠给记录打
+    # lit_capped_410 标，密灌合成不得再升 410
+    # （2026-12-23 双链守卫）。每次 infer 覆写，防
+    # 同 grid 复用时旧标记残留。
+    for pos, k, p, units in face_recs:
+        graded_units = []
+        for cell, geom in units:
+            if cell is None:
+                continue
+            r = result_by_id.get(cell["id"])
+            if r is None:
+                continue
+            kind = r["kind"]
+            if k == "green_ground" and kind in ("forest", "forest_provisional"):
+                # 身份下限 406：草坪身份已在落位前切出
+                # green_ground 重叠部（2026-12-20），余部
+                # 为非草坪植被地面，下限语义成立。
+                kind = "veg_slow"
+            # 速度分：文献速度比映射序数分供界线等值线
+            # 落界；green_ground 下限 406 同步封分 <0.75，
+            # 平滑不得把 406 洗回 405。
+            _score = _speed_to_score(
+                r.get("speed_ratio") or 0.0)
+            if k == "green_ground":
+                _score = min(_score, 0.74)
+            graded_units.append((kind, geom, _score,
+                                 bool(r.get("capped_410"))))
+        if not graded_units:
+            pending_idx.append((pos, k, p))
+            continue
+        # 主导级（面积加权）：碎块/余部归主导，不成独立色块
+        acc = {}
+        for kind, geom, _sc, _cap in graded_units:
+            acc[kind] = acc.get(kind, 0.0) + _frame_area(geom)
+        _green_acc = {kk: vv for kk, vv in acc.items()
+                      if kk in ("veg_slow", "veg_walk")}
+        dom_kind = (max(_green_acc, key=lambda kk: _green_acc[kk])
+                    if _green_acc else max(acc, key=lambda kk: acc[kk]))
+        pieces = []
+        piece_scores = []
+        for kind, geom, _sc, _cap in graded_units:
+            kk = kind if (_frame_area(geom) >= 150.0
+                          or kind in ("veg_pending", "forest_provisional")
+                          or dom_kind in ("veg_pending", "forest_provisional")) else dom_kind
+            pieces.append((kk, geom))
+            if _cap and kk == "veg_walk":
+                _capped_polys.append(geom)
+            # 碎块并入 dom 时分亦归 dom 中心，防小块
+            # 在场上拉出独立色斑
+            piece_scores.append(
+                _sc if kk == kind
+                else _KIND_CENTER.get(dom_kind, 0.5))
+        covered = _uu_relax([g for _kk, g in pieces])
+        try:
+            rest = p.difference(covered)
+        except Exception:
+            rest = None
+        if rest is not None and not rest.is_empty \
+                and rest.area > 1.0:
+            # 未覆盖余部无证据：待勘，不归主导级（面积守恒+不换账）
+            pieces.append(("veg_pending", rest))
+            piece_scores.append(0.85)
+        # 界线圆滑化（2026-12-20 Lijian「不够圆滑，菱角
+        # 太分明」）：内界速度场等值线 + 外边界圆角，
+        # 单块/整面落级同样处理（旧版只平多块内界，
+        # 外边界尖角原样落图）。见 _smooth_block_partition。
+        if any(kk in ("veg_pending", "forest_provisional")
+               for kk, _g in pieces):
+            _sm_info = None  # 待勘/provisional 不进速度场平滑，防洗级
+        else:
+            pieces, _sm_info = _smooth_block_partition(
+                pieces, p, dom_kind, scores=piece_scores)
+        if _sm_info is not None:
+            _sm = stats.setdefault("block_boundary_smoothing", {
+                "faces": 0, "boundary_before_m": 0.0,
+                "boundary_after_m": 0.0, "sigma_m": 8.0})
+            _sm["faces"] += 1
+            _sm["boundary_before_m"] += \
+                _sm_info["boundary_before_m"]
+            _sm["boundary_after_m"] += \
+                _sm_info["boundary_after_m"]
+        face_out = []
+        for nk, g in pieces:
+            try:
+                g = g.intersection(p)
+            except Exception:
+                pass
+            for q in LowBandGrid._polygonal_parts(g):
+                if q.area < 1.0:
+                    continue
+                face_out.append((nk, q))
+                if nk in ("veg_slow", "veg_walk"):
+                    inferred_polys.append(q)
+                _book(k, nk, _frame_area(q))
+                stats["area_direct_m2"] += _frame_area(q)
+        if face_out:
+            stats["faces_graded"] += 1
+            produced[pos] = face_out
+        else:
+            pending_idx.append((pos, k, p))
+
+    # 重组 out：占位面以产出替换，未产出保留原面（待回退）
+    new_out = []
+    pos_map = {}
+    for i, item in enumerate(out):
+        pos_map[i] = len(new_out)
+        if i in produced:
+            new_out.extend(produced[i])
+        else:
+            new_out.append(item)
+    out = new_out
+    pending_idx = [(pos_map[pos], k, p)
+                   for pos, k, p in pending_idx]
+
+    # 无采样面：邻面主导 → 同类主导 → 保留待勘。
+    # AOA 参照无效时整段借级禁用：候选面必须保持
+    # pending（参照无效≠证据可借邻面补——邻面绿级
+    # 多为既有面而非本批判级，借之即把参照失败
+    # 洗成落级，fail-open 换形）。
+    if pending_idx and _aoa_invalid:
+        for _idx, _src, _p in pending_idx:
+            stats["faces_kept_pending"] += 1
+            _book(_src, "veg_pending", _frame_area(_p))
+        stats["aoa_invalid_neighbor_fallback_disabled"] = \
+            len(pending_idx)
+        pending_idx = []
+    if pending_idx:
+        graded = [(k2, p2) for k2, p2 in out
+                  if k2 in ("veg_slow", "veg_walk")
+                  and p2 is not None and not p2.is_empty]
+        for idx, src, p in pending_idx:
+            kind = None
+            try:
+                buf = p.buffer(27.0)
+                acc = {}
+                for k2, p2 in graded:
+                    if p2.intersects(buf):
+                        acc[k2] = acc.get(k2, 0.0) + \
+                            p2.intersection(buf).area
+                if acc:
+                    kind = max(acc, key=lambda kk: acc[kk])
+                    stats["faces_neighbor"] += 1
+            except Exception:
+                kind = None
+            _method = "neighbor" if kind is not None else None
+            if kind is None and graded_by_source.get(src):
+                acc = {kk: vv for kk, vv in graded_by_source[src].items()
+                       if kk in ("veg_slow", "veg_walk")}
+                kind = max(acc, key=lambda kk: acc[kk]) if acc else None
+                stats["faces_kind_dominant"] += 1
+                _method = "kind_dominant"
+            if kind is None:
+                stats["faces_kept_pending"] += 1
+                _book(src, "veg_pending", _frame_area(p))
+                continue
+            if src == "green_ground" and kind in ("forest", "forest_provisional"):
+                kind = "veg_slow"      # 身份下限 406（同上）
+            # 整面推断同样圆角外边界（菱角修复同上）；
+            # 守卫不过回退原面。面积账按圆滑后几何记。
+            _rounded, _r_info = _smooth_block_partition(
+                [(kind, p)], p, kind)
+            _p_out = _uu_relax(
+                [g for _kk, g in _rounded]) if _r_info else p
+            try:
+                _p_out = _p_out.intersection(p)
+            except Exception:
+                pass
+            if _p_out is None or _p_out.is_empty:
+                _p_out = p
+            if _r_info:
+                _sm = stats.setdefault(
+                    "block_boundary_smoothing", {
+                        "faces": 0, "boundary_before_m": 0.0,
+                        "boundary_after_m": 0.0,
+                        "sigma_m": 8.0})
+                _sm["faces"] += 1
+            out[idx] = (kind, _p_out)
+            if kind in ("veg_slow", "veg_walk"):
+                inferred_polys.append(_p_out)
+            _book(src, kind, _frame_area(_p_out))
+            if _method:
+                stats[f"area_{_method}_m2"] += _frame_area(p)
+
+    # 封顶几何交后续工序（见 _capped_polys 注）；平滑
+    # 后界线微移不影响重叠标记的 50% 判据量级。
+    try:
+        grid._lit_capped_410_polys = _capped_polys
+    except Exception:
+        pass
+    stats["lit_capped_410_pieces"] = len(_capped_polys)
+    stats["area_accounted_m2"] = round(
+        stats["area_graded_m2"] + stats["area_provisional405_m2"]
+        + stats["area_pending_m2"], 1)
+    stats["area_conservation_delta_m2"] = round(
+        stats["area_accounted_m2"] - stats["area_in_m2"], 1)
+    for key in ("area_in_m2", "area_graded_m2", "area_direct_m2",
+                "area_neighbor_m2", "area_kind_dominant_m2",
+                "area_provisional405_m2", "area_pending_m2"):
+        stats[key] = round(float(stats[key]), 1)
+    stats["by_grade_m2"] = {kk: round(float(vv), 1)
+                            for kk, vv in
+                            sorted(stats["by_grade_m2"].items())}
+    stats["by_source_m2"] = {kk: round(float(vv), 1)
+                             for kk, vv in
+                             sorted(stats["by_source_m2"].items())}
+    return out, stats, inferred_polys

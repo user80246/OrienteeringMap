@@ -1,0 +1,411 @@
+{
+ "schema": "detailaudit-holes/v1",
+ "place_slug": "queen-elizabeth-park",
+ "anchor": {
+  "lat": 49.2417,
+  "lon": -123.112,
+  "note": "与引擎 orienteering_map.py 的 _RF_S_LAT/_RF_S_LON 同值（stage 帧参考原点）；加载器按既有侧车惯例以锚点距图心 ≤150 m 判适用"
+ },
+ "frame": "centroid_stage 为 stage 帧 (E,N) 米坐标（与 holes-census.csv 的 cE/cN 同帧）；引擎消费时须经 _RF_S_* 常量换算 lat/lon 再 proj() 到引擎帧，不得直接当引擎帧坐标用（三帧纪律）",
+ "provenance": {
+  "source_csv": "detailaudit-work/cat3/holes-census.csv",
+  "source_doc": "detailaudit-work/cat3/mechanism.md",
+  "baseline": "final-threespots/orienteering-49-2421---123-1124-s42.omap（纯几何法普查，未用 PNG 读回）",
+  "scope": "仅 classification＝冠层伪差 且 kind＝501孔 的条目入表（30 条）；合法孔（18）、其他类（7）、空白片(孔内) 子行与接边缝 SL 行不入表",
+  "type_rule": "ortho_desc 以「错填」起首者 type=misfilled（孔对应真铺装，被 410/401 等判级画面覆填），其余 type=blank（孔内基本空白、图面纯白）",
+  "reconciliation_note": "mechanism.md 叙述作留白 14 / 错填 16，但按 csv 逐条 ortho_desc 复核为留白 15 / 错填 15；两口径的孔数（30）、总面积（2,035.1 m²）与空白总量（1,105.6 m²＝留白型 1,102.0＋错填型残空白 3.6）一致。mechanism 的错填覆盖 881.4 m² 与 csv covered 列逐条加总（错填 15 条 covered 合计 529.4、coverage 明细含 401/410 重叠双计合计 748.8）对不上，疑为叙述层口径（含重叠双计或含 H011-0-18 空白片行），本侧车一律以 csv 逐条原值为准",
+  "generated": "2026-12-02（detailaudit prep-cat3 暂存批；未应用、未渲染）"
+ },
+ "entries": [
+  {
+   "census_id": "H004-0-0",
+   "centroid_stage": [
+    -142.9,
+    -231.4
+   ],
+   "type": "blank",
+   "census_area_m2": 764.2,
+   "census_blank_m2": 563.5,
+   "census_covered_m2": 200.7,
+   "coverage_by_code": "401:197.0;405:3.7",
+   "ortho_desc": "街道面大孔：空白 563.5 m² 正射 pave 主导（沥青路面被挖空），仅 197 m² 有 401 草缘填"
+  },
+  {
+   "census_id": "H011-0-0",
+   "centroid_stage": [
+    -115.2,
+    -116.2
+   ],
+   "type": "blank",
+   "census_area_m2": 38.7,
+   "census_blank_m2": 14.9,
+   "census_covered_m2": 33.2,
+   "coverage_by_code": "401:23.8;410:9.3",
+   "ortho_desc": "空白 14.9 m²，灌木/树冠下铺装留白（401+410 仅填六成）"
+  },
+  {
+   "census_id": "H011-0-1",
+   "centroid_stage": [
+    -50.7,
+    -57.4
+   ],
+   "type": "blank",
+   "census_area_m2": 67.3,
+   "census_blank_m2": 53.7,
+   "census_covered_m2": 13.6,
+   "coverage_by_code": "410:13.6",
+   "ortho_desc": "S-TS-2① 路口树孔：空白 53.7 m²，冠下实为路口铺装；树门 pending/grouped、无 417"
+  },
+  {
+   "census_id": "H011-0-10",
+   "centroid_stage": [
+    -33.1,
+    -140.3
+   ],
+   "type": "misfilled",
+   "census_area_m2": 25.0,
+   "census_blank_m2": 0.0,
+   "census_covered_m2": 25.0,
+   "coverage_by_code": "410:25.0",
+   "ortho_desc": "错填：铺装分隔岛被 410 全填"
+  },
+  {
+   "census_id": "H011-0-11",
+   "centroid_stage": [
+    -32.2,
+    -119.1
+   ],
+   "type": "misfilled",
+   "census_area_m2": 22.3,
+   "census_blank_m2": 0.0,
+   "census_covered_m2": 22.1,
+   "coverage_by_code": "410:22.1",
+   "ortho_desc": "错填：铺装分隔岛被 410 填"
+  },
+  {
+   "census_id": "H011-0-12",
+   "centroid_stage": [
+    -11.7,
+    -120.3
+   ],
+   "type": "misfilled",
+   "census_area_m2": 28.5,
+   "census_blank_m2": 0.0,
+   "census_covered_m2": 7.6,
+   "coverage_by_code": "410:7.6",
+   "ortho_desc": "错填：铺装分隔岛 410 填（28.5 中 7.6，余空白）"
+  },
+  {
+   "census_id": "H011-0-13",
+   "centroid_stage": [
+    -31.7,
+    -98.5
+   ],
+   "type": "misfilled",
+   "census_area_m2": 32.3,
+   "census_blank_m2": 0.2,
+   "census_covered_m2": 29.8,
+   "coverage_by_code": "410:15.9;401:13.9",
+   "ortho_desc": "错填：铺装岛/路缘被 410+401 填"
+  },
+  {
+   "census_id": "H011-0-16",
+   "centroid_stage": [
+    -121.0,
+    -30.6
+   ],
+   "type": "blank",
+   "census_area_m2": 141.8,
+   "census_blank_m2": 107.6,
+   "census_covered_m2": 34.3,
+   "coverage_by_code": "401:34.3",
+   "ortho_desc": "孔过大：草岛（塑像岛）401 仅填 34.3，空白 107.6 m² 为岛周铺装环被吞"
+  },
+  {
+   "census_id": "H011-0-19",
+   "centroid_stage": [
+    -72.2,
+    -76.5
+   ],
+   "type": "blank",
+   "census_area_m2": 42.8,
+   "census_blank_m2": 34.3,
+   "census_covered_m2": 8.5,
+   "coverage_by_code": "410:8.5",
+   "ortho_desc": "S-TS-2② 走廊西树孔：空白 34.3 m²（r7 白芯 11.3），冠下铺装；树门 grouped、无符号"
+  },
+  {
+   "census_id": "H011-0-20",
+   "centroid_stage": [
+    -93.9,
+    -96.2
+   ],
+   "type": "blank",
+   "census_area_m2": 38.2,
+   "census_blank_m2": 21.6,
+   "census_covered_m2": 19.3,
+   "coverage_by_code": "401:12.8;410:6.4",
+   "ortho_desc": "空白 21.6 m²，树冠悬盖铺装/草缘界，界被白吞"
+  },
+  {
+   "census_id": "H011-0-3",
+   "centroid_stage": [
+    -73.1,
+    -97.2
+   ],
+   "type": "misfilled",
+   "census_area_m2": 25.8,
+   "census_blank_m2": 0.0,
+   "census_covered_m2": 19.0,
+   "coverage_by_code": "410:19.0",
+   "ortho_desc": "错填：停车场铺装分隔岛（单树）被 410 全填——按 2026-11-26 裁定场内分隔带是铺装平面"
+  },
+  {
+   "census_id": "H011-0-4",
+   "centroid_stage": [
+    -73.9,
+    -117.3
+   ],
+   "type": "misfilled",
+   "census_area_m2": 10.1,
+   "census_blank_m2": 0.0,
+   "census_covered_m2": 7.0,
+   "coverage_by_code": "410:7.0",
+   "ortho_desc": "错填：铺装分隔岛被 410 填"
+  },
+  {
+   "census_id": "H011-0-5",
+   "centroid_stage": [
+    -74.5,
+    -138.8
+   ],
+   "type": "misfilled",
+   "census_area_m2": 13.2,
+   "census_blank_m2": 0.0,
+   "census_covered_m2": 10.3,
+   "coverage_by_code": "410:10.3",
+   "ortho_desc": "错填：铺装分隔岛被 410 填"
+  },
+  {
+   "census_id": "H011-0-6",
+   "centroid_stage": [
+    -52.3,
+    -97.2
+   ],
+   "type": "misfilled",
+   "census_area_m2": 27.5,
+   "census_blank_m2": 0.6,
+   "census_covered_m2": 16.3,
+   "coverage_by_code": "410:16.3",
+   "ortho_desc": "错填：铺装分隔岛被 410 填（27.5 中 16.3）"
+  },
+  {
+   "census_id": "H011-0-7",
+   "centroid_stage": [
+    -53.3,
+    -118.9
+   ],
+   "type": "misfilled",
+   "census_area_m2": 20.7,
+   "census_blank_m2": 0.3,
+   "census_covered_m2": 16.7,
+   "coverage_by_code": "410:16.7",
+   "ortho_desc": "错填：铺装分隔岛被 410 填"
+  },
+  {
+   "census_id": "H011-0-8",
+   "centroid_stage": [
+    -53.9,
+    -139.4
+   ],
+   "type": "misfilled",
+   "census_area_m2": 21.1,
+   "census_blank_m2": 1.9,
+   "census_covered_m2": 9.3,
+   "coverage_by_code": "410:9.3",
+   "ortho_desc": "错填：铺装分隔岛被 410 填（部分）"
+  },
+  {
+   "census_id": "H011-0-9",
+   "centroid_stage": [
+    -53.7,
+    -160.2
+   ],
+   "type": "misfilled",
+   "census_area_m2": 32.1,
+   "census_blank_m2": 0.0,
+   "census_covered_m2": 32.1,
+   "coverage_by_code": "410:32.1;401:32.0",
+   "ortho_desc": "错填：铺装分隔岛被 410+401 填"
+  },
+  {
+   "census_id": "H037-0-0",
+   "centroid_stage": [
+    308.7,
+    18.4
+   ],
+   "type": "blank",
+   "census_area_m2": 4.4,
+   "census_blank_m2": 4.4,
+   "census_covered_m2": 0.0,
+   "coverage_by_code": "",
+   "ortho_desc": "空白 4.4 m² 正射 pave=1.00"
+  },
+  {
+   "census_id": "H038-0-0",
+   "centroid_stage": [
+    453.5,
+    50.6
+   ],
+   "type": "misfilled",
+   "census_area_m2": 74.7,
+   "census_blank_m2": 0.0,
+   "census_covered_m2": 74.7,
+   "coverage_by_code": "401:74.7;410:32.0",
+   "ortho_desc": "错填：场院铺装（货场）被 401 全填"
+  },
+  {
+   "census_id": "H038-0-1",
+   "centroid_stage": [
+    452.3,
+    61.6
+   ],
+   "type": "misfilled",
+   "census_area_m2": 50.8,
+   "census_blank_m2": 0.0,
+   "census_covered_m2": 50.8,
+   "coverage_by_code": "401:50.6;410:44.1",
+   "ortho_desc": "错填：场院铺装被 401+410 填"
+  },
+  {
+   "census_id": "H038-0-2",
+   "centroid_stage": [
+    454.1,
+    85.5
+   ],
+   "type": "misfilled",
+   "census_area_m2": 157.2,
+   "census_blank_m2": 0.1,
+   "census_covered_m2": 157.2,
+   "coverage_by_code": "401:157.1;410:111.6",
+   "ortho_desc": "错填：场院/屋顶周铺装被 401 全填（正射 pave=0.70）"
+  },
+  {
+   "census_id": "H048-0-0",
+   "centroid_stage": [
+    490.3,
+    -21.2
+   ],
+   "type": "blank",
+   "census_area_m2": 1.1,
+   "census_blank_m2": 1.1,
+   "census_covered_m2": 0.0,
+   "coverage_by_code": "",
+   "ortho_desc": "空白 1.1 m² 微孔，正射 pave=0.84"
+  },
+  {
+   "census_id": "H053-0-0",
+   "centroid_stage": [
+    -458.3,
+    -68.8
+   ],
+   "type": "blank",
+   "census_area_m2": 205.5,
+   "census_blank_m2": 183.7,
+   "census_covered_m2": 21.8,
+   "coverage_by_code": "401:21.8",
+   "ortho_desc": "空白 183.7 m² 正射为停车场沥青面，图上缺面"
+  },
+  {
+   "census_id": "H053-0-1",
+   "centroid_stage": [
+    -472.7,
+    -68.9
+   ],
+   "type": "blank",
+   "census_area_m2": 37.8,
+   "census_blank_m2": 37.8,
+   "census_covered_m2": 0.0,
+   "coverage_by_code": "",
+   "ortho_desc": "空白 37.8 m² 正射 pave=1.00，路面缺口"
+  },
+  {
+   "census_id": "H057-0-0",
+   "centroid_stage": [
+    -121.6,
+    -362.5
+   ],
+   "type": "misfilled",
+   "census_area_m2": 52.0,
+   "census_blank_m2": 0.5,
+   "census_covered_m2": 51.5,
+   "coverage_by_code": "401:51.5",
+   "ortho_desc": "错填：南停车场铺装面被 401 全填（正射 pave=0.94）"
+  },
+  {
+   "census_id": "H059-0-1",
+   "centroid_stage": [
+    -280.2,
+    468.3
+   ],
+   "type": "blank",
+   "census_area_m2": 28.6,
+   "census_blank_m2": 8.0,
+   "census_covered_m2": 20.6,
+   "coverage_by_code": "406:16.5;408:4.1",
+   "ortho_desc": "空白 8.0 m²，住宅街树冠下路面/地块留白（406/408 部分填）"
+  },
+  {
+   "census_id": "H085-0-0",
+   "centroid_stage": [
+    -379.6,
+    394.7
+   ],
+   "type": "blank",
+   "census_area_m2": 0.8,
+   "census_blank_m2": 0.8,
+   "census_covered_m2": 0.0,
+   "coverage_by_code": "",
+   "ortho_desc": "孔内基本空白且正射为铺装"
+  },
+  {
+   "census_id": "H102-0-0",
+   "centroid_stage": [
+    208.6,
+    154.2
+   ],
+   "type": "blank",
+   "census_area_m2": 60.0,
+   "census_blank_m2": 60.0,
+   "census_covered_m2": 0.0,
+   "coverage_by_code": "",
+   "ortho_desc": "空白 60.0 m² 正射 pave=0.99，路口沥青面缺口"
+  },
+  {
+   "census_id": "H103-0-0",
+   "centroid_stage": [
+    257.1,
+    171.9
+   ],
+   "type": "blank",
+   "census_area_m2": 9.5,
+   "census_blank_m2": 9.5,
+   "census_covered_m2": 0.0,
+   "coverage_by_code": "",
+   "ortho_desc": "空白 9.5 m² 正射 pave=1.00"
+  },
+  {
+   "census_id": "H128-0-0",
+   "centroid_stage": [
+    167.6,
+    -152.6
+   ],
+   "type": "blank",
+   "census_area_m2": 1.1,
+   "census_blank_m2": 1.1,
+   "census_covered_m2": 0.0,
+   "coverage_by_code": "",
+   "ortho_desc": "孔内基本空白且正射为铺装"
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+{"g_half": 615.0, "d_half": 645.0, "d_step": 3.0, "lat0": 49.2417, "lon0": -123.112, "ground_model": "M1-TIN", "coord_mapping": "v2-corrected", "note": "集成轮 2026-11-25：M1 TIN 零点格（源 test-output/qe-match/m1-tin/cloud2022-qe-m1.npz，键/帧/序与生产格一致）；load_grid 自动发现对同锚候选优先本格。旧格 cloud2022-qe.npz 保留。"}

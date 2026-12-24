@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-自动定向越野地图生成器 v6.66
-（文件头版本自 v6.35 起未随发布版递增，本版起与发布版对齐）
+自动定向越野地图生成器 v6.70
+（版本号单一出处 version.py；图面页脚必须标注版本，Lijian 2026-12-21）
 ==========================
 输入一个地点（地名或经纬度），自动：
   1. 从 OpenStreetMap（Overpass API）拉取公开地理数据：道路、小径、建筑、水系、植被/土地覆盖；
@@ -45,9 +45,43 @@ from matplotlib.collections import PatchCollection
 import numpy as np
 import requests
 from shapely.geometry import Polygon, LineString, MultiPolygon, Point
-from shapely.ops import unary_union
+from shapely.ops import unary_union as _shapely_unary_union
+
+
+def unary_union(geoms):
+    """Robust union entry point (2026-12-20 road-platform fusion
+    residual): pipeline faces can carry a hole outside their
+    shell; direct GEOS union then throws TopologyException and
+    whole stages (clip rescue, final partition, delivery gate)
+    were skipped for one bad face at the QE summit platform.
+    Repair invalid inputs with make_valid first; retry at 1 mm
+    precision.  Valid inputs take the plain GEOS path unchanged.
+    """
+    gs = [g for g in (geoms or ()) if g is not None and not g.is_empty]
+    if not gs:
+        return _shapely_unary_union([])
+    if all(g.is_valid for g in gs):
+        try:
+            return _shapely_unary_union(gs)
+        except Exception:
+            pass
+    from shapely import make_valid as _mv, set_precision as _sp
+    fixed = []
+    for g in gs:
+        try:
+            fixed.append(g if g.is_valid else _mv(g))
+        except Exception:
+            try:
+                fixed.append(g.buffer(0))
+            except Exception:
+                continue
+    try:
+        return _shapely_unary_union(fixed)
+    except Exception:
+        return _shapely_unary_union([_sp(g, 0.001) for g in fixed])
 
 import governance as _gov   # 结构治理（v6.56）：交接校验/变更记录/状态登记/阶段追溯
+from version import ENGINE_VERSION  # 图面页脚版本号单一出处
 import road_standard as _road_std  # 道路规范单一入口（v6.66 item15：501 两档/501.3 门/NC-3 账）
 
 # ---- areas/area_meta 配对守关（v6.66 item1b，zip 对齐审计路由）----
@@ -334,6 +368,8 @@ for _pal_d in PALETTES.values():
     # （待核查），不作身份断言；OMAP 端故意不入 AREA_CODES、
     # 走未决通道（见 omap_export 注记）。
     _pal_d.setdefault("garden_unconfirmed", "#CFE8F7")
+    # 速度推断 405 provisional：浅蓝待勘呈现，不画已确认白
+    _pal_d.setdefault("forest_provisional", "#CFE8F7")
 
 
 # ---------------- 基础工具 ----------------
@@ -4596,8 +4632,11 @@ def _footer_layout(lines, fig_w_mm, fig_h_mm, measure,
             _w = measure(_t, _base_pt)
             if _w <= _av:
                 _groups.append([(_t, _base_pt)])
-            elif _av / _w >= 0.75:
-                # 缩至 ≥75% 可单行：缩字单行，少占一行边距
+            elif _av / _w >= 0.75 and _fit_footer_fontsize(
+                    _t, _base_pt, _av, measure) >= 4.0:
+                # 缩至 ≥75% 且不破 4pt 下限可单行；破下限
+                # 改折行（五项清单3：旧缩字无下限，UBC 主行
+                # 缩到 3.45pt 仍叠行）
                 _groups.append([(_t, _fit_footer_fontsize(
                     _t, _base_pt, _av, measure))])
             else:
@@ -4613,7 +4652,13 @@ def _footer_layout(lines, fig_w_mm, fig_h_mm, measure,
                 or 7.6 / (_n_try - 1) >= 0.36 * _base_pt):
             break
     _n = sum(len(_g) for _g in _groups)
-    _pitch = 2.9 if _n <= 1 else min(2.9, 7.6 / (_n - 1))
+    # 行距下限 1.2×字高（五项清单3）：旧 pitch 压到
+    # 0.95mm<4pt字高1.41mm 必叠行。行数多时顶基线
+    # 超出 13mm 底边距，由 caller 扩图纸长高承接，
+    # 不再压行距硬塞。
+    _pitch = 2.9 if _n <= 1 else max(
+        1.2 * _base_pt * 0.3528,
+        min(2.9, 7.6 / (_n - 1)))
     # 阅读序（v6.66 验收 BCCH 页脚折行乱序修复）：逻辑行
     # 自下而上堆叠（主行在底，旧版位置不变），但每条
     # 逻辑行折出的多段必须自上而下读——首段在本组最高
@@ -4784,6 +4829,15 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     if _road_surf_u is None:
         print("  渲染：⚠ 条纹路面裁断未启用（路面几何构造"
               "失败），407/409 条纹按未裁口径绘制")
+    # 出图顺序合同（2026-12-20 不得覆盖正确基底守卫）：
+    # 基底0.4 < 待勘0.8 < 植被1.2 < 水1.6 < 道路面2.0
+    # < 等高线3 < 道路线5 < 建筑6 < 符号7。几何已在终局
+    # 互斥差分中切净，zorder 是第二道防线（同层 areas 后画
+    # 压 canopy，与差分 claim 顺序一致）。
+    import ground_identity as _gi_z
+    _LZ = _gi_z.LAYER_ZORDER
+    def _face_z(_kind):
+        return _LZ[_gi_z.kind_layer(_kind)]
     for kind, poly in canopy:
         if _water_union is not None:
             try:
@@ -4801,7 +4855,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
             polys = [poly]
         for p in polys:
             if p.is_valid and not p.is_empty:
-                ax.add_patch(_fill_patch(p, pal[kind], 0.5))
+                ax.add_patch(_fill_patch(p, pal[kind], _face_z(kind)))
                 if kind in ("under_slow", "under_fight"):
                     # 灌木层符号（ISOM 407/409）：底色上加绿色
                     # **横线**纹（朝北向）。v6.34（审计 R13/
@@ -4840,12 +4894,12 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                     if _segs:
                         ax.add_collection(_LC(
                             _segs, colors=_scr_green,
-                            linewidths=_lw(_scr_lw), zorder=0.55))
+                            linewidths=_lw(_scr_lw), zorder=_face_z(kind)+0.05))
                     for _ring in [p.exterior, *p.interiors]:
                         ax.add_patch(MplPolygon(
                             np.asarray(_ring.coords), closed=True,
                             facecolor="none", edgecolor=_scr_green,
-                            lw=0.6, alpha=0.65, zorder=0.55))
+                            lw=0.6, alpha=0.65, zorder=_face_z(kind)+0.05))
 
     # 床面黑边取舍（engine-landing 第五轮，任务 4b）：
     # 成图取舍口径——床面黑边只在床与硬面相邻时成立
@@ -4894,11 +4948,11 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     # 土地覆盖照旧画在冠层之上、以 OSM 测绘为准。v6.36：campus
     # （校园/机构容器用地）同入下层——它只是底色背景，面内的
     # 冠层、公园、球场等一律以各自图层为准（漏林修复）。
-    for _under in (True, False):
-        for kind, poly in sorted(areas, key=lambda a: -a[1].area):
-            if (kind in ("forest", "forest_unknown",
-                          "campus")) != _under:
-                continue
+    for kind, poly in sorted(
+            areas,
+            key=lambda a: (_face_z(a[0]), -a[1].area)):
+        if True:
+            _z = _face_z(kind)
             polys = list(poly.geoms) if isinstance(poly, MultiPolygon) \
                 else [poly]
             for p in polys:
@@ -4932,7 +4986,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                 # 裁定），不到此处。
                                 ax.add_patch(_fill_patch(
                                     _rp, pal["garden"],
-                                    0.4 if _under else 1,
+                                    _z,
                                     edgecolor="#000000"
                                     if _bed_edge(_rp)
                                     else "none",
@@ -4948,7 +5002,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                 # 白、不冒充已判级。
                                 ax.add_patch(_fill_patch(
                                     _rp, pal["veg_pending"],
-                                    0.4 if _under else 1,
+                                    _z,
                                     edgecolor="#7FB8DC",
                                     lw=0.5, hatch="...."))
                                 continue
@@ -5001,7 +5055,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     _MplPathW(_verts, _codes),
                                     facecolor=pal[kind],
                                     edgecolor="none",
-                                    zorder=0.4 if _under else 1))
+                                    zorder=_z))
                             elif kind == "construction":
                                 # 施工面（第十四轮，Lijian
                                 # 2026-11-29 批）：709 是赛事
@@ -5014,7 +5068,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                 # 包附注，不上图面符号。
                                 ax.add_patch(_fill_patch(
                                     _rp, pal["construction"],
-                                    0.4 if _under else 1))
+                                    _z))
                             elif kind == "garden":
                                 # 花园（r121 修正，v6.52 口径
                                 # 废止）：只画橄榄绿种植面打底，
@@ -5032,7 +5086,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                 # 由面几何差分露出（见 G4）。
                                 ax.add_patch(_fill_patch(
                                     _rp, pal["garden"],
-                                    0.4 if _under else 1))
+                                    _z))
                             elif kind == "flowerbed":
                                 # 花坛 → ISSprOM 520 橄榄
                                 # （2026-11-25 合规批，审计
@@ -5047,7 +5101,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                 # 线与面形表达，不靠格网）。
                                 ax.add_patch(_fill_patch(
                                     _rp, pal["garden"],
-                                    0.4 if _under else 1))
+                                    _z))
                             elif kind == "bed_lav":
                                 # 补画床 → 同 flowerbed 走
                                 # 520 橄榄（2026-11-25 合规
@@ -5057,7 +5111,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                 # 格＝709，退出常设底图）。
                                 ax.add_patch(_fill_patch(
                                     _rp, pal["garden"],
-                                    0.4 if _under else 1,
+                                    _z,
                                     edgecolor="#000000"
                                     if _bed_edge(_rp)
                                     else "none",
@@ -5070,7 +5124,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     closed=True, facecolor="none",
                                     edgecolor="#808080",
                                     lw=_lw(0.18),
-                                    zorder=0.4 if _under else 1))
+                                    zorder=_z))
                             elif kind == "roof":
                                 # 屋顶/凉棚：ISSprOM 522
                                 # Canopy（黑边 0.1、填充黑
@@ -5093,8 +5147,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     if style == "sprint"
                                     else "#808080",
                                     lw=_lw(0.1),
-                                    zorder=0.4 if _under
-                                    else 1))
+                                    zorder=_z))
                             else:
                                 # v6.41：默认实心填充同走复合
                                 # 路径保孔（areas 侧植被面带孔
@@ -5103,7 +5156,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                 # 不动）。
                                 ax.add_patch(_fill_patch(
                                     _rp, pal[kind],
-                                    0.4 if _under else 1))
+                                    _z))
                             if kind == "residential" and style == "sprint":
                                 # 禁入面收口（v6.63）：520 橄榄面黑细边
                                 # 收口（ISSprOM 520 边界 ≥0.1 mm），
@@ -5114,7 +5167,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     np.asarray(_rp.exterior.coords),
                                     closed=True, facecolor="none",
                                     edgecolor="black", lw=0.6,
-                                    zorder=1.01))
+                                    zorder=_z+0.01))
                             if kind == "flowerbed" \
                                     and _bed_edge(_rp):
                                 # 花坛硬边（v6.36，E1；第五
@@ -5126,7 +5179,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     np.asarray(_rp.exterior.coords),
                                     closed=True, facecolor="none",
                                     edgecolor="black",
-                                    lw=_lw(0.1), zorder=1.01))
+                                    lw=_lw(0.1), zorder=_z+0.01))
                             if kind == "garden":
                                 # 花园 520 黑边（v6.63，论坛候
                                 # 选 #6）：ISSprOM 2019-2 明文
@@ -5141,7 +5194,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                     np.asarray(_rp.exterior.coords),
                                     closed=True, facecolor="none",
                                     edgecolor="black",
-                                    lw=_lw(0.1), zorder=1.01))
+                                    lw=_lw(0.1), zorder=_z+0.01))
     # 地物边界：植被界为点线（ISOM），水岸为细线——图面立刻"收口"
     # 水岸线只描「全部水面并集」的轮廓：逐个水面描边时，重叠的
     # 大水面（如海湾 natural=water 面与自建海面）的内边界会以
@@ -5161,7 +5214,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                 if len(_rc) >= 2:
                     _rx, _ry = zip(*_rc)
                     ax.plot(_rx, _ry, color="#14486E", lw=0.5,
-                            alpha=0.65, zorder=2)
+                            alpha=0.65, zorder=_LZ["water"]+0.05)
     for kind, poly in areas:
         if kind == "water":
             continue
@@ -6528,6 +6581,33 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
         except Exception:
             pass
 
+    # v6.69 道路线符号强平滑（road_smooth）：_r22_smooth_polyline
+    # 此前无调用点。路口节点（同顶点出现于 ≥2 路段）与端点钉住，
+    # 漂移封顶 0.5 m（项目判断值，规范沉默）；失败回退 Chaikin 限幅。
+    # ORIMAP_ROAD_SMOOTH=0 关闭（回 v6.68 口径）。
+    _rs_on = os.environ.get("ORIMAP_ROAD_SMOOTH", "1") != "0"
+    _rs_pins = set()
+    if _rs_on:
+        try:
+            import road_smooth as _rsm
+            _rs_pins = _rsm.pinned_nodes(
+                [_pc for _pl in road_plans
+                 for _pc in _pl.get("pieces", ()) if len(_pc) >= 2])
+        except Exception as _rse:
+            print(f"  道路平滑：⚠ 初始化失败（{_rse}），按 v6.68 口径")
+            _rs_on = False
+
+    def _road_piece_smooth(_pc):
+        if _rs_on:
+            try:
+                _o = _rsm.smooth_piece(_pc, _r22_smooth_polyline,
+                                       _rs_pins, 0.5)
+                if len(_o) >= 2:
+                    return _o
+            except Exception:
+                pass
+        return _chaikin_capped(_pc)
+
     for passes in (0, 1):
         for (hw, coords), plan in _gov.paired(
                 roads, road_plans,
@@ -6628,7 +6708,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                                         solid_capstyle="butt",
                                         solid_joinstyle="round")
                         continue
-                    _cs2, _ext = _ext_ends(_chaikin_capped(_pc),
+                    _cs2, _ext = _ext_ends(_road_piece_smooth(_pc),
                                            _half_m)
                     xs, ys = zip(*_cs2)
                     _cap = "butt"  # 追加二·3：死端亦平头收口（旧口径非共享端 round 端帽＝圆头桩）
@@ -6674,7 +6754,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                 # 线符号同走 Chaikin 限幅平滑（第五轮
                 # F4：锐角折角在成图口径下不存在，带符
                 # 号路已平滑、线符号路此前漏网）
-                _cs_line = _chaikin_capped(_pc)
+                _cs_line = _road_piece_smooth(_pc)
                 # 注：曾试线符号按带路面裁止（F3 补），
                 # 实测清单 17 交汇黑格纹丝不动（黑源非
                 # 线划穿带）而西线 19 项被裁伤（0.879→
@@ -7490,7 +7570,8 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
         # 13 mm 下边距内），不精简高程子句（来源署名不减）、
         # 不缩小字号。文案措辞仍为拟稿（未定项，见
         # FOOTER-WARNING-DESIGN.md），验收渲染时复核。
-        _footer_txt = ("Training map - auto-generated, not field-checked. "
+        _footer_txt = (f"Generator {ENGINE_VERSION}. "
+                       "Training map - auto-generated, not field-checked. "
                        "Data: (c) OpenStreetMap contributors (ODbL); elevation: "
                        + ("HRDEM (NRCan LiDAR DTM, Open Government Licence - Canada)."
                           if elev_source == "hrdem" else
@@ -7543,14 +7624,34 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                 _tmp.remove()
             return _w_px / fig.dpi * 25.4
 
-        for _t, _fs, _base_mm in _footer_layout(
-                _footer_lines, fig_w_mm, fig_h_mm, _measure_footer,
-                # 比例尺保留区右端：条自 x=8 mm 起、3 段
-                # ×100 m，「300 m」标签以条右端为中心——
-                # 保留区须含标签右半宽（实测），只避条身
-                # 会让标签压住上行首字（UBC/KEW 实证）。
-                bar_right_mm=8 + 300000.0 / scale
-                + _measure_footer("300 m", 7) / 2.0):
+        _flayout = _footer_layout(
+            _footer_lines, fig_w_mm, fig_h_mm, _measure_footer,
+            bar_right_mm=8 + 300000.0 / scale
+            + _measure_footer("300 m", 7) / 2.0)
+        _ftop = max((_b + _fs * 0.3528
+                     for _t, _fs, _b in _flayout), default=0.0)
+        if _ftop + 1.0 > 13.0:
+            # 页脚行多：图纸长高、图面与信息带上移，
+            # 比例尺不变（五项清单3 页脚逃逸通道）
+            _extra = _ftop + 1.0 - 13.0
+            _new_h = fig_h_mm + _extra
+            fig.set_size_inches(fig_w_mm / 25.4, _new_h / 25.4)
+            ax.set_position([8 / fig_w_mm,
+                             (13 + _extra) / _new_h,
+                             map_w_mm / fig_w_mm,
+                             map_h_mm / _new_h])
+            sb.set_position([8 / fig_w_mm,
+                             (13 + _extra + map_h_mm) / _new_h,
+                             map_w_mm / fig_w_mm, 17 / _new_h])
+            _sbax.set_position([8 / fig_w_mm, 6.0 / _new_h,
+                                3 * (100000.0 / scale) / fig_w_mm,
+                                6.6 / _new_h])
+            print(f"  页脚 {len(_flayout)} 行超出底边距，"
+                  f"图纸长高 {_extra:.1f} mm 至 "
+                  f"{fig_w_mm:.0f}×{_new_h:.0f} mm（行距不压、"
+                  f"比例尺不变）")
+            fig_h_mm = _new_h
+        for _t, _fs, _base_mm in _flayout:
             fig.text(_FOOTER_RIGHT_FRAC, _base_mm / fig_h_mm, _t,
                      fontsize=_fs, ha="right", color="#666666")
     fig.savefig(f"{out_base}.png", dpi=600)
@@ -8054,6 +8155,47 @@ def _parking_defence(areas, canopy_draw, parking_polys):
 # 锚点距当前图心 ≤150 m 才适用（place-based 发现，
 # 与 lidar_data 的 M1 格自动发现同范式）；他处出图
 # 无此文件命中、行为不变。
+# 侧车目录缺失登记（2026-12-21 餐厅门口植被被忽略）：
+# 支线副本打包时 datasets/ 下整套裁定侧车被剥掉，
+# ruling-faces 落图 0 面（U01 410 带+餐厅门前 520 全丢），
+# 而交付门仍 PASS_WITH_WARNING——缺失只打印不入账。
+# 目录本身是随包资产（他处出图无文件命中属正常，
+# 目录不存在＝包不完整），故登记后入交付门 FAIL。
+_MISSING_SIDECAR_DIRS = []
+
+
+_EXPECTED_SIDECAR_DIRS = [
+    "bank-rulings", "building-verdicts", "builtfix-rulings",
+    "detailaudit-holes", "detailaudit-seams", "face-verdicts",
+    "identity-renames", "line-suppressions", "lot-bays",
+    "lot-steps", "osm-area-suppressions", "paved-supplements",
+    "pending-open", "plan-suppressions", "platform-edges",
+    "platform-outlines", "roof-verdicts", "ruling-faces",
+    "shore-bank-candidates", "stairways", "veg-overprint-cuts"]
+
+
+def _sidecar_completeness():
+    """交付门前全量扫描：目录缺失或空目录（文件被剥）均登记。
+    返回缺失/空目录名列表（与加载时登记并集）。"""
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "datasets")
+    bad = []
+    for d in _EXPECTED_SIDECAR_DIRS:
+        path = os.path.join(base, d)
+        if not os.path.isdir(path) or not any(
+                os.path.isfile(os.path.join(path, f))
+                for f in os.listdir(path)):
+            bad.append(d)
+    return sorted(set(bad) | set(_MISSING_SIDECAR_DIRS))
+
+
+def _note_missing_sidecar(_dir):
+    _name = os.path.basename(_dir.rstrip("/"))
+    if _name not in _MISSING_SIDECAR_DIRS:
+        _MISSING_SIDECAR_DIRS.append(_name)
+    print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+
+
 _RF_S_LAT, _RF_S_LON = 49.2417, -123.1120
 _RF_S_KX = 111319.9 * math.cos(math.radians(_RF_S_LAT))
 _RF_S_KY = 111319.9
@@ -8071,7 +8213,7 @@ def _platform_step_lines_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "platform-edges")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -8113,7 +8255,7 @@ def _line_suppressions_apply(edges, proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "line-suppressions")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return edges
         _ents = []
         for _fn in sorted(os.listdir(_dir)):
@@ -8188,7 +8330,7 @@ def _platform_outlines_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "platform-outlines")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return None
         from shapely.geometry import Polygon as _SPg
         for _fn in sorted(os.listdir(_dir)):
@@ -8248,7 +8390,7 @@ def _lot_step_outline_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "lot-steps")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return None
         from shapely.geometry import Polygon as _SPg23
         for _fn in sorted(os.listdir(_dir)):
@@ -8298,7 +8440,7 @@ def _lot_bay_band_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "lot-bays")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return None
         from shapely.geometry import Polygon as _SPgB
         for _fn in sorted(os.listdir(_dir)):
@@ -8352,7 +8494,7 @@ def _bank_rulings_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "bank-rulings")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -8405,7 +8547,7 @@ def _paved_supplements_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "paved-supplements")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return out
         from shapely.geometry import Polygon as _SPp
         for _fn in sorted(os.listdir(_dir)):
@@ -8462,7 +8604,7 @@ def _detailaudit_holes_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "detailaudit-holes")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -8515,7 +8657,7 @@ def _detailaudit_seams_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "detailaudit-seams")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -8608,7 +8750,7 @@ def _veg_overprint_cuts_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "veg-overprint-cuts")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -9300,7 +9442,7 @@ def _stairways_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "stairways")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -9340,7 +9482,7 @@ def _osm_area_suppressions():
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "osm-area-suppressions")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -9370,7 +9512,7 @@ def _plan_suppressions_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "plan-suppressions")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -9417,7 +9559,7 @@ def _ruling_faces_for(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "ruling-faces")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return faces, cuts, note
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -9713,7 +9855,7 @@ def _bf_rulings(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "builtfix-rulings")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return _out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -9801,7 +9943,7 @@ def _bf_building_verdicts(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "building-verdicts")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return _out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -9945,7 +10087,7 @@ def _bf_face_verdicts(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "face-verdicts")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return _out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -10060,7 +10202,7 @@ def _identity_renames(proj):
             os.path.dirname(os.path.abspath(__file__)),
             "datasets", "identity-renames")
         if not os.path.isdir(_dir):
-            print(f"  ⚠ 侧车目录缺失，该侧车整类跳过（数据缺失而非无此数据）：{_dir}")
+            _note_missing_sidecar(_dir)
             return _out
         for _fn in sorted(os.listdir(_dir)):
             if not _fn.endswith(".json"):
@@ -11394,7 +11536,15 @@ def _builtfix_final_pass(areas, buildings, proj,
         _touch = set()
         for _i in _cand:
             _k, _p = areas[_i]
+            # Olive 520 display garden/flowerbed is a forbidden
+            # management identity, not vegetation under a paved
+            # platform: neighbour recut by hard faces ate the
+            # QE Large Quarry Garden (3715 -> 700 m2 in bbox,
+            # 2026-12-21).  Paths were already cut out by
+            # _garden_path_cut; final partition claims olive
+            # before road.  Buildings still cut garden above.
             if _k in _BF_HARD or _k == "roof" \
+                    or _k in ("garden", "flowerbed", "bed_lav") \
                     or _p is None or _p.is_empty:
                 continue
             _np = _local_cut(_p, _htree, _hard_new)
@@ -11777,9 +11927,23 @@ def main():
     ap.add_argument("--mode", choices=["normal", "score"], default="normal",
                     help="赛制：normal 普通顺序赛（默认）；score 积分赛"
                          "（无固定顺序，按检查点代码定分）")
+    ap.add_argument("--veg-smooth-mode",
+                    choices=["guarded", "corner",
+                             "redistribute"],
+                    default="guarded",
+                    help="棋盘格植被界线圆法：guarded 原守卫"
+                         "回退（默认）；corner A 小σ圆角保"
+                         "等级面积；redistribute B 面积再分"
+                         "配溶解棋盘格（待裁决）")
     ap.add_argument("--time-limit", type=int, default=None,
                     help="积分赛限时（分钟），印在说明表表头与地图侧栏")
     args = ap.parse_args()
+    try:
+        import lidar_lowband as _lb_mode
+        _lb_mode.VEG_SMOOTH_MODE = args.veg_smooth_mode
+        print(f"  植被界线圆法模式：{args.veg_smooth_mode}")
+    except Exception as _mode_e:
+        print(f"  ⚠ 植被界线圆法模式设置失败（{_mode_e}）")
 
     # 运行环境指纹（补强批乙3，2026-12-04）：日志开头打印
     # Python/Shapely/GEOS/NumPy/GDAL/PROJ 版本、平台与 lockfile
@@ -16568,6 +16732,10 @@ def main():
     # 案：场内分隔带是平面）。
     _identity_faces_pending = []
     try:
+        # 合并轮修复：身份层用 _uu，但其赋值在 DTM 平面段
+        # 内；HRDEM 缺席时平面段跳过、_uu 未绑定，身份层
+        # 整层陪葬（QE 降级跑实测）。入口自带 robust 版。
+        from ground_identity import robust_union as _uu
         import ortho_identity as _oi_mod
         # v6.66 item6：Esri 回退不得依赖台面段顺带构建的
         # _ortho——无 HRDEM 的图框台面段整段跳过、_ortho
@@ -16634,9 +16802,20 @@ def main():
             # 注：床作用域曾试按铺装面外扩 10 m 放宽，
             # 实测场缘身份床反增（清单 29 违格 9→14）
             # ——已回退，床目标仍走主作用域。
+            # 林地身份面内草坪切分（2026-12-20）：把
+            # forest_unknown 面作草坪辨识作用域传入——
+            # 身份面圈进的草坪由此被正射认出、经纠错
+            # 覆盖从林地身份面切出（见 ortho_identity.
+            # faces forest_lawn_zones_xy 注）。
+            _forest_lawn_zones_i = [
+                _p_i for _k_i, _p_i in areas
+                if _k_i == "forest_unknown"
+                and _p_i is not None and not _p_i.is_empty]
             _ifaces, _istats = _oi.faces(
                 _zones_i, _planes_i, _pk_i, [],
-                overlay=True, veg_zones_xy=_veg_zones_i)
+                overlay=True, veg_zones_xy=_veg_zones_i,
+                forest_lawn_zones_xy=_forest_lawn_zones_i,
+                ground_grid=_lb_grid)
             _identity_faces_pending = [
                 (_k3, _p3) for _k3, _p3, _a3 in _ifaces]
             _ia = _istats.get("areas", {})
@@ -16646,7 +16825,16 @@ def main():
                   f"{_ia.get('park', 0):.0f} m²、栽植带 "
                   f"{_ia.get('planting_bed', 0):.0f} m²、"
                   f"植被地面 {_ia.get('green_ground', 0):.0f}"
-                  f" m²；停车场面 {len(_pk_i)} 个已排除；"
+                  f" m²；林内草坪格 "
+                  f"{_istats.get('forest_lawn_cells', 0)} m²；"
+                  f"green_ground 地面门 VEGD 格 "
+                  f"{_istats.get('green_ground_vegd_cells_before', 0)}"
+                  f"→{_istats.get('green_ground_vegd_cells_after', 0)}"
+                  f"（冠层读数剔除 "
+                  f"{_istats.get('green_ground_vegd_cells_dropped_canopy', 0)}"
+                  f"、证据缺席保留 "
+                  f"{_istats.get('green_ground_vegd_cells_unknown_kept', 0)}）；"
+                  f"停车场面 {len(_pk_i)} 个已排除；"
                   f"纠错覆盖在判级前接入）")
     except Exception as _oie:
         print(f"  正射身份层：⚠ 跳过（{_oie}）")
@@ -17003,6 +17191,42 @@ def main():
                   f"（{[s[0] for s in _sw_inj]}，532 管线）")
     except Exception as _swe:
         print(f"  综合：⚠ 侧车梯段注入跳过（{_swe}）")
+    # v6.68 patch1/2 修订：步道正射横断面采样（未标宽度
+    # 估算＋林地/公园未知表面露段确认）。只采 footway/path
+    # 且（无 surface 或无 width）者；影像不可用明示跳过，
+    # 分类回退既有口径并在注记留痕。
+    try:
+        if _ortho is not None and _ortho.ok and style == "sprint":
+            _n_tr = _n_surf = _n_wid = 0
+            for (_h, _cs), _m in _gov.paired(
+                    roads, org_meta["road_meta"],
+                    "正射步道采样 roads/road_meta"):
+                if _h not in ("footway", "path") \
+                        or len(_cs) < 2:
+                    continue
+                if _m.get("surface") and _m.get("width"):
+                    continue
+                _tr = _ortho.path_transect(_cs)
+                if not _tr:
+                    continue
+                _n_tr += 1
+                _m["ortho_exposed_frac"] = _tr["exposed_frac"]
+                if _tr.get("surface"):
+                    _m["ortho_surface"] = _tr["surface"]
+                    _n_surf += 1
+                if _tr.get("width_m"):
+                    _m["ortho_width_m"] = _tr["width_m"]
+                    _m["width_uncertain"] = abs(_tr["width_m"]-1.8) < 0.5  # v668 near-threshold
+                    _n_wid += 1
+            print(f"  综合：步道正射横断面 {_n_tr} 段"
+                  f"（露段表面确认 {_n_surf}、宽度估算 "
+                  f"{_n_wid}，v6.68 修订）")
+        else:
+            print("  综合：⚠ 步道正射横断面跳过"
+                  "（影像不可用或非 sprint）——宽度/表面"
+                  "回退标签与语境口径")
+    except Exception as _tre:
+        print(f"  综合：⚠ 步道正射横断面跳过（{_tre}）")
     road_records = _gen.build_road_records(org_meta["road_meta"],
                                            style=style)
     road_plans = _gen.analyse_road_network(
@@ -20071,6 +20295,20 @@ def main():
                                "green_ground")
                      and _p is not None and not _p.is_empty])
 
+                # v6.69 L6：冠层 CHM 证据。HRDEM DSM−DTM 已给出的
+                # 密闭冠层（mean_frac≥0.60，与公园冠层降级同阈）
+                # 是输入端已有证据，此前转换站不读；过半重叠则
+                # 视为有 405 证据，不转草坪。
+                _chm_id = None
+                try:
+                    _chm_ps = [_r["poly"] for _r in canopy_records
+                               if (_r.get("mean_frac") or 0) >= 0.60
+                               and _r.get("poly") is not None
+                               and not _r["poly"].is_empty]
+                    _chm_id = _uu_v(_chm_ps) if _chm_ps else None
+                except Exception:
+                    _chm_id = None
+
                 def _lawn_campus(_lst, _drop_discs=False):
                     _out, _n, _a = [], 0, 0.0
                     for _k, _p in _lst:
@@ -20084,6 +20322,11 @@ def main():
                                 if _conv and _wood_id is not None \
                                         and _p.intersection(
                                             _wood_id).area \
+                                        >= 0.5 * _p.area:
+                                    _conv = False
+                                if _conv and _chm_id is not None \
+                                        and _p.intersection(
+                                            _chm_id).area \
                                         >= 0.5 * _p.area:
                                     _conv = False
                             except Exception:
@@ -20101,7 +20344,8 @@ def main():
                                             >= 0.5 * _p.area:
                                         _conv = False
                                 except Exception:
-                                    pass
+                                    # v6.69 N1：证据门失败按保留处理
+                                    _conv = False
                         if _conv:
                             if _drop_discs:
                                 import math as _m_cw
@@ -20128,7 +20372,10 @@ def main():
                             try:
                                 import ground_identity \
                                     as _gi_cw
-                                if _gi_cw.meets_402(_p, scale):
+                                if _gi_cw.canopy_ground_infer(
+                                        _p) == "pending":
+                                    _nk_cw = "veg_pending"
+                                elif _gi_cw.meets_402(_p, scale):
                                     _nk_cw = "open_trees"
                             except Exception:
                                 pass
@@ -23469,6 +23716,44 @@ def main():
                             and not _s_id.is_empty \
                             and _s_id.area >= 1.0:
                         _id_kept.append((_k_id, _s_id))
+            # 身份面内部优先级（2026-12-20 草坪切分）：
+            # park 草坪身份（CoV 定界＋Esri 夏季地面证据）
+            # 胜 green_ground/planting_bed（冬照 VEGD 多为
+            # 冠层读数）——后者落位前按 park 身份并集差
+            # 分切除。否则两类身份面重叠、终局互斥划分
+            # 植被优先，草坪被判级绿/405 盖掉，身份证据
+            # 在落位一步丢失（QE：405 压草坪 60%）。
+            try:
+                _park_id_u = _uu_id(
+                    [p for k, p in _id_kept if k == "park"]) \
+                    if any(k == "park" for k, _p in _id_kept) \
+                    else None
+                if _park_id_u is not None \
+                        and not _park_id_u.is_empty:
+                    _id_kept2, _park_cut_id = [], 0.0
+                    for _k_id, _p_id in _id_kept:
+                        if _k_id in ("green_ground",
+                                     "planting_bed"):
+                            _q_id = _p_id.difference(_park_id_u)
+                            _park_cut_id += _p_id.area - _q_id.area
+                            for _s_id in (
+                                    list(_q_id.geoms)
+                                    if hasattr(_q_id, "geoms")
+                                    else [_q_id]):
+                                if _s_id.geom_type == "Polygon" \
+                                        and not _s_id.is_empty \
+                                        and _s_id.area >= 1.0:
+                                    _id_kept2.append((_k_id, _s_id))
+                        else:
+                            _id_kept2.append((_k_id, _p_id))
+                    if _park_cut_id >= 0.5:
+                        print(f"  综合：草坪身份优先——切除"
+                              f"植被地面/栽植带身份面重叠部 "
+                              f"{_park_cut_id:.0f} m²"
+                              f"（夏照地面证据胜冬照冠层读数）")
+                    _id_kept = _id_kept2
+            except Exception as _pce:
+                print(f"  综合：⚠ 草坪身份优先切除跳过（{_pce}）")
             # 裁定优先（v6.66 验收 item33）：身份裁定
             # （identity-renames 参照足迹）是地面身份定案，
             # 优先级高于正射身份层——身份断言面
@@ -24019,12 +24304,23 @@ def main():
                            "异地/覆盖不足，本地回退判级")
             try:
                 from shapely.geometry import box as _box_fb
+                _hard_fb = None
+                try:
+                    from shapely.ops import unary_union as _uu_fb
+                    _hard_fb = _uu_fb(
+                        [p for k, p in areas
+                         if k in ("paved", "campus",
+                                  "construction")]
+                        + list(buildings or ()))
+                except Exception:
+                    _hard_fb = None
                 areas, canopy_draw, _fb_st = \
                     _gi_fb.local_fallback_grading(
                         areas, canopy_draw,
                         _box_fb(-half_w, -half_h,
                                 half_w, half_h),
-                        scale, signal_fn=_sig_fn)
+                        scale, signal_fn=_sig_fn,
+                        hard_u=_hard_fb)
                 _evidence["fallback_applied"] = True
                 _evidence["fallback_stats"] = _fb_st
                 _fb_oof = sum(int(_fb_st.get(_k) or 0)
@@ -24271,6 +24567,12 @@ def main():
                 # 09(ii) 仪器项读 npz 的 G_preH，缺失记 FAIL）。
                 if _gc_res.get("grid_preH") is not None:
                     _sv_gc["G_preH"] = _gc_res["grid_preH"]
+                # 五项清单1：410 守卫未应用格掩膜落盘，
+                # 对象/格级可查，不只台账汇总。
+                if _gc_res.get("guard410_not_applied_mask") \
+                        is not None:
+                    _sv_gc["GUARD410_NOT_APPLIED"] = \
+                        _gc_res["guard410_not_applied_mask"]
                 _np_gc.savez_compressed(
                     f"{base}-grading.npz", **_sv_gc)
                 with open(f"{base}-grading-ledger.json",
@@ -24350,7 +24652,7 @@ def main():
     # 仍按终局覆盖处理面内子段）；真在可见铺装面内
     # 的段无非铺装覆盖、维持裁除（平面吸收则不变）。
     try:
-        from shapely.ops import unary_union as _uu_rs
+        from ground_identity import robust_union as _uu_rs
         from shapely.geometry import LineString as _LS_rs
         _cov_rs = [p for k, p in areas
                    if k not in ("paved", "campus",
@@ -24408,6 +24710,8 @@ def main():
                            f"{_rescued_n} 段/"
                            f"{_rescued_m:.0f} m")
     except Exception as _rse:
+        import traceback as _tb_rse
+        _tb_rse.print_exc()
         print(f"  综合：⚠ 裁线救援跳过（{_rse}）")
 
     # 残格回填＋植被让硬面终局差分（engine-landing 第
@@ -24479,7 +24783,7 @@ def main():
         except Exception:
             pass
         if _hard_parts2:
-            from shapely.ops import unary_union as _uu_h
+            from ground_identity import robust_union as _uu_h
             _hard_u2 = _uu_h(_hard_parts2)
             _cut_h = 0.0
 
@@ -24631,7 +24935,7 @@ def main():
                 "parking_polys_identity") \
                 or org_meta.get("parking_polys") or []
         if _divs_src and _pks_src:
-            from shapely.ops import unary_union as _uu_isl
+            from ground_identity import robust_union as _uu_isl
             _pk_u2 = _uu_isl(
                 [p if p.is_valid else p.buffer(0)
                  for p in _pks_src
@@ -24802,7 +25106,7 @@ def main():
                    or [])
                   if p is not None and not p.is_empty]
         if _pk_ps:
-            from shapely.ops import unary_union as _uu_pk
+            from ground_identity import robust_union as _uu_pk
             _pk_u = _uu_pk([p if p.is_valid else p.buffer(0)
                             for p in _pk_ps])
         if _pk_u is not None:
@@ -25176,7 +25480,7 @@ def main():
                 _gov.PROCS.set("detailaudit_holefill", "off",
                                "无适用侧车")
             else:
-                from shapely.ops import unary_union as _uu_dh
+                from ground_identity import robust_union as _uu_dh
                 _DH_VEGK = ("park", "open", "forest",
                             "veg_slow", "under_slow",
                             "veg_walk", "under_fight",
@@ -25363,7 +25667,7 @@ def main():
                 _gov.PROCS.set("detailaudit_seamfill", "off",
                                "无适用侧车")
             else:
-                from shapely.ops import unary_union as _uu_ds
+                from ground_identity import robust_union as _uu_ds
                 _ds_stats = {"filled": 0, "warn": 0, "skip": 0}
                 for _ent in _ds_entries:
                     _sid = _ent["seam_id"]
@@ -25734,6 +26038,130 @@ def main():
             _road_fin = _road_surface_union(areas, road_plans)
         except Exception:
             _road_fin = None
+        # 判级面让草坪身份（2026-12-20 合并轮套入
+        # lawn-priority 支线）：判级前先切——身份草坪面
+        # （park 身份并集）处切除判级/分级面（areas+canopy）
+        # 重叠部，文献门 cell 与 406 下限不再压草坪；终局
+        # 互斥划分同口径兜底（见下）。
+        _lawn_id_u_fin = None
+        try:
+            from ground_identity import robust_union as _uu_lawn
+            _lp_fin = [p for k, p in
+                       (_identity_kept_r5 or ())
+                       if k == "park" and p is not None
+                       and not p.is_empty]
+            if _lp_fin:
+                _lawn_id_u_fin = _uu_lawn(_lp_fin)
+                areas, canopy_draw, _lawn_pre_st = \
+                    _gi_fin.cut_graded_by_lawn(
+                        areas, canopy_draw, _lawn_id_u_fin)
+                org_meta["area_meta"] = _resync_meta_len(
+                    areas, org_meta["area_meta"],
+                    "判级面让草坪身份切分后")
+                try:
+                    _evidence["lawn_priority_pre_gate"] = \
+                        _lawn_pre_st
+                except Exception:
+                    pass
+                print(f"  综合：判级面让草坪身份（判级前）"
+                      f"切 {_lawn_pre_st['faces_cut']} 面／"
+                      f"{_lawn_pre_st['cut_m2']:.0f} m²"
+                      f"（{_lawn_pre_st['cut_by_kind_m2']}；"
+                      f"草坪身份 {_lawn_id_u_fin.area:.0f} m²，"
+                      f"地面身份优先于冠层推断）")
+        except Exception as _lawn_e:
+            print(f"  综合：⚠ 判级面让草坪身份（判级前）"
+                  f"跳过（{_lawn_e}），终局兜底仍在")
+        # provisional_405 候选进文献门（2026-12-21 浅蓝
+        # 瓶颈修复，PROV405_GATE_RELABEL_V670）：判级链互斥
+        # 划分的 forest 面与 veg_* 不重叠，provisional 重叠
+        # 测试结构性失败，而文献门只收 forest_unknown/
+        # green_ground——候选在两道门之间丢失、直转浅蓝。
+        # 门前同口径改标 forest_unknown 进门判级；残余照旧
+        # NC-1 浅蓝，provisional405→浅蓝裁定不变。失败只
+        # 公告、原样进门（候选门后照旧转待勘）。
+        try:
+            areas, _prov_relabel_st = \
+                _gi_fin.relabel_provisional405_for_gate(
+                    areas, canopy_draw,
+                    chm_polys=[_r["poly"]
+                               for _r in canopy_records
+                               if (_r.get("mean_frac")
+                                   or 0) >= 0.60],
+                    frame_poly=_frame_fin)
+            try:
+                _evidence["provisional405_gate_relabel"] = \
+                    _prov_relabel_st
+            except Exception:
+                pass
+            if _prov_relabel_st["faces"]:
+                print(f"  综合：provisional_405 候选改标进"
+                      f"文献门 {_prov_relabel_st['faces']} 面／"
+                      f"{_prov_relabel_st['area_m2']:.0f} m²"
+                      "（forest→forest_unknown 同口径判级，"
+                      "残余照旧浅蓝待勘）")
+        except Exception as _prov_relabel_e:
+            print(f"  综合：⚠ provisional_405 进门改标跳过"
+                  f"（{_prov_relabel_e}），候选照旧门后转待勘")
+        # 文献引擎判级门（Lijian 2026-12-20「加进判级门
+        # 加进引擎生成器用上」）：forest_unknown /
+        # green_ground 经合并文献引擎连续速度比+能见度双
+        # 条件落级（27 m 块、系数冻结、visibility unknown
+        # 保守变体、reject 分层记账不转浅蓝、封顶 408、
+        # 邻面/同类主导回退，见 literature_gate 与
+        # lidar_lowband.infer_exposed_grades），推断不出的
+        # 残余才走下面 NC-1 待勘。失败只公告、不中断终局。
+        try:
+            import lidar_lowband as _lb_relax
+            _grid_relax = locals().get("_lb_grid")
+            if _grid_relax is None:
+                _grid_relax, _grid_relax_err = \
+                    _lb_relax.load_grid(proj, half_w, half_h)
+            if _grid_relax is not None:
+                areas, _relax_st, _relax_polys = \
+                    _lb_relax.infer_exposed_grades(
+                        areas, _grid_relax,
+                        frame_poly=_frame_fin)
+                try:
+                    _evidence["literature_gate_inference"] = \
+                        _relax_st
+                    _evidence["relaxed_exposed_inference"] = \
+                        _relax_st
+                except Exception:
+                    pass
+                print(f"  综合：文献引擎判级门（速度比+能见度） "
+                      f"{_relax_st['faces_in']} 面"
+                      f"/{_relax_st['area_in_m2']:.0f} m² → "
+                      f"落级 {_relax_st['area_graded_m2']:.0f} m²"
+                      f"（406/408="
+                      f"{_relax_st['by_grade_m2'].get('406', 0):.0f}/"
+                      f"{_relax_st['by_grade_m2'].get('408', 0):.0f}"
+                      f"·405provisional="
+                      f"{_relax_st['by_grade_m2'].get('405_provisional', 0):.0f}"
+                      f"·待勘={_relax_st['by_grade_m2'].get('pending', 0):.0f}"
+                      f"·面积守恒差={_relax_st.get('area_conservation_delta_m2')}"
+                      f" m²；露头直判 "
+                      f"{_relax_st['faces_graded']} 面、邻面推断 "
+                      f"{_relax_st['faces_neighbor']} 面、同类主导 "
+                      f"{_relax_st['faces_kind_dominant']} 面、"
+                      f"保留待勘 "
+                      f"{_relax_st['faces_kept_pending']} 面）")
+                _lit_st = _relax_st.get("literature_gate") or {}
+                if _lit_st:
+                    print(f"  综合：文献门 cell {_lit_st.get('cells')} "
+                          f"个、速度比面积加权均值 "
+                          f"{_lit_st.get('speed_ratio_area_weighted_mean')}、"
+                          f"层 {_lit_st.get('layer_m2')}、"
+                          f"visibility_assumed "
+                          f"{_lit_st.get('visibility_assumed_m2')} m²、"
+                          f"reject 记账 "
+                          f"{_lit_st.get('reject_reason_m2')}")
+            else:
+                print("  综合：⚠ 文献判级门跳过（无低带格覆盖，"
+                      "未知面照旧转待勘）")
+        except Exception as _relax_e:
+            print(f"  综合：⚠ 文献判级门跳过（{_relax_e}），"
+                  "未知面照旧转待勘")
         # NC-1 全域（item14）：forest_unknown 不再容器外
         # 留白——白＝405 断言（ISSprOM §4.4-405），无密度
         # 证据的林地面转浅蓝待勘＋页脚未决声明。QE 量级
@@ -25748,6 +26176,42 @@ def main():
                   f"{_nc1_st['area_m2']:.0f} m²"
                   "（forest_unknown 无等级证据→浅蓝待勘，"
                   "不以白冒充 405，NC-1）")
+        areas, canopy_draw, _prov_st = \
+            _gi_fin.provisional405_to_pending(
+                areas, canopy_draw, frame_poly=_frame_fin,
+                chm_polys=[_r["poly"] for _r in canopy_records
+                           if (_r.get("mean_frac") or 0) >= 0.60],
+                confirmed_polys=locals().get("_relax_polys"))
+        if _prov_st.get("chm_candidate_faces"):
+            print(f"  综合：OSM 林地有 CHM 密闭冠层佐证仍进候选判级 "
+                  f"{_prov_st['chm_candidate_faces']} 面"
+                  "（2026-12-22裁定：CHM不豁免、不确认405）")
+        try:
+            _pk_bed = org_meta.get("parking_polys") or []
+            from ground_identity import robust_union as _uu_bed
+            areas, _bed_st = _gi_fin.planting_bed_gate(
+                areas, canopy_draw, buildings, _road_fin,
+                _frame_fin,
+                parking_u=(_uu_bed(_pk_bed) if _pk_bed
+                           else None))
+            if _bed_st["confirmed_faces"] or \
+                    _bed_st["weak_pending_faces"]:
+                print(f"  综合：栽植带收口 确认→橄榄 "
+                      f"{_bed_st['confirmed_faces']} 面／"
+                      f"{_bed_st['confirmed_m2']:.0f} m²·弱证据"
+                      f"→待勘 {_bed_st['weak_pending_faces']} 面／"
+                      f"{_bed_st['weak_pending_m2']:.0f} m²·"
+                      f"弱证据已认领底面承载 "
+                      f"{_bed_st['weak_claimed_faces']} 面"
+                      "（补丁3，不留白）")
+        except Exception as _bede:
+            print(f"  综合：⚠ 栽植带收口跳过（{_bede}）")
+        if _prov_st["faces"]:
+            print(f"  综合：林下证据不足待勘呈现 "
+                  f"{_prov_st['faces']} 面／"
+                  f"{_prov_st['area_m2']:.0f} m²"
+                  "（provisional_405→浅蓝待勘，v6.68 "
+                  "patch2 修订，Lijian 2026-12-18 确认）")
         # 校园栽植带形态橄榄通道（item11 R8②）：green_
         # ground 窄长条＋硬地夹持＋campus 容器内→garden
         # 520，不依赖 OSM 床标注；停车场内部分隔带排除。
@@ -25755,7 +26219,7 @@ def main():
             _venue_fin, _vshare_fin = _gi_fin.campus_venue(
                 areas, _frame_fin)
             if _venue_fin is not None:
-                from shapely.ops import unary_union as _uu_fin
+                from ground_identity import robust_union as _uu_fin
                 _hard_fin = _uu_fin(
                     [p for k, p in areas
                      if k in ("paved", "paved_trees")
@@ -25810,7 +26274,7 @@ def main():
         # 不落橄榄——520 须管理证据，自动落判待裁定。
         try:
             from shapely.geometry import LineString as _LS_fin
-            from shapely.ops import unary_union as _uu_enc
+            from ground_identity import robust_union as _uu_enc
             _enc_parts = [b for b in buildings
                           if b is not None and not b.is_empty]
             for _bk_fin, _bcs_fin in (barriers or ()):
@@ -25906,6 +26370,64 @@ def main():
                     locals().get("_th_st")}
         except Exception:
             pass
+        areas, canopy_draw, _gg_st = _gi_fin.green_ground_gate(areas, canopy_draw, buildings, _frame_fin, scale=scale)
+        try: _evidence["green_ground_disposition"]=_gg_st
+        except Exception: pass
+        if _gg_st["faces_total"]:
+            print(f"  综合：green_ground 去向 {_gg_st['faces_total']} 面，转浅蓝待勘 {_gg_st['faces_converted']} 面（{_gg_st['pending_pieces']} 块／{_gg_st['converted_in_frame_m2']:.0f} m²，拆面保留被盖主体 {_gg_st['faces_split']} 面）／可见残留 {_gg_st['visible_residue_m2']:.0f} m²／低于最小色块省略 {_gg_st['omitted_sliver_pieces']} 块／{_gg_st['omitted_sliver_m2']:.0f} m²（ISSprOM §3.3；无速度证据，不画真绿，不转 520）")
+        # 终局植被分区圆滑化（2026-12-20 Lijian「不够圆滑，
+        # 菱角太分明」）：全部植被等级面按连通域场平滑
+        # （内界弯曲、外界圆角），在互斥差分之前——差分
+        # 随后按建筑>道路>水>植被切除扩张部，贴路/贴建筑
+        # 的直边由高层切回，不被圆角侵入。失败公告跳过。
+        try:
+            import lidar_lowband as _lb_round
+            areas, canopy_draw, _round_st = \
+                _lb_round.smooth_veg_partition(
+                    areas, canopy_draw)
+            try:
+                _evidence["veg_partition_rounding"] = _round_st
+            except Exception:
+                pass
+            print(f"  综合：植被分区圆滑化 "
+                  f"{_round_st['components_smoothed']}/"
+                  f"{_round_st['components']} 连通域"
+                  f"（植被面 {_round_st['faces_in']} 面/"
+                  f"{_round_st['area_in_m2']:.0f} m²，"
+                  f"模式 {_round_st.get('mode')}，路径 "
+                  f"{_round_st.get('components_by_path')}，"
+                  f"回退 {_round_st.get('components_fallback')}"
+                  f"，逐等级漂移 "
+                  f"{_round_st.get('kind_drift_m2')}，"
+                  f"再分配 "
+                  f"{_round_st.get('redistributed_m2')} m²）")
+        except Exception as _round_e:
+            print(f"  综合：⚠ 植被分区圆滑化跳过（{_round_e}）")
+        # 不得覆盖正确基底守卫（2026-12-20 Lijian 裁定）：终局
+        # 互斥差分——建筑>道路面>水>植被>待勘浅蓝>基底，低层
+        # 面被高层切除重叠部（几何本身互斥，不靠绘制顺序遮盖）；
+        # 浅蓝差分是其子集。断言 overlap_after≈0 入交付门，
+        # PNG 可见/账面独占/omap 面同几何。
+        areas, canopy_draw, _pb_st = _gi_fin.final_exclusive_partition(
+            areas, canopy_draw, buildings, _frame_fin,
+            lawn_identity_u=locals().get("_lawn_id_u_fin"))
+        _lawn_fin_st = _pb_st.get("lawn_priority") or {}
+        if _lawn_fin_st.get("cut_m2"):
+            print(f"  综合：判级面让草坪身份（终局兜底）"
+                  f"切 {_lawn_fin_st['faces_cut']} 面／"
+                  f"{_lawn_fin_st['cut_m2']:.0f} m²"
+                  f"（{_lawn_fin_st['cut_by_kind_m2']}）")
+        try:
+            _evidence["final_exclusive_partition"]=_pb_st
+            _evidence["final_paleblue_difference"]={
+                "pending_exclusive_m2":
+                    _pb_st["layers"]["pending"]["exclusive_m2"],
+                "pending_hidden_cut_m2":
+                    _pb_st["layers"]["pending"]["hidden_cut_m2"]}
+        except Exception: pass
+        print(f"  综合：终局互斥差分 {_pb_st['faces_total']} 面（切 {_pb_st['faces_cut']}、碎片撤 {_pb_st['faces_dropped_sliver']}），"
+              f"切除被盖面积 基底 {_pb_st['layers']['base']['hidden_cut_m2']:.0f}/待勘 {_pb_st['layers']['pending']['hidden_cut_m2']:.0f}/植被 {_pb_st['layers']['vegetation']['hidden_cut_m2']:.0f} m²，"
+              f"残余重叠 {_pb_st['overlap_after_m2']:.1f} m²（断言 {'OK' if _pb_st['assert_ok'] else '⚠ FAIL '+str(_pb_st['pair_overlaps_m2'])}；PNG/omap/账同几何）")
         _gate_metrics = _gi_fin.gate_metrics(
             areas, canopy_draw, buildings, _road_fin,
             _frame_fin,
@@ -25915,12 +26437,23 @@ def main():
                 "_expected_lawn_u"),
             fusion=_fusion_proxy,
             evidence=locals().get("_evidence") or {})
+        _gate_metrics["exclusive_partition"] = _pb_st
+        _gate_metrics["missing_sidecar_dirs"] = _sidecar_completeness()
+        try:
+            import ortho_identity as _oi_gate
+            _gate_metrics["ortho_identity"] = dict(
+                _oi_gate.OrthoIdentity.LAST_STATUS)
+        except Exception as _oige:
+            _gate_metrics["ortho_identity"] = {
+                "ok": False, "source": None, "known_frac": 0.0,
+                "failure": f"status unavailable: {_oige}"}
         _delivery_gate = _gi_fin.delivery_gate(_gate_metrics)
-        _gate_note = _delivery_gate["note_en"]
+        _gate_note = _delivery_gate["note_en"] or _delivery_gate.get("note_warn_en")
         _gm = _gate_metrics
-        print(f"  交付门：{'PASS' if _delivery_gate['pass'] else '⚠ FAIL'}"
-              f"（无身份 {_gm['unidentified_share']:.1%}"
-              f"/门≤10%·未决 {_gm['unresolved_share']:.1%}"
+        _fmt_share = lambda v: '未知(算失败)' if v is None else f'{v:.1%}'
+        print(f"  交付门：{_delivery_gate.get('status') or ('PASS' if _delivery_gate['pass'] else '⚠ FAIL')}"
+              f"（无身份 {_fmt_share(_gm['unidentified_share'])}"
+              f"/门≤10%·未决 {_fmt_share(_gm['unresolved_share'])}"
               f"/门≤15%·provisional405 "
               f"{_gm['provisional_405_share']:.1%}"
               f"（占405 {_gm['provisional_405_ratio'] if _gm['provisional_405_ratio'] is not None else '—'}，"
@@ -25979,7 +26512,31 @@ def main():
                 + "——工作图口径交付，页脚/.omap notes/"
                   "run.json 明示，不得当成果发出")
     except Exception as _gie:
-        print(f"  综合：⚠ 地面身份默认/白面审计跳过（{_gie}）")
+        import traceback as _tb_gie
+        _tb_gie.print_exc()
+        print(f"  综合：⚠ 地面身份默认/白面审计异常（{_gie}）"
+              "——交付门合成 FAIL，不无判定放行")
+        _fail_msg = (f"terminal ground-identity/gate stage raised "
+                     f"{type(_gie).__name__}: {_gie}")
+        _delivery_gate = {
+            "pass": False, "status": "FAIL",
+            "failures": [_fail_msg], "warnings": [],
+            "note_warn_en": None,
+            "note_en": ("Delivery gate: FAIL (" + _fail_msg
+                        + ") - working map, not for competition."),
+            "metrics": {"terminal_exception": _fail_msg}}
+        _gate_note = _delivery_gate["note_en"]
+        _alignment_note = ("provisional_405 account unavailable: "
+                           "terminal stage failed, gate FAIL")
+    if _delivery_gate is None:
+        _delivery_gate = {
+            "pass": False, "status": "FAIL",
+            "failures": ["delivery gate not computed (unknown != pass)"],
+            "warnings": [], "note_warn_en": None,
+            "note_en": ("Delivery gate: FAIL (gate not computed) "
+                        "- working map, not for competition."),
+            "metrics": {}}
+        _gate_note = _delivery_gate["note_en"]
     # 页脚未决警告（v6.64，FOOTER-WARNING-DESIGN.md）：一次计算、
     # 两处共用——final_finish 之后（areas/canopy 已终态）、
     # draw_map 之前汇总未决 kind，传给 draw_map（页脚）与
@@ -26027,8 +26584,8 @@ def main():
             _rc = _road_std.census_plans(road_plans)
             _road_census = {
                 "tier_len_m": {
-                    f"{_s}_{_t}": round(_v, 1)
-                    for (_s, _t), _v in
+                    f"{_k.replace(chr(124),chr(95))}": round(_v, 1)
+                    for _k, _v in
                     sorted(_rc["tier_len"].items())},
                 "paved505_n": _rc["paved505_n"],
                 "paved505_m": round(_rc["paved505_m"], 1),
@@ -26127,15 +26684,42 @@ def main():
                         f"{_rr2.get('mouth_closed_n')}"
                       + "（与 run.json 同账）")
             _gate_final = _gi_gate2.delivery_gate(_gm2)
-            if _gate_final["pass"] != _delivery_gate["pass"]:
-                print("  交付门：⚠ 融合真账并入后判定翻转→"
-                      + ("PASS" if _gate_final["pass"]
-                         else "FAIL（" + "；".join(
-                             _gate_final["failures"]) + "）"))
-            _delivery_gate = _gate_final
-            _gate_note = _delivery_gate["note_en"]
+            if _gate_final["pass"] and not _delivery_gate["pass"]:
+                # 绘后重判不得把 FAIL 翻回 PASS（fail-open 修复）
+                print("  交付门：绘后重判为 PASS 但预绘/终局已 FAIL，"
+                      "保留 FAIL（不翻回）")
+                _delivery_gate = dict(_delivery_gate)
+                _delivery_gate["failures"] = list(
+                    _delivery_gate.get("failures") or []) + [
+                    "post-draw rejudge PASS suppressed: "
+                    "pre-draw FAIL retained"]
+                _delivery_gate["note_en"] = (
+                    "Delivery gate: FAIL ("
+                    + "; ".join(_delivery_gate["failures"])
+                    + ") - working map, not for competition.")
+            else:
+                if _gate_final["pass"] != _delivery_gate["pass"]:
+                    print("  交付门：⚠ 融合真账并入后判定翻转→FAIL（"
+                          + "；".join(_gate_final["failures"]) + "）")
+                _delivery_gate = _gate_final
+            _gate_note = _delivery_gate["note_en"] or _delivery_gate.get("note_warn_en")
     except Exception as _gate2e:
-        print(f"  交付门：⚠ 终局判定跳过（{_gate2e}）")
+        print(f"  交付门：⚠ 终局判定异常（{_gate2e}）——合成/保留 FAIL")
+        _msg2 = (f"post-draw gate stage raised "
+                 f"{type(_gate2e).__name__}: {_gate2e}")
+        if _delivery_gate is None or _delivery_gate.get("pass"):
+            _delivery_gate = {
+                "pass": False, "status": "FAIL",
+                "failures": [_msg2], "warnings": [],
+                "note_warn_en": None,
+                "note_en": ("Delivery gate: FAIL (" + _msg2
+                            + ") - working map, not for competition."),
+                "metrics": (_delivery_gate or {}).get("metrics") or {}}
+        else:
+            _delivery_gate = dict(_delivery_gate)
+            _delivery_gate["failures"] = list(
+                _delivery_gate.get("failures") or []) + [_msg2]
+        _gate_note = _delivery_gate["note_en"]
     # ORIMAP_R12_NOLOTDETAIL（第十二轮诊断开关）：关停
     # 停车场细节层（岛面＋排线/带行）单独渲一张，用于
     # item 25 暗格增量的固定几何关层差分归因；生产默认
@@ -26602,7 +27186,8 @@ def main():
             "north_color": args.north_color,
             "half_w": half_w, "half_h": half_h, "date": _date,
             "has_course": bool(course),
-            "areas": areas, "canopy_records": canopy_records,
+            "areas": areas, "canopy": canopy_draw,
+            "canopy_records": canopy_records,
             "roads": roads, "waters_line": waters_line,
             "barriers": barriers, "railways": railways,
             "powerlines": powerlines, "aerialways": aerialways,
@@ -26687,6 +27272,8 @@ def main():
                 None if locals().get("_delivery_gate") is None
                 else {
                     "pass": _delivery_gate["pass"],
+                    "status": _delivery_gate.get("status"),
+                    "note_warn_en": _delivery_gate.get("note_warn_en"),
                     "failures": _delivery_gate["failures"],
                     "warnings": _delivery_gate.get(
                         "warnings") or [],

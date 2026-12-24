@@ -1,0 +1,1110 @@
+{
+ "id": "queen-elizabeth-park-lot-isl03",
+ "anchor": {
+  "lat": 49.2417,
+  "lon": -123.112
+ },
+ "frame": "stage",
+ "source": "CoV 2022 ortho native 0.075 m/px (datasets/cov-ortho-2022) direct classification, no OSM corridor; LAS cross-check r7/r23 window",
+ "method": "strip-rebuild 2026-11-30: dark-band (LUM<168) connected component polygonised at native 0.075 m/px over the full strip window (stage E[-60,0] x N[-130,-62]); NE chain cardinal staircase runs snapped to measured run levels (vertical runs const-E, horizontal runs const-N); SW chain = DP 0.35 m classification chain with one non-island spike excised (parked-car dark-glass/shadow blob at stage (-41,-95), max excision deviation 3.73 m, all other points <=0.33 m from classification boundary); apron and SE cap = DP 0.35 m classification chains | strip-regularise 2026-11-30: SW chain NW stretch replaced by one straight segment (robust TLS fit to ortho contact-edge ring points, n=347, RMS 0.165 m, max 0.389 m) anchored at drawn vertex (-48.9,-83.08) (0.05 m from line) and at the pit-circle intersection; mid-tree bulge replaced by a circular arc (centre = ortho canopy centroid (-31.07,-99.76), R = 3.66 m from 67 clean radial transitions, sd 0.082 m) spanning 150-294 deg between the NW and SE kerb lines; SE transition vertex (-29.93,-103.4) replaced by the SE-line segment (SE fit RMS 0.028 m). Removed as ortho-unsupported artefacts: the blue-car wrap (6 vertices, up to 4.26 m off the kerb lines), the aisle stain notch spike (4 vertices, up to 1.48 m) and the white-car corner wobble (2 vertices, up to 1.48 m). All other chains kept verbatim after per-segment ortho verification (drawn->ring max <=0.37 m). | strip-shadow 2026-11-30: shadow-wrap vertices removed at five stations (lamp-head shadows at the L5 cluster, the SE-cap lamp and the NW-end lamp; the mid-tree shadow's north wrap; the apron lamp's head shadow). Each excursion was arbitrated by LAS ground profiles: the only height break sits at the pattern/kerb edge (within ~0.2 m) and every excursion tip lies on flat ground at the outside plateau level (no step at the tip). On-line anchor vertices kept; teeth corners, the strip2 NW straight segment and the pit arc untouched.",
+ "island_source": {
+  "relation_id": 16430841,
+  "member_way": 1213085556,
+  "ledger_id": "ISL-03",
+  "source_area_m2": 430.1,
+  "src_centroid_proj": [
+   32.0,
+   -134.8
+  ]
+ },
+ "measured_area_m2": 461.0,
+ "outline_stage": [
+  [
+   -7.2,
+   -125.0
+  ],
+  [
+   -4.5,
+   -122.45
+  ],
+  [
+   -4.27,
+   -121.25
+  ],
+  [
+   -6.83,
+   -120.65
+  ],
+  [
+   -6.98,
+   -120.65
+  ],
+  [
+   -8.55,
+   -120.57
+  ],
+  [
+   -8.7,
+   -116.56
+  ],
+  [
+   -12.71,
+   -116.56
+  ],
+  [
+   -12.71,
+   -112.36
+  ],
+  [
+   -16.69,
+   -112.36
+  ],
+  [
+   -16.69,
+   -108.27
+  ],
+  [
+   -20.62,
+   -108.27
+  ],
+  [
+   -20.18,
+   -107.9
+  ],
+  [
+   -20.44,
+   -107.75
+  ],
+  [
+   -20.44,
+   -104.3
+  ],
+  [
+   -22.2,
+   -104.22
+  ],
+  [
+   -22.35,
+   -104.15
+  ],
+  [
+   -24.08,
+   -104.15
+  ],
+  [
+   -24.08,
+   -100.06
+  ],
+  [
+   -27.94,
+   -100.06
+  ],
+  [
+   -27.94,
+   -95.9
+  ],
+  [
+   -29.33,
+   -95.75
+  ],
+  [
+   -30.9,
+   -95.38
+  ],
+  [
+   -31.91,
+   -95.22
+  ],
+  [
+   -31.91,
+   -91.7
+  ],
+  [
+   -36.0,
+   -91.7
+  ],
+  [
+   -36.0,
+   -89.22
+  ],
+  [
+   -35.4,
+   -87.8
+  ],
+  [
+   -36.83,
+   -87.65
+  ],
+  [
+   -37.73,
+   -87.65
+  ],
+  [
+   -39.67,
+   -87.5
+  ],
+  [
+   -39.08,
+   -73.78
+  ],
+  [
+   -40.58,
+   -72.12
+  ],
+  [
+   -40.12,
+   -73.4
+  ],
+  [
+   -41.55,
+   -73.4
+  ],
+  [
+   -41.92,
+   -72.72
+  ],
+  [
+   -41.62,
+   -70.85
+  ],
+  [
+   -43.65,
+   -68.9
+  ],
+  [
+   -44.02,
+   -68.53
+  ],
+  [
+   -45.08,
+   -68.53
+  ],
+  [
+   -49.88,
+   -73.03
+  ],
+  [
+   -50.92,
+   -72.88
+  ],
+  [
+   -51.9,
+   -73.85
+  ],
+  [
+   -52.73,
+   -73.7
+  ],
+  [
+   -52.73,
+   -75.05
+  ],
+  [
+   -55.27,
+   -77.97
+  ],
+  [
+   -55.5,
+   -79.4
+  ],
+  [
+   -53.17,
+   -81.95
+  ],
+  [
+   -50.7,
+   -82.33
+  ],
+  [
+   -50.92,
+   -83.22
+  ],
+  [
+   -49.95,
+   -83.22
+  ],
+  [
+   -49.58,
+   -83.75
+  ],
+  [
+   -48.9,
+   -83.08
+  ],
+  [
+   -34.24,
+   -97.93
+  ],
+  [
+   -34.41,
+   -98.27
+  ],
+  [
+   -34.55,
+   -98.63
+  ],
+  [
+   -34.65,
+   -99.0
+  ],
+  [
+   -34.71,
+   -99.38
+  ],
+  [
+   -34.73,
+   -99.76
+  ],
+  [
+   -34.71,
+   -100.14
+  ],
+  [
+   -34.65,
+   -100.52
+  ],
+  [
+   -34.55,
+   -100.89
+  ],
+  [
+   -34.41,
+   -101.25
+  ],
+  [
+   -34.24,
+   -101.59
+  ],
+  [
+   -34.03,
+   -101.91
+  ],
+  [
+   -33.79,
+   -102.21
+  ],
+  [
+   -33.52,
+   -102.48
+  ],
+  [
+   -33.22,
+   -102.72
+  ],
+  [
+   -32.9,
+   -102.93
+  ],
+  [
+   -32.56,
+   -103.1
+  ],
+  [
+   -32.2,
+   -103.24
+  ],
+  [
+   -31.83,
+   -103.34
+  ],
+  [
+   -31.45,
+   -103.4
+  ],
+  [
+   -31.07,
+   -103.42
+  ],
+  [
+   -30.69,
+   -103.4
+  ],
+  [
+   -30.31,
+   -103.34
+  ],
+  [
+   -29.94,
+   -103.24
+  ],
+  [
+   -29.58,
+   -103.1
+  ],
+  [
+   -28.28,
+   -104.45
+  ],
+  [
+   -27.3,
+   -106.03
+  ],
+  [
+   -16.05,
+   -117.28
+  ],
+  [
+   -15.68,
+   -118.4
+  ],
+  [
+   -15.15,
+   -118.4
+  ],
+  [
+   -14.25,
+   -120.2
+  ],
+  [
+   -14.62,
+   -120.42
+  ],
+  [
+   -14.4,
+   -122.9
+  ],
+  [
+   -12.68,
+   -124.85
+  ],
+  [
+   -11.55,
+   -125.15
+  ],
+  [
+   -10.73,
+   -124.17
+  ],
+  [
+   -9.75,
+   -124.32
+  ],
+  [
+   -9.45,
+   -123.88
+  ],
+  [
+   -8.33,
+   -125.15
+  ],
+  [
+   -7.2,
+   -125.0
+  ]
+ ],
+ "step_edge_stage": [
+  [
+   -7.2,
+   -125.0
+  ],
+  [
+   -4.5,
+   -122.45
+  ],
+  [
+   -4.27,
+   -121.25
+  ],
+  [
+   -6.83,
+   -120.65
+  ],
+  [
+   -6.98,
+   -120.65
+  ],
+  [
+   -8.55,
+   -120.57
+  ],
+  [
+   -8.7,
+   -116.56
+  ],
+  [
+   -12.71,
+   -116.56
+  ],
+  [
+   -12.71,
+   -112.36
+  ],
+  [
+   -16.69,
+   -112.36
+  ],
+  [
+   -16.69,
+   -108.27
+  ],
+  [
+   -20.62,
+   -108.27
+  ],
+  [
+   -20.18,
+   -107.9
+  ],
+  [
+   -20.44,
+   -107.75
+  ],
+  [
+   -20.44,
+   -104.3
+  ],
+  [
+   -22.2,
+   -104.22
+  ],
+  [
+   -22.35,
+   -104.15
+  ],
+  [
+   -24.08,
+   -104.15
+  ],
+  [
+   -24.08,
+   -100.06
+  ],
+  [
+   -27.94,
+   -100.06
+  ],
+  [
+   -27.94,
+   -95.9
+  ],
+  [
+   -29.33,
+   -95.75
+  ],
+  [
+   -30.9,
+   -95.38
+  ],
+  [
+   -31.91,
+   -95.22
+  ],
+  [
+   -31.91,
+   -91.7
+  ],
+  [
+   -36.0,
+   -91.7
+  ],
+  [
+   -36.0,
+   -89.22
+  ],
+  [
+   -35.4,
+   -87.8
+  ],
+  [
+   -36.83,
+   -87.65
+  ],
+  [
+   -37.73,
+   -87.65
+  ],
+  [
+   -39.67,
+   -87.5
+  ],
+  [
+   -39.08,
+   -73.78
+  ],
+  [
+   -40.58,
+   -72.12
+  ],
+  [
+   -40.12,
+   -73.4
+  ],
+  [
+   -41.55,
+   -73.4
+  ],
+  [
+   -41.92,
+   -72.72
+  ],
+  [
+   -41.62,
+   -70.85
+  ],
+  [
+   -43.65,
+   -68.9
+  ],
+  [
+   -44.02,
+   -68.53
+  ],
+  [
+   -45.08,
+   -68.53
+  ],
+  [
+   -49.88,
+   -73.03
+  ],
+  [
+   -50.92,
+   -72.88
+  ],
+  [
+   -51.9,
+   -73.85
+  ],
+  [
+   -52.73,
+   -73.7
+  ]
+ ],
+ "teeth": {
+  "edge": "NE",
+  "note": "teeth are the cardinal staircase of the NE edge (flush stepped paving boundary, LAS dz~0); SW edge is a straight kerb (LAS dz +0.07..+0.20, see las_kerb_check). r23 teeth numbers (pitch 5.62 / depth 2.68, regular stretch s 27.2-55.3 in r23 frame) described this same NE staircase but at OSM-inherited corner positions; corners below are re-measured from the 2022 ortho.",
+  "corners": [
+   {
+    "tooth": 1,
+    "v_run_E": -12.71,
+    "corner_inner_stage": [
+     -12.71,
+     -116.44999999999999
+    ],
+    "corner_outer_stage": [
+     -12.71,
+     -112.475
+    ],
+    "s_centre": 25.94,
+    "tread_N_m": 3.97
+   },
+   {
+    "tooth": 2,
+    "v_run_E": -16.69,
+    "corner_inner_stage": [
+     -16.69,
+     -112.25
+    ],
+    "corner_outer_stage": [
+     -16.69,
+     -108.35
+    ],
+    "s_centre": 20.2,
+    "tread_N_m": 3.9
+   },
+   {
+    "tooth": 3,
+    "v_run_E": -20.44,
+    "corner_inner_stage": [
+     -20.44,
+     -107.75
+    ],
+    "corner_outer_stage": [
+     -20.44,
+     -104.3
+    ],
+    "s_centre": 14.51,
+    "tread_N_m": 3.45
+   },
+   {
+    "tooth": 4,
+    "v_run_E": -24.08,
+    "corner_inner_stage": [
+     -24.08,
+     -104.15
+    ],
+    "corner_outer_stage": [
+     -24.08,
+     -100.175
+    ],
+    "s_centre": 9.22,
+    "tread_N_m": 3.98
+   },
+   {
+    "tooth": 5,
+    "v_run_E": -27.94,
+    "corner_inner_stage": [
+     -27.94,
+     -99.94999999999999
+    ],
+    "corner_outer_stage": [
+     -27.94,
+     -95.9
+    ],
+    "s_centre": 3.49,
+    "tread_N_m": 4.05
+   },
+   {
+    "tooth": 6,
+    "v_run_E": -31.91,
+    "corner_inner_stage": [
+     -31.91,
+     -95.225
+    ],
+    "corner_outer_stage": [
+     -31.91,
+     -91.85
+    ],
+    "s_centre": -2.42,
+    "tread_N_m": 3.38
+   },
+   {
+    "tooth": 7,
+    "v_run_E": -36.0,
+    "corner_inner_stage": [
+     -36.0,
+     -91.55
+    ],
+    "corner_outer_stage": [
+     -36.0,
+     -89.225
+    ],
+    "s_centre": -7.45,
+    "tread_N_m": 2.33
+   }
+  ],
+  "pitch_m": {
+   "n": 6,
+   "values": [
+    5.74,
+    5.68,
+    5.3,
+    5.73,
+    5.91,
+    5.03
+   ],
+   "mean": 5.57,
+   "sd": 0.3
+  },
+  "depth_m": 2.62,
+  "tread_E_m": [
+   3.98,
+   3.98,
+   3.98,
+   3.97,
+   4.05
+  ],
+  "tread_N_m": [
+   3.97,
+   3.9,
+   3.45,
+   3.98,
+   4.05,
+   3.38,
+   2.33
+  ],
+  "segments": {
+   "SE_of_mid_tree_teeth": 5,
+   "NW_of_mid_tree_teeth": 2,
+   "disturbed_zones": "lamp cluster at stage (-20..-24,-102..-108): V run at E=-20.44 shortened (tread_N 3.45 m); H run at N=-104.15 partial (1.73 m) — kept as measured, not idealised | strip-shadow 2026-11-30: the rectangular wrap interrupting the N=-104.15 H run was the L5 lamp's head shadow (blobs at stage (-22.6,-103.4) and (-21.5,-103.0), LAS-flat); wrap vertices removed, the run is now continuous between its on-line anchors. Tooth corner positions unchanged."
+  },
+  "depth_note": "perpendicular distance between inner-corner and outer-corner fit lines, regular teeth 1-5 only; per-tooth estimates 2.6-2.9 m"
+ },
+ "pits_light_squares": [
+  {
+   "kind": "light_square",
+   "centre_stage": [
+    -45.1,
+    -70.7
+   ],
+   "size_m": [
+    0.97,
+    0.75
+   ],
+   "area_m2": 0.39
+  },
+  {
+   "kind": "light_square",
+   "centre_stage": [
+    -38.1,
+    -86.3
+   ],
+   "size_m": [
+    0.97,
+    0.9
+   ],
+   "area_m2": 0.48
+  },
+  {
+   "kind": "light_square",
+   "centre_stage": [
+    -39.5,
+    -89.2
+   ],
+   "size_m": [
+    0.6,
+    0.67
+   ],
+   "area_m2": 0.37
+  },
+  {
+   "kind": "light_square",
+   "centre_stage": [
+    -38.5,
+    -89.1
+   ],
+   "size_m": [
+    1.05,
+    0.6
+   ],
+   "area_m2": 0.44
+  },
+  {
+   "kind": "light_square",
+   "centre_stage": [
+    -23.4,
+    -105.4
+   ],
+   "size_m": [
+    1.72,
+    1.43
+   ],
+   "area_m2": 0.96
+  },
+  {
+   "kind": "light_square",
+   "centre_stage": [
+    -8.5,
+    -121.9
+   ],
+   "size_m": [
+    1.05,
+    0.75
+   ],
+   "area_m2": 0.45
+  }
+ ],
+ "trees_on_strip": [
+  {
+   "kind": "canopy_on_strip",
+   "centre_stage": [
+    -51.8,
+    -77.2
+   ],
+   "crown_diam_m": 5.8
+  },
+  {
+   "kind": "canopy_on_strip",
+   "centre_stage": [
+    -30.95,
+    -98.52
+   ],
+   "crown_diam_m": 5.1,
+   "centre_correction_2026_12_01": "selfsweep 第6项：正射冠层掩膜质心实测（两口径 0.85–0.90 m 东移）改正；原登记 [-31.8, -98.4] 与冠心偏差实测 0.85 m（strip3 账面 1.53 m 系其掩膜口径含北侧影瓣）。冠径掩膜等效 6.4 m（原登记 5.1 m），未改，待实勘对读。"
+  },
+  {
+   "kind": "canopy_on_strip",
+   "centre_stage": [
+    -11.8,
+    -120.5
+   ],
+   "crown_diam_m": 4.6
+  }
+ ],
+ "las_kerb_check": [
+  {
+   "side": "SW",
+   "edge_stage": [
+    -55.0,
+    -76.2
+   ],
+   "z_in": 126.264,
+   "z_out": 126.084,
+   "dz_in_minus_out": 0.18,
+   "n_in": 38,
+   "n_out": 82
+  },
+  {
+   "side": "SW",
+   "edge_stage": [
+    -36.8,
+    -95.3
+   ],
+   "z_in": 126.226,
+   "z_out": 126.072,
+   "dz_in_minus_out": 0.154,
+   "n_in": 78,
+   "n_out": 86
+  },
+  {
+   "side": "SW",
+   "edge_stage": [
+    -35.7,
+    -100.8
+   ],
+   "z_in": 126.141,
+   "z_out": 126.07,
+   "dz_in_minus_out": 0.071,
+   "n_in": 63,
+   "n_out": 87
+  },
+  {
+   "side": "SW",
+   "edge_stage": [
+    -29.2,
+    -103.4
+   ],
+   "z_in": 126.192,
+   "z_out": 126.044,
+   "dz_in_minus_out": 0.148,
+   "n_in": 71,
+   "n_out": 82
+  },
+  {
+   "side": "SW",
+   "edge_stage": [
+    -12.2,
+    -124.1
+   ],
+   "z_in": 125.986,
+   "z_out": 125.787,
+   "dz_in_minus_out": 0.198,
+   "n_in": 50,
+   "n_out": 77
+  },
+  {
+   "side": "NE",
+   "edge_stage": [
+    -6.8,
+    -118.5
+   ],
+   "z_in": 125.809,
+   "z_out": 125.79,
+   "dz_in_minus_out": 0.019,
+   "n_in": 87,
+   "n_out": 81
+  },
+  {
+   "side": "NE",
+   "edge_stage": [
+    -21.3,
+    -103.3
+   ],
+   "z_in": 125.954,
+   "z_out": 125.941,
+   "dz_in_minus_out": 0.013,
+   "n_in": 82,
+   "n_out": 83
+  },
+  {
+   "side": "NE",
+   "edge_stage": [
+    -28.7,
+    -94.9
+   ],
+   "z_in": 125.998,
+   "z_out": 125.972,
+   "dz_in_minus_out": 0.026,
+   "n_in": 79,
+   "n_out": 84
+  },
+  {
+   "side": "NE",
+   "edge_stage": [
+    -37.6,
+    -85.4
+   ],
+   "z_in": 125.993,
+   "z_out": 126.0,
+   "dz_in_minus_out": -0.007,
+   "n_in": 79,
+   "n_out": 81
+  },
+  {
+   "side": "NE",
+   "edge_stage": [
+    -42.7,
+    -69.8
+   ],
+   "z_in": 126.034,
+   "z_out": 125.939,
+   "dz_in_minus_out": 0.094,
+   "n_in": 78,
+   "n_out": 77
+  }
+ ],
+ "simplify_hausdorff_m": {
+  "vs_classification_ring_excl_spike": 0.33,
+  "spike_excision_zone": "stage (-41.7..-39.2, -96.2..-92.1), max 3.73 m — non-island dark blob (parked car glass/shadow) removed",
+  "vs_r23_sidecar_outline": 2.106
+ },
+ "chain_a_arc_check": {
+  "finding": "no rectangular steps on the lot outer NE boundary",
+  "evidence": "visual at 0.15 m/px (r23_chain_a_zoom.png): the apron/roadside-strip boundary under the r15-r22 zigzag is a smooth arc; the rectangular bays in that area belong to the roadside stall strip NE of the boundary and open toward the road, outside the lot face",
+  "numeric_walks": "two profile-walk attempts recorded in r23_measure_rest.json (first) and session logs; both polluted by the walk crossing the roadside strip / the ISL-03 band itself; no regular staircase pattern aligned with the lot boundary was observed",
+  "consequence": "chain (a) zigzag removed; no step line drawn on the outer boundary; boundary remains the lot face edge from the platform outline"
+ },
+ "revision": "strip-rebuild 2026-11-30 (Lijian: upper-loop sawtooth still not drawn well + read the ortho carefully). Root cause: r23 outline was polygonised inside a 2 m corridor of the OSM way 556 outline and inherited the OSM staircase corner positions (phase-shifted up to ~2-3 m vs the 2022 ortho) plus DP artefacts; the engine consumed and drew it verbatim (replacement fired, ledger simp_geom = sidecar geometry), so the drawn teeth sat at the wrong corners. This revision re-measures every corner from the native ortho. Area 455.7 -> 478.3 m2 (ratio 1.112 vs collected OSM island 430.1 m2, inside the 0.85-1.18 replacement guard). | strip-regularise 2026-11-30 (Lijian's two circled spots + full-outline evidence audit): SW NW stretch straightened to the ortho-fitted kerb line and the mid-tree bulge rebuilt as the pit circle arc; car-wrap/notch artefacts removed; area 478.3 -> 465.9 m2 (ratio 1.083 vs OSM island 430.1, inside the 0.85-1.18 guard). See repair-report-strip-regularise-2026-11-30.md. | strip-shadow 2026-11-30 (Lijian: the circled spots are lamp and tree shadows - how should they be handled): shadow is not evidence. Five shadow wraps removed (16 vertices) after per-station LAS arbitration; every removed excursion sat on flat ground at the outside plateau level while the real edge break stayed at the pattern/kerb line. Area 465.9 -> 461.0 m2 (ratio 1.072 vs OSM island 430.1, inside the 0.85-1.18 guard). See repair-report-strip-shadow-2026-11-30.md.",
+ "regularisation_2026_11_30": {
+  "task": "Lijian circled two spots on the final-strip crop: straighten the SW NW stretch; make the mid-tree bulge a semicircle. Plus full-outline per-segment evidence audit (his 2026-11-30 16:11 rule: every stroke must trace to own data).",
+  "red_straight": {
+   "fit": "robust TLS line on classification-ring points, SW side, E[-51.0,-37.2], parked cars and aisle stain masked, iterative 2.5-sigma clip",
+   "centre_stage": [
+    -43.26,
+    -88.76
+   ],
+   "direction": [
+    -0.701,
+    0.713
+   ],
+   "n_inliers": 347,
+   "n_points": 398,
+   "rms_m": 0.165,
+   "max_resid_m": 0.389,
+   "quadratic_test": "RMS 0.165 -> 0.146 only; no real bend",
+   "replacement": "single segment (-48.9,-83.08) -> (-34.24,-97.93); drawn vertices 69..88 (20 pts) removed, incl. stain notch (max dev 1.48 m) and white-car corner wobble (max dev 1.48 m)",
+   "corner_kept": "apron corner curve vertices 63..68 kept: ring curves away from the line there (real bend, distRED up to +1.6 m on both ring and chain)"
+  },
+  "purple_arc": {
+   "centre_stage": [
+    -31.07,
+    -99.76
+   ],
+   "centre_basis": "ExG (2G-R-B>25) canopy blob centroid of the mid tree in the native ortho; sidecar trees_on_strip centre (-31.8,-98.4) is 1.53 m off and gives a systematically drifting radius (4.18->5.60 m)",
+   "radius_m": 3.66,
+   "radius_sd_m": 0.082,
+   "n_radial_transitions": 67,
+   "sector_verified_deg": "216-282 (clean dark->light transitions); NW flank occluded by the parked blue car",
+   "arc_span_deg": [
+    150.0,
+    294.0
+   ],
+   "endpoints_stage": [
+    [
+     -34.24,
+     -97.93
+    ],
+    [
+     -29.58,
+     -103.1
+    ]
+   ],
+   "note": "144 deg arc of the pit circle between the two kerb lines (centre sits 0.98 m / 1.22 m NE of the NW / SE lines, so the exposed arc is less than a full semicircle); drawn bulge vertices 89..99 removed, incl. the blue-car wrap (max dev 4.26 m)"
+  },
+  "se_line": {
+   "centre_stage": [
+    -21.14,
+    -112.03
+   ],
+   "direction": [
+    -0.687,
+    0.726
+   ],
+   "rms_m": 0.028,
+   "max_resid_m": 0.074,
+   "angle_vs_nw_line_deg": 2.59
+  },
+  "area_m2": {
+   "before": 478.3,
+   "after": 465.9
+  },
+  "outline_points": {
+   "before": 116,
+   "after": 109
+  },
+  "hausdorff_old_new_m": 2.13
+ },
+ "shadow_cleanup_2026_11_30": {
+  "task": "Lijian circled 4 spots on the strip2 overlay (3 lamp bases on the NE teeth edge + north side of the mid tree): outline jogs there follow lamp/tree shadows, not real edges. Full sweep: 6 lamp stations + 3 tree stations + SW kerb edge.",
+  "shadow_azimuth_deg": {
+   "method": "fixture centroid (LUM>205) -> head-shadow blob centroid (dark, non-veg, outside outline) per lamp; tree from bump geometry",
+   "L5": 7.3,
+   "L6": 13.2,
+   "L234_NW": 9.4,
+   "T2_bump": 10.2,
+   "mean": 10.0,
+   "note": "azimuth from north, clockwise; shadow length fixture->blob centroid 3.0-3.4 m. All excursions lie NNE of their casters, consistent with this azimuth."
+  },
+  "las_frame_check": "SW kerb profile at the strip2 straight-line midpoint: ground break sits at the drawn line (across +0.1..+0.3 m) in the origin+ frame; the r23 query path offsets it ~0.4 m. Profiles below are in the outline (origin+) frame.",
+  "stations": [
+   {
+    "id": "L5",
+    "caster": "lamp pad (-23.4,-105.4), twin heads",
+    "verdict": "shadow artefact - removed",
+    "excursion": "wrap vertices idx20-23, max 1.54 m NE of the N=-104.2 run, around the two head-shadow blobs",
+    "las": "profile E=-22.15: break 126.14->125.97 at the run line (across -1.2..-0.4); flat 125.95+-0.01 from the run to +3.4 m past the tip - no step at the tip",
+    "edit": "deleted idx 20,21,22,23; anchors idx19/idx24 (on the run, dev <=0.07 m) kept"
+   },
+   {
+    "id": "T2",
+    "caster": "mid tree, canopy centroid (-31.07,-99.76)",
+    "verdict": "shadow artefact - removed",
+    "excursion": "vertices idx30-31, max 0.90 m N of the teeth pattern segment idx28->idx33, at the shadow's north tip",
+    "las": "profile E=-30.45: break 126.20->126.01 at the pattern run (across -1.2..-0.2); flat 126.01->125.98 beyond, no step at the tip (+0.68)",
+    "edit": "deleted idx 30,31; anchors idx29/idx32 (dev <=0.09 m) kept"
+   },
+   {
+    "id": "L6",
+    "caster": "SE-cap lamp (-8.5,-121.9), twin heads",
+    "verdict": "shadow artefact - removed",
+    "excursion": "wrap vertices idx4-7 around the two head-shadow blobs NE of the cap edge, max ~1.6 m",
+    "las": "profile through (-6.9,-119.9): 125.79-125.81 flat across the whole wiggle zone (max bin step 0.04 m, at the cap's inner rise, not at the blobs)",
+    "edit": "deleted idx 4,5,6,7; anchors idx3/idx8 (on the cap edge, N=-120.65) kept"
+   },
+   {
+    "id": "L234",
+    "caster": "NW-end lamp (pad ~(-38.3,-89.8)), twin heads; pits squares (-38.1,-86.3)/(-38.5,-89.1)/(-39.5,-89.2) belong to this lamp complex",
+    "verdict": "shadow artefact - removed",
+    "excursion": "wrap vertices idx39-43 around the two head-shadow blobs N of the kerb line N~-87.7, max ~1.5 m",
+    "las": "profile E=-37.6: break 126.20->126.01 at the kerb segment (across -0.6..0.0); flat 126.00 beyond, no step at blob tips (+1.1)",
+    "edit": "deleted idx 39,40,41,42,43; anchors idx37 (NE corner)/idx38/idx44 (on the kerb line, dev <=0.05 m) kept"
+   },
+   {
+    "id": "L1",
+    "caster": "apron lamp (-45.1,-70.7)",
+    "verdict": "shadow artefact - removed",
+    "excursion": "single vertex idx53 (-43.42,-68.08), the head-shadow tip, 0.74 m N of the local edge line",
+    "las": "profile E=-43.5: break at the apron edge (across -0.8..-0.2); flat 125.92-125.95 beyond, no step at the tip (+0.52). idx54 verified as the geometric corner (edge-line intersection within 0.02 m)",
+    "edit": "deleted idx 53; corner idx54 kept"
+   },
+   {
+    "id": "L2_L3_L4_note",
+    "verdict": "see L234 - the three pits squares at the NW end are one lamp complex"
+   },
+   {
+    "id": "T1",
+    "caster": "NW tree (-51.8,-77.2)",
+    "verdict": "real edge - kept",
+    "excursion": "none: the shadow falls on the apron interior and touches the edge without displacing the drawn chain (chain follows the visible kerb line; strip2 A13's 0.90 m point was ring-side canopy-merge noise)",
+    "las": "tip test at idx57 (-50.92,-72.88): dz +0.025 (flat) - no signature claimed either way; verdict rests on the drawn chain tracking the visible kerb line"
+   },
+   {
+    "id": "T3",
+    "caster": "SE tree (-11.8,-120.5)",
+    "verdict": "real edge - kept",
+    "excursion": "none on the NE side: shadow tip stops ~0.7 m short of the N=-116.56 run and ~0.2 m short of the E=-8.6 cap edge (ring excursion <=0.25 m). SW cap chain is the pit kerb",
+    "las": "west-edge boxes at (-14.6,-121.5): z_in 125.996 vs z_out 125.847, dz +0.149 - kerb signature present; cap south edge dz +0.119..+0.198 (r23 + this run)"
+   },
+   {
+    "id": "SW_sweep",
+    "verdict": "no shadow excursions",
+    "excursion": "all casters are NE of the SW edge and shadows point NNE (away). Per-vertex drawn->ring on the SW chain: only >0.35 m points are the strip2 pit arc (idx69-76, adjudicated in strip2), its SE transition (idx93, 0.43 m) and the apron corner curve (idx65, 0.39 m, real bend kept in strip2)",
+    "las": "SW kerb dz +0.15..+0.20 at r23 stations (reproduced +0.147..+0.179 at the two mid stations)"
+   },
+   {
+    "id": "idx47_spike",
+    "verdict": "doubtful - registered, untouched",
+    "excursion": "apron east edge vertex idx47 (-40.58,-72.12) pokes ~1.3 m E of its neighbours; drawn->ring 0.90 m. Not at a lamp/tree station, offset direction inconsistent with the shadow azimuth; possibly a paved flare at the apron entrance. Outside this task's station scope - left as drawn, registered here."
+   }
+  ],
+  "area_m2": {
+   "before": 465.9,
+   "after": 461.0
+  },
+  "outline_points": {
+   "before": 109,
+   "after": 93
+  },
+  "deleted_vertices": 16
+ }
+}

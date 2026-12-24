@@ -13,9 +13,12 @@
   字面张力登记在规范文档，不静默。
 - §4.5-501.3：铺装地散树，最小宽 2.2 mm、最小面积
   6.25 mm²（100 m² @1:4000）；更小者省略/夸大/改 501。
-- NC-3 已知偏离：铺装表面人行道现仍分类 505（r101），与
-  505 定义冲突；本轮不翻分类（登记独立步），只把偏离量
-  每轮公告（日志＋.omap notes＋run.json），不许静默。
+- NC-3 已知偏离：铺装表面人行道曾分类 505（r101），与
+  505 定义冲突。v6.68 patch1 取消 NC-3（Lijian
+  2026-12-17「城市道路都是铺装面」）：非林地 footway/path
+  无未铺装证据改判 501，开关 ORIMAP_PAVED_FOOTWAY_501
+  默认开、=0 恢复 r101。普查仍逐轮公告 paved505 残量
+  （林地语境等），不以沉默冒充清零。
 
 具体 RGB 规范不给（§3.5 色值在独立色彩文件）：轻档沿用
 项目实测色 #E9A877（r106 trace paved），重档为同色系加深
@@ -193,7 +196,8 @@ def census_plans(plans, config=None):
       505 分类成立）单列不冒充无证据；
     - tier_config_source：判据表来源（框架默认/地区配置）。
     长度按计划 pieces 实长（绘制口径，吸收/裁段后）。
-    本批不翻 505→501 分类（独立步设计见 RESIDUALS）。
+    v6.68 patch1 后 paved505 应大幅下降（残量多为林地
+    语境铺装步道）；开关 =0 时恢复 r101 旧量。
     """
     cfg = config or load_tier_config()
     tier_len = {}
@@ -210,10 +214,10 @@ def census_plans(plans, config=None):
                      for pc in plan.get("pieces") or ()
                      if len(pc) >= 2)
         if sym == "501":
-            key = (sym, traffic_tier(plan.get("hw"), cfg))
+            key = f"{sym}|{traffic_tier(plan.get('hw'), cfg)}"  # v668 JSON-safe
             tier_len[key] = tier_len.get(key, 0.0) + length
         elif sym == "505":
-            key = ("505", "light")
+            key = "505|light"
             tier_len[key] = tier_len.get(key, 0.0) + length
             if plan.get("surface_class") == "paved":
                 out["paved505_n"] += 1
@@ -251,16 +255,22 @@ def declaration_lines(census):
         "分档判据表在地区配置/框架默认，来源："
         f"{census.get('tier_config_source') or 'framework'}；"
         "见 docs/mapping-standard-roads.md）"
-        f"——501 重档 {tl.get(('501', 'heavy'), 0.0):.0f} m／"
-        f"轻档 {tl.get(('501', 'light'), 0.0):.0f} m；"
-        f"505 恒棕 30% 轻档色 {tl.get(('505', 'light'), 0.0):.0f} m"
+        f"——501 重档 {tl.get('501|heavy', tl.get(('501','heavy'),0.0)):.0f} m／"
+        f"轻档 {tl.get('501|light', tl.get(('501','light'),0.0)):.0f} m；"
+        f"505 恒棕 30% 轻档色 {tl.get('505|light', tl.get(('505','light'),0.0)):.0f} m"
         "（不跟随 501 重档，GPT 裁定 3）；"
         "铺装面/停车场/广场恒轻档（面积≠交通强度，判断）",
-        "道路规范：⚠ 已知偏离 NC-3——铺装表面人行道仍分类 "
-        f"505 共 {census.get('paved505_n', 0)} 段／"
+        ("道路规范：NC-3 已取消（v6.68 patch1，城市步道"
+         "改判 501；ORIMAP_PAVED_FOOTWAY_501=0 恢复 r101）"
+         if os.environ.get("ORIMAP_PAVED_FOOTWAY_501", "1")
+         != "0" else
+         "道路规范：⚠ 已知偏离 NC-3（开关关闭，r101 口径）"
+         "——铺装表面人行道仍分类 505")
+        + f"；铺装证据却分类 505 残量 "
+        f"{census.get('paved505_n', 0)} 段／"
         f"{census.get('paved505_m', 0.0):.0f} m"
         "（ISSprOM §4.5-505 定义为无平整硬表面，应 501；"
-        "r101 分类未翻，登记独立步，本轮只公告不静默）；"
+        "残量逐轮公告不静默）；"
         "材质三级证据普查（505 全量）：直接 surface "
         f"{_t('direct_surface')}、推断 {_t('inferred')}、"
         f"无证据 {_t('no_evidence')}"

@@ -1,4 +1,24 @@
-# 自动定向越野地图生成器 v6.36
+# 自动定向越野地图生成器 v6.70
+
+> **v6.70（2026-12-21，混合候选整理版）**：Claude v6.69 engine 为底座，
+> Finch 机制与核验（放松判级、文献判级门、草坪切分/平滑、判级面让
+> 草坪、green_ground 地面证据收紧、道路融合修复、圆滑 A 小圆角
+> `--veg-smooth-mode corner`、裁定侧车接回、矿坑花园 520 优先）；
+> GPT 版未混入。生成图 PNG/PDF 页脚与 .omap notes 标注版本号
+> （`version.py` 单一出处）。三守卫：侧车完整性（datasets 侧车目录
+> 缺失→交付门 FAIL 具名）、交付门真判定（道路融合 TopologyException
+> 修复、判定入账不静默跳过）、无覆盖互斥差分（残余重叠断言）。
+> 已知差距：520 少认约 28k m²、冠下草坪未认、410 少判、绿过涂约
+> 1.4×、QE 单站验证迁移未验。详见 `RELEASE-NOTES-v6.70.md`。
+>
+> **包内缺什么（明说，不静默）**：CoV 2022 正射 tif 6 张
+> （O16/O17/O18/P16/P17/P18，约 677 MB）不随包。CoV 下载目前 403；
+> 若本地已有，把 tif 放到 `datasets/cov-ortho-2022/geotiff/` 下即被
+> 发现。无 tif 时引擎使用随包 grid-cache 预计算格与 Esri 瓦片，
+> 并在日志公告降级。随包已含：datasets 全部裁定/身份侧车、
+> HRDEM 基线、config/qe 冻结 OSM、lidar_data npz、omap_data、
+> static MapLibre、vegetation-db、regression、docs。
+
 
 输入任意地点，自动从公开地理数据生成一张可打印的定向越野风格地图，
 并自动设计一条比赛路线（起点三角、检查点、终点双圆）。
@@ -64,7 +84,7 @@
 
 | 数据 | 来源 | 说明 |
 |---|---|---|
-| 道路、小径、建筑、水系、植被 | OpenStreetMap（经 Overpass API） | © OSM contributors，ODbL 许可 |
+| 道路、小径、建筑、水系、植被 | OpenStreetMap（经 Overpass API） | © OpenStreetMap contributors，ODbL 许可 |
 | 高程（等高线） | 加拿大境内优先 HRDEM（NRCan 机载 LiDAR 1 米 DTM，开放许可）；其余地区 SRTM，via OpenTopoData | HRDEM 经官方 STAC 目录 + COG 读取（rasterio/GDAL）；无覆盖自动回退 SRTM，图脚会注明实际来源 |
 | 地名定位 | OSM Nominatim | 地名 → 经纬度 |
 
