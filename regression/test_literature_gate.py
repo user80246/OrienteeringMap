@@ -32,7 +32,7 @@ def main():
              enumerate([0.02, 0.5, 0.7])]
     cells.append(cell(99, 0.5, canopy=0.0))       # 无冠绿门
     cells.append(cell(100, 0.99, rough=1.0, slope=60.0))  # 极慢
-    out, stats = lg.grade_cells(cells)
+    out, stats = lg.grade_cells(cells, reference_mode="legacy")  # 合成单测明确旧参照口径; frame缺参照须invalid见test_aoa_reference_and_410_guard
     assert out[0]["symbol"] == "405" and out[0]["kind"] == "forest_provisional", out[0]  # 速度405不进已确认白
     # visibility unknown -> poor 变体 406/408，绝不 407/409
     assert out[1]["symbol"] == "406", out[1]

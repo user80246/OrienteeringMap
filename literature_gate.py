@@ -39,6 +39,21 @@ AOA factor 1.6）接进生成器的未知面判级门
    速度档 405 只作 provisional 候选（forest_provisional
    浅蓝呈现、单列账），不进已确认白——ISSprOM 405 是
    典型开阔可跑林的身份断言，速度推断不是确认证据。
+   参照域 fail-closed（2026-12-23 评审阻断修复）：
+   ORIMAP_AOA_REFERENCE=frame（默认，全帧冠层块参照）
+   /legacy（旧口径：未知面候选 cell 子集参照，样本
+   上限 240，供同输入 A/B）；开关与来源逐 run 进
+   stats。frame 模式参照缺失/为空/生成失败/露头样本
+   不足，或开关值非法时，具名状态
+   AOA_REFERENCE_INVALID，全部候选保持 veg_pending
+   并带 reason、面积进 reject 账——禁止
+   reference_cells or cells 静默回退自参照（旧代码
+   参照生成一失败就换回未知面子集，账上看不见，
+   AOA 阈值在无人知晓时换了参照分布）。不抛异常的
+   理由：调用链（infer_exposed_grades→终局综合）对
+   异常是「整门跳过＋公告」，会丢掉逐面 pending 账
+   与参照状态；返回 pending 结果则面积守恒、状态
+   进 evidence 账、图面浅蓝待勘，三者都不静默。
 5. 封顶 408：速度档 410 降 408 落图并记账（410 仍须
    正面证据/实勘，与放松判级同口径）。
 6. green_ground 身份下限 406 保留（正射已认植被地面）。
@@ -51,6 +66,7 @@ AOA factor 1.6）接进生成器的未知面判级门
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 
@@ -68,6 +84,46 @@ GATE_CONFIG = {
     "visibility_unknown_policy": "conservative_variant",
     "canopy_zero_green_gate": True,
 }
+
+# AOA 参照域开关与 fail-closed 状态（2026-12-23）。
+# legacy = 旧口径未知面候选子集参照（_reference_samples
+# 上限 240）；frame = 全帧冠层块参照（调用方传
+# reference_cells，样本仍经同一露头过滤＋240 上限
+# 步进抽样——679 是参照 cell 数、不是样本数，stats
+# 两数分列）。默认 frame。
+# 参数非独立标定（五项清单4，2026-12-23 补对照）：
+# factor 1.6 源于 QE 成图 sweep、200㎡/canopy≥0.2 为
+# 扩域工程过滤值，三者均非独立标定值，不得对外宣称
+# 通用已验证参数。240 是样本上限、679 是参照池 cell
+# 数；整数 step 抽样系统性排除高 low_veg 瓦片（剩余
+# reject 约九成源于此截断，aoa-followup.md），改抽样
+# 属机制变更、须评审重标，本批不改。
+AOA_REFERENCE_ENV = "ORIMAP_AOA_REFERENCE"
+AOA_REFERENCE_MODES = ("legacy", "frame")
+AOA_REFERENCE_INVALID = "AOA_REFERENCE_INVALID"
+# 合并引擎 min_calibration_samples=3 且 aoa_setup 需
+# >=2 样本才有阈值；露头过滤后不足 3 即参照无效，
+# 不许引擎以 CALIBRATION_INSUFFICIENT 之名把整批
+# 判 reject 后再被误读为「超域」——原因必须具名到
+# 参照本身。
+MIN_REFERENCE_SAMPLES = 3
+
+
+def aoa_reference_mode(explicit=None):
+    """(mode, error)：explicit 优先，其次环境开关，缺省
+    frame。非法值返回 (原值小写, 具名错误)，不静默
+    回退默认——打错开关与没设开关必须可区分。"""
+    raw = explicit
+    if raw is None:
+        raw = os.environ.get(AOA_REFERENCE_ENV)
+    if raw is None or str(raw).strip() == "":
+        return "frame", None
+    mode = str(raw).strip().lower()
+    if mode not in AOA_REFERENCE_MODES:
+        return mode, (f"{AOA_REFERENCE_ENV}={raw!r} 非法"
+                      f"（只许 legacy|frame）")
+    return mode, None
+
 
 SYMBOL_KIND = {"405": "forest", "406": "veg_slow",
                "407": "under_slow", "408": "veg_walk",
@@ -235,21 +291,141 @@ def _speed_band_symbol(speed, visibility="poor"):
     return "405"
 
 
-def grade_cells(cells, reference_cells=None):
+def _reference_invalid_result(cells, mode, reason,
+                              reference_cells_n, samples_n):
+    """参照无效：全部候选 pending＋具名账（fail-closed）。
+
+    速度数不产出（speed_ratio=None）：没有参照域就没有
+    适用域判定，速度档不作任何落级证据。面积全进
+    pending/reject 账，守恒可查。
+    """
+    total = round(sum(float(c["area_m2"]) for c in cells), 1)
+    out = [{
+        "kind": "veg_pending",
+        "symbol": "REJECT_PENDING",
+        "speed_ratio": None,
+        "layer": "reject_pending",
+        "reject_reasons": [AOA_REFERENCE_INVALID],
+        "visibility_assumed": False,
+        "uncertainty": None,
+        "aoa_di": None,
+        "capped_410": False,
+        "pending": True,
+        "provisional_405": False,
+        "aoa_reference_status": AOA_REFERENCE_INVALID,
+        "aoa_reference_reason": reason,
+    } for _c in cells]
+    stats = {
+        "engine": "merged_literature_engine (GPT skeleton + "
+                  "Claude parts, Finch merged)",
+        "config": {k: (list(v) if isinstance(v, tuple) else v)
+                   for k, v in GATE_CONFIG.items()},
+        "cells": len(cells),
+        "aoa_reference_mode": mode,
+        "aoa_reference_env": os.environ.get(AOA_REFERENCE_ENV),
+        "aoa_reference_status": AOA_REFERENCE_INVALID,
+        "aoa_reference_reason": reason,
+        "aoa_reference_source": None,
+        "reference_cells": reference_cells_n,
+        "reference_samples": samples_n,
+        "aoa_threshold": None,
+        "aoa_threshold_factor":
+            GATE_CONFIG["aoa_threshold_factor"],
+        "visibility": "not graded (AOA reference invalid)",
+        "layer_m2": {"reject_pending": total},
+        "symbol_m2": {"REJECT_PENDING": total},
+        "reject_reason_m2": {AOA_REFERENCE_INVALID: total},
+        "visibility_assumed_m2": 0.0,
+        "capped_410_to_408_m2": 0.0,
+        "pending_reject_m2": total,
+        "provisional_405_m2": 0.0,
+        "speed_ratio_area_weighted_mean": None,
+    }
+    return out, stats
+
+
+def grade_cells(cells, reference_cells=None,
+                reference_mode=None, reference_error=None):
     """cells（aggregate_cell 产出）-> (results, stats)。
 
     results 与 cells 同序，每项 dict：kind（落图 kind，封顶
     408）、symbol（文献引擎符号）、speed_ratio、layer
     （verified/candidate/reject_fallback）、reject_reasons、
     visibility_assumed、uncertainty、aoa_di。
-    reject 块按速度档落 candidate 级（放松裁定），原因记账。
+    reject/超域块退浅蓝待勘（veg_pending），原因记账。
+
+    参照域（2026-12-23 fail-closed）：reference_mode
+    缺省读 ORIMAP_AOA_REFERENCE，缺省 frame。
+    frame 须调用方传全帧 reference_cells；缺失/为空/
+    reference_error（生成失败）/露头样本 <3 一律
+    AOA_REFERENCE_INVALID 全批 pending，禁止回退
+    cells 自参照。legacy 明确以候选 cells 子集为参照
+    （旧口径，A/B 用），传入的 reference_cells 忽略
+    并在 stats 明记忽略数。开关、来源、参照 cell 数
+    与样本数逐 run 进 stats。
     """
+    mode, mode_error = aoa_reference_mode(reference_mode)
+    _dump=os.environ.get("ORIMAP_DUMP_CELLS")
+    if _dump:
+        try:
+            import json as _json, hashlib as _hl
+            _payload={"cells":cells,"reference_cells":reference_cells}
+            _txt=_json.dumps(_payload,sort_keys=True,default=str)
+            with open(_dump,"w") as _f: _f.write(_txt)
+            print(f"  AOA cells dump: {_dump} sha256={_hl.sha256(_txt.encode()).hexdigest()[:16]} cells={len(cells)} ref={len(reference_cells or [])}")
+        except Exception as _e:
+            print(f"  AOA cells dump FAILED: {_e}")
     if not cells:
-        return [], {"cells": 0}
+        return [], {"cells": 0,
+                    "aoa_reference_mode": mode,
+                    "aoa_reference_env":
+                        os.environ.get(AOA_REFERENCE_ENV),
+                    "aoa_reference_status":
+                        "NO_CANDIDATE_CELLS",
+                    "reference_cells":
+                        len(reference_cells or []),
+                    "reference_samples": 0}
+    invalid = mode_error
+    if invalid is None and mode == "frame":
+        if reference_error:
+            invalid = (f"frame 参照生成失败：{reference_error}")
+        elif not reference_cells:
+            invalid = ("frame 模式 reference_cells 缺失/为空"
+                       "（禁止回退候选 cells 自参照）")
+    if mode == "legacy":
+        source_cells = cells
+        source = "candidate_cells_subset_legacy"
+    else:
+        source_cells = reference_cells or []
+        source = "full_frame_canopy_cells"
+    samples = ([] if invalid
+               else _reference_samples(source_cells))
+    if invalid is None and len(samples) < MIN_REFERENCE_SAMPLES:
+        invalid = (f"参照露头样本 {len(samples)} < "
+                   f"{MIN_REFERENCE_SAMPLES}（参照 cell "
+                   f"{len(source_cells)} 个，point_density>=3 "
+                   f"且 occlusion<=0.75 过滤后不足）")
+    if invalid is None:
+        # 退化参照：样本特征全同则 AOA 距离归一化分母
+        # dbar=0，合并引擎 aoa_setup 除零崩溃、上游整
+        # 门跳过——同样具名 invalid，不许崩溃冒充公告。
+        _lows = [s["features"]["low_veg_density_085_120"]
+                 for s in samples]
+        _roughs = [s["features"]["roughness_m"]
+                   for s in samples]
+        if (max(_lows) - min(_lows) <= 1e-12
+                and max(_roughs) - min(_roughs) <= 1e-12):
+            invalid = ("参照样本特征零方差（low_veg_density "
+                       "与 roughness 全同，AOA 距离无从"
+                       "归一化）")
+    if invalid is not None:
+        return _reference_invalid_result(
+            cells, mode, invalid,
+            len(reference_cells or []), len(samples))
     clean = [{k: v for k, v in c.items() if not k.startswith("_")}
              for c in cells]
     payload = {"cells": clean,
-               "calibration_samples": _reference_samples(reference_cells or cells),
+               "calibration_samples": samples,
                "config": dict(GATE_CONFIG)}
     res = _merged.run_engine(payload)
     by_id = {r["id"]: r for r in res["cells"]}
@@ -264,8 +440,30 @@ def grade_cells(cells, reference_cells=None):
         "config": {k: (list(v) if isinstance(v, tuple) else v)
                    for k, v in GATE_CONFIG.items()},
         "cells": len(cells),
+        "aoa_reference_mode": mode,
+        "aoa_reference_env": os.environ.get(AOA_REFERENCE_ENV),
+        "aoa_reference_status": "OK",
+        "aoa_reference_reason": None,
+        "aoa_reference_source": source,
+        "reference_cells": len(source_cells),
+        "reference_cells_ignored":
+            (len(reference_cells or [])
+             if mode == "legacy" else 0),
         "reference_samples": len(payload["calibration_samples"]),
         "aoa_threshold": (res.get("aoa") or {}).get("threshold"),
+        # 底阈值出自参照分布（空间块 CV DI q95，见合并
+        # 引擎 aoa_setup）；1.6 是成图扫描选的放宽倍数，
+        # 不是参照分布推出的——两数分列，A/B 时可查
+        # 参照域变化只动底阈值、倍数冻结未重导。
+        "aoa_threshold_base": (
+            (res.get("aoa") or {}).get("threshold")
+            / GATE_CONFIG["aoa_threshold_factor"]
+            if (res.get("aoa") or {}).get("threshold")
+            is not None else None),
+        "aoa_threshold_factor":
+            GATE_CONFIG["aoa_threshold_factor"],
+        "aoa_method": (res.get("aoa") or {}).get("method"),
+        "aoa_n_blocks": (res.get("aoa") or {}).get("n_blocks"),
         "visibility": "unknown (no independent evidence) -> "
                       "conservative poor variant 406/408, "
                       "candidate layer",
@@ -344,4 +542,7 @@ def grade_cells(cells, reference_cells=None):
     stats["provisional_405_m2"] = round(stats["provisional_405_m2"], 1)
     if stats["aoa_threshold"] is not None:
         stats["aoa_threshold"] = round(float(stats["aoa_threshold"]), 4)
+    if stats["aoa_threshold_base"] is not None:
+        stats["aoa_threshold_base"] = round(
+            float(stats["aoa_threshold_base"]), 4)
     return out, stats

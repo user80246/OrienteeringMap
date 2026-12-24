@@ -864,6 +864,16 @@ def apply_cliff_foot_floor(records, floor_polys,
                 continue
             if r.get("field_override"):
                 continue
+            # 文献门封顶 408 标记面不得被后续工序升
+            # 410（2026-12-23 双链守卫）。密灌合成
+            # 本身有 S27 c3 密灌＋崖脚双证据，对未
+            # 标记面保留；带 lit_capped_410 标记者
+            # 说明其 410 速度档已被文献门否决自动
+            # 定级，升档须实勘正面证据、不走合成。
+            if _target == 410 and r.get("lit_capped_410"):
+                _st["lit_capped_410_skipped"] = \
+                    _st.get("lit_capped_410_skipped", 0) + 1
+                continue
             poly = r.get("poly")
             if poly is None or poly.is_empty:
                 continue
@@ -956,6 +966,8 @@ def apply_cliff_foot_floor(records, floor_polys,
                 stats["hits"] += _s1["hits"]
                 stats["dense410"] = _s1["converted"] \
                     + _s1["split"]
+                stats["lit_capped_410_skipped"] = \
+                    _s1.get("lit_capped_410_skipped", 0)
     _a2, _s2 = _apply(
         _pool, dom, 408, 406,
         "；崖下带下限（DTM 坡折坡脚位置判 ≥408，r102）")
@@ -1012,9 +1024,35 @@ def apply_cliff_foot_floor_all(records, areas, org_meta,
     rec = [{"kind": _k, "poly": _p, "evidence": "",
             "_area_meta": _meta_at(_i)}
            for _i, (_k, _p) in enumerate(areas) if _k in veg]
+    # 文献门封顶几何标记（infer_exposed_grades 存
+    # grid._lit_capped_410_polys）：areas 面与封顶
+    # 几何重叠 >=50% 面面积者打 lit_capped_410，
+    # 密灌合成跳过升 410（双链守卫）。无标记几何
+    # 时行为逐字不变。
+    _capped = getattr(grid, "_lit_capped_410_polys", None)
+    if _capped:
+        try:
+            from shapely.ops import unary_union as _uu_cap
+            _cap_u = _uu_cap(list(_capped))
+            _marked = 0
+            for _r in rec:
+                _p = _r["poly"]
+                if _p is None or _p.is_empty or \
+                        not _p.intersects(_cap_u):
+                    continue
+                if _p.intersection(_cap_u).area \
+                        >= 0.5 * _p.area:
+                    _r["lit_capped_410"] = True
+                    _marked += 1
+            stats["lit_capped_410_faces_marked"] = _marked
+        except Exception as _cap_e:
+            stats["lit_capped_410_mark_error"] = repr(_cap_e)
     add2, st2 = apply_cliff_foot_floor(rec, faces, protect,
                                        dense_polys=_dense,
                                        complex_polys=_cplx)
+    stats["lit_capped_410_skipped"] = (
+        st.get("lit_capped_410_skipped", 0)
+        + st2.get("lit_capped_410_skipped", 0))
     if st2["converted"] or st2["split"]:
         kept = [((_k, _p), _meta_at(_i))
                 for _i, (_k, _p) in enumerate(areas)
@@ -3463,7 +3501,17 @@ def smooth_veg_partition(areas, canopy_draw):
              "components_by_path": {},
              "components_fallback": 0,
              "kind_drift_m2": {},
-             "redistributed_m2": 0.0}
+             "redistributed_m2": 0.0,
+             # 410 不扩张守卫（2026-12-23 双链守卫）：
+             # 文献门封顶 408 的面与真 408 在 areas 里
+             # 无标记可分，平滑场再分配（漂移预算 35%）
+             # 可把相邻 veg_fight 扩张进封顶区＝变相
+             # 升 410。通用规则：平滑不得使 veg_fight
+             # 面积增长（>1 m² 栅格容差），违者整组
+             # 回退原面并记账——410 面积只能由正面
+             # 证据工序产生，不能由界线圆滑产生。
+             "veg_fight_growth_blocked_components": 0,
+             "veg_fight_growth_blocked_m2": 0.0}
     veg = []
     keep_a, keep_c = [], []
     for k, p in areas or ():
@@ -3532,6 +3580,18 @@ def smooth_veg_partition(areas, canopy_draw):
         dom = max(acc, key=lambda kk: acc[kk])
         new_pieces, info = _smooth_block_partition(
             pieces, comp, dom)
+        if info is not None:
+            _fight_old = sum(q.area for k, q in pieces
+                             if k == "veg_fight")
+            _fight_new = sum(q.area for k, q in new_pieces
+                             if k == "veg_fight")
+            if _fight_new > _fight_old + max(
+                    1.0, 0.001 * _fight_old):
+                stats["veg_fight_growth_blocked_components"] += 1
+                stats["veg_fight_growth_blocked_m2"] = round(
+                    stats["veg_fight_growth_blocked_m2"]
+                    + (_fight_new - _fight_old), 1)
+                info = None
         if info is None:
             stats["components_fallback"] += 1
             out_veg.extend(pieces)
@@ -3691,40 +3751,97 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
         face_recs.append((len(out), k, p, units))
         out.append((k, p))          # 占位，第二遍替换/展开
 
-    # ---- 文献引擎统一判级（AOA 自参照需全帧 cell）----
-    # AOA 参照域扩全帧冠层块（桌面证据挖潜 2026-12-22）
+    # ---- 文献引擎统一判级（AOA 参照域 fail-closed）----
+    # AOA 参照域扩全帧冠层块（桌面证据挖潜 2026-12-22）；
+    # 2026-12-23 评审阻断修复：参照生成失败/为空禁止
+    # reference_cells=_ref_cells or None 静默回退候选
+    # cells 自参照——旧代码一失败就换参照分布且账上
+    # 无痕。现按 ORIMAP_AOA_REFERENCE=frame（默认，
+    # 全帧 27 m 冠层块）|legacy（旧未知面子集参照，
+    # 同输入 A/B）分流，开关与状态进 stats；frame
+    # 参照无效时 grade_cells 返回 AOA_REFERENCE_INVALID
+    # 全批 pending（见 literature_gate），本函数随之
+    # 禁用邻面/同类主导借级（见下 pending 回退段）。
+    # 27 m = BLOCK27 分布定级尺度（阶梯在此尺度定标）；
+    # 200 m² 边缘块下限与 canopy>=0.2 冠层块过滤为
+    # 2026-12-22 扩域时的工程过滤值，代码/报告无定标
+    # 出处（2026-12-23 查无），如实登记待裁定，不冒充
+    # 定标值。
+    _aoa_mode_raw = os.environ.get("ORIMAP_AOA_REFERENCE")
+    _aoa_mode = ((_aoa_mode_raw or "frame").strip().lower())
     _ref_cells = []
-    try:
-        if frame_poly is not None:
-            from shapely.geometry import box as _box
-            _fen = grid.poly_to_en(frame_poly)
-            _minx, _miny, _maxx, _maxy = _fen.bounds
-            _x = _minx
-            while _x < _maxx:
-                _y = _miny
-                while _y < _maxy:
-                    _tile = _box(_x, _y, _x + 27.0, _y + 27.0)
-                    _tile = _tile.intersection(_fen)
-                    if not _tile.is_empty and _tile.area >= 200.0:
-                        _c = _lit.aggregate_cell(
-                            grid, _tile,
-                            f"ref{len(_ref_cells)}", _tile.area)
-                        if _c is not None and \
-                                _c["canopy_occupancy"] >= 0.2:
-                            _ref_cells.append(_c)
-                    _y += 27.0
-                _x += 27.0
-    except Exception:
-        _ref_cells = []
+    _ref_error = None
+    _ref_partial = 0
+    if _aoa_mode == "frame":
+        if frame_poly is None:
+            _ref_error = ("frame_poly 缺失，无法生成全帧"
+                          "参照（禁止回退候选自参照）")
+        else:
+            try:
+                from shapely.geometry import box as _box
+                _fen = grid.poly_to_en(frame_poly)
+                _minx, _miny, _maxx, _maxy = _fen.bounds
+                _x = _minx
+                while _x < _maxx:
+                    _y = _miny
+                    while _y < _maxy:
+                        _tile = _box(_x, _y,
+                                     _x + 27.0, _y + 27.0)
+                        _tile = _tile.intersection(_fen)
+                        if not _tile.is_empty and \
+                                _tile.area >= 200.0:
+                            _c = _lit.aggregate_cell(
+                                grid, _tile,
+                                f"ref{len(_ref_cells)}",
+                                _tile.area)
+                            if _c is not None and \
+                                    _c["canopy_occupancy"] >= 0.2:
+                                _ref_cells.append(_c)
+                        _y += 27.0
+                    _x += 27.0
+            except Exception as _ref_e:
+                # 部分参照不凑数：整批作废、具名上报，
+                # 候选 pending——半帧参照的分布偏差
+                # 不可知，凑合用即静默换口径。
+                _ref_partial = len(_ref_cells)
+                _ref_cells = []
+                _ref_error = (
+                    f"{type(_ref_e).__name__}: {_ref_e}"
+                    f"（已生成 {_ref_partial} 个参照 cell "
+                    f"整批作废）")
+    elif _aoa_mode != "legacy":
+        _ref_error = (f"ORIMAP_AOA_REFERENCE="
+                      f"{_aoa_mode_raw!r} 非法"
+                      f"（只许 legacy|frame）")
     results, lit_stats = _lit.grade_cells(
-        all_cells, reference_cells=_ref_cells or None)
+        all_cells,
+        reference_cells=(_ref_cells
+                         if _aoa_mode == "frame" else None),
+        reference_mode=_aoa_mode_raw,
+        reference_error=_ref_error)
     lit_stats["reference_frame_cells"] = len(_ref_cells)
+    lit_stats["reference_partial_discarded"] = _ref_partial
+    lit_stats["reference_tile_m"] = 27.0
+    lit_stats["reference_tile_min_area_m2"] = 200.0
+    lit_stats["reference_canopy_min"] = 0.2
     stats["literature_gate"] = lit_stats
+    stats["aoa_reference_mode"] = \
+        lit_stats.get("aoa_reference_mode")
+    stats["aoa_reference_status"] = \
+        lit_stats.get("aoa_reference_status")
+    _aoa_invalid = (lit_stats.get("aoa_reference_status")
+                    == "AOA_REFERENCE_INVALID")
     result_by_id = {c["id"]: r for c, r in zip(all_cells, results)}
 
     # ---- 第二遍：按判级切分落图 ----
     # out 占位展开会移位，先记每面产出再重组 out
     produced = {}               # out_pos -> [(kind, poly), ...]
+    _capped_polys = []          # 文献门封顶 410->408 的几何
+    # areas 元组无标记通道：封顶几何存 grid，供后续
+    # apply_cliff_foot_floor_all 按重叠给记录打
+    # lit_capped_410 标，密灌合成不得再升 410
+    # （2026-12-23 双链守卫）。每次 infer 覆写，防
+    # 同 grid 复用时旧标记残留。
     for pos, k, p, units in face_recs:
         graded_units = []
         for cell, geom in units:
@@ -3746,13 +3863,14 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
                 r.get("speed_ratio") or 0.0)
             if k == "green_ground":
                 _score = min(_score, 0.74)
-            graded_units.append((kind, geom, _score))
+            graded_units.append((kind, geom, _score,
+                                 bool(r.get("capped_410"))))
         if not graded_units:
             pending_idx.append((pos, k, p))
             continue
         # 主导级（面积加权）：碎块/余部归主导，不成独立色块
         acc = {}
-        for kind, geom, _sc in graded_units:
+        for kind, geom, _sc, _cap in graded_units:
             acc[kind] = acc.get(kind, 0.0) + _frame_area(geom)
         _green_acc = {kk: vv for kk, vv in acc.items()
                       if kk in ("veg_slow", "veg_walk")}
@@ -3760,11 +3878,13 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
                     if _green_acc else max(acc, key=lambda kk: acc[kk]))
         pieces = []
         piece_scores = []
-        for kind, geom, _sc in graded_units:
+        for kind, geom, _sc, _cap in graded_units:
             kk = kind if (_frame_area(geom) >= 150.0
                           or kind in ("veg_pending", "forest_provisional")
                           or dom_kind in ("veg_pending", "forest_provisional")) else dom_kind
             pieces.append((kk, geom))
+            if _cap and kk == "veg_walk":
+                _capped_polys.append(geom)
             # 碎块并入 dom 时分亦归 dom 中心，防小块
             # 在场上拉出独立色斑
             piece_scores.append(
@@ -3832,7 +3952,18 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
     pending_idx = [(pos_map[pos], k, p)
                    for pos, k, p in pending_idx]
 
-    # 无采样面：邻面主导 → 同类主导 → 保留待勘
+    # 无采样面：邻面主导 → 同类主导 → 保留待勘。
+    # AOA 参照无效时整段借级禁用：候选面必须保持
+    # pending（参照无效≠证据可借邻面补——邻面绿级
+    # 多为既有面而非本批判级，借之即把参照失败
+    # 洗成落级，fail-open 换形）。
+    if pending_idx and _aoa_invalid:
+        for _idx, _src, _p in pending_idx:
+            stats["faces_kept_pending"] += 1
+            _book(_src, "veg_pending", _frame_area(_p))
+        stats["aoa_invalid_neighbor_fallback_disabled"] = \
+            len(pending_idx)
+        pending_idx = []
     if pending_idx:
         graded = [(k2, p2) for k2, p2 in out
                   if k2 in ("veg_slow", "veg_walk")
@@ -3890,6 +4021,13 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
             if _method:
                 stats[f"area_{_method}_m2"] += _frame_area(p)
 
+    # 封顶几何交后续工序（见 _capped_polys 注）；平滑
+    # 后界线微移不影响重叠标记的 50% 判据量级。
+    try:
+        grid._lit_capped_410_polys = _capped_polys
+    except Exception:
+        pass
+    stats["lit_capped_410_pieces"] = len(_capped_polys)
     stats["area_accounted_m2"] = round(
         stats["area_graded_m2"] + stats["area_provisional405_m2"]
         + stats["area_pending_m2"], 1)

@@ -4632,8 +4632,11 @@ def _footer_layout(lines, fig_w_mm, fig_h_mm, measure,
             _w = measure(_t, _base_pt)
             if _w <= _av:
                 _groups.append([(_t, _base_pt)])
-            elif _av / _w >= 0.75:
-                # 缩至 ≥75% 可单行：缩字单行，少占一行边距
+            elif _av / _w >= 0.75 and _fit_footer_fontsize(
+                    _t, _base_pt, _av, measure) >= 4.0:
+                # 缩至 ≥75% 且不破 4pt 下限可单行；破下限
+                # 改折行（五项清单3：旧缩字无下限，UBC 主行
+                # 缩到 3.45pt 仍叠行）
                 _groups.append([(_t, _fit_footer_fontsize(
                     _t, _base_pt, _av, measure))])
             else:
@@ -4649,7 +4652,13 @@ def _footer_layout(lines, fig_w_mm, fig_h_mm, measure,
                 or 7.6 / (_n_try - 1) >= 0.36 * _base_pt):
             break
     _n = sum(len(_g) for _g in _groups)
-    _pitch = 2.9 if _n <= 1 else min(2.9, 7.6 / (_n - 1))
+    # 行距下限 1.2×字高（五项清单3）：旧 pitch 压到
+    # 0.95mm<4pt字高1.41mm 必叠行。行数多时顶基线
+    # 超出 13mm 底边距，由 caller 扩图纸长高承接，
+    # 不再压行距硬塞。
+    _pitch = 2.9 if _n <= 1 else max(
+        1.2 * _base_pt * 0.3528,
+        min(2.9, 7.6 / (_n - 1)))
     # 阅读序（v6.66 验收 BCCH 页脚折行乱序修复）：逻辑行
     # 自下而上堆叠（主行在底，旧版位置不变），但每条
     # 逻辑行折出的多段必须自上而下读——首段在本组最高
@@ -7615,14 +7624,34 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
                 _tmp.remove()
             return _w_px / fig.dpi * 25.4
 
-        for _t, _fs, _base_mm in _footer_layout(
-                _footer_lines, fig_w_mm, fig_h_mm, _measure_footer,
-                # 比例尺保留区右端：条自 x=8 mm 起、3 段
-                # ×100 m，「300 m」标签以条右端为中心——
-                # 保留区须含标签右半宽（实测），只避条身
-                # 会让标签压住上行首字（UBC/KEW 实证）。
-                bar_right_mm=8 + 300000.0 / scale
-                + _measure_footer("300 m", 7) / 2.0):
+        _flayout = _footer_layout(
+            _footer_lines, fig_w_mm, fig_h_mm, _measure_footer,
+            bar_right_mm=8 + 300000.0 / scale
+            + _measure_footer("300 m", 7) / 2.0)
+        _ftop = max((_b + _fs * 0.3528
+                     for _t, _fs, _b in _flayout), default=0.0)
+        if _ftop + 1.0 > 13.0:
+            # 页脚行多：图纸长高、图面与信息带上移，
+            # 比例尺不变（五项清单3 页脚逃逸通道）
+            _extra = _ftop + 1.0 - 13.0
+            _new_h = fig_h_mm + _extra
+            fig.set_size_inches(fig_w_mm / 25.4, _new_h / 25.4)
+            ax.set_position([8 / fig_w_mm,
+                             (13 + _extra) / _new_h,
+                             map_w_mm / fig_w_mm,
+                             map_h_mm / _new_h])
+            sb.set_position([8 / fig_w_mm,
+                             (13 + _extra + map_h_mm) / _new_h,
+                             map_w_mm / fig_w_mm, 17 / _new_h])
+            _sbax.set_position([8 / fig_w_mm, 6.0 / _new_h,
+                                3 * (100000.0 / scale) / fig_w_mm,
+                                6.6 / _new_h])
+            print(f"  页脚 {len(_flayout)} 行超出底边距，"
+                  f"图纸长高 {_extra:.1f} mm 至 "
+                  f"{fig_w_mm:.0f}×{_new_h:.0f} mm（行距不压、"
+                  f"比例尺不变）")
+            fig_h_mm = _new_h
+        for _t, _fs, _base_mm in _flayout:
             fig.text(_FOOTER_RIGHT_FRAC, _base_mm / fig_h_mm, _t,
                      fontsize=_fs, ha="right", color="#666666")
     fig.savefig(f"{out_base}.png", dpi=600)
@@ -24538,6 +24567,12 @@ def main():
                 # 09(ii) 仪器项读 npz 的 G_preH，缺失记 FAIL）。
                 if _gc_res.get("grid_preH") is not None:
                     _sv_gc["G_preH"] = _gc_res["grid_preH"]
+                # 五项清单1：410 守卫未应用格掩膜落盘，
+                # 对象/格级可查，不只台账汇总。
+                if _gc_res.get("guard410_not_applied_mask") \
+                        is not None:
+                    _sv_gc["GUARD410_NOT_APPLIED"] = \
+                        _gc_res["guard410_not_applied_mask"]
                 _np_gc.savez_compressed(
                     f"{base}-grading.npz", **_sv_gc)
                 with open(f"{base}-grading-ledger.json",
@@ -26147,9 +26182,10 @@ def main():
                 chm_polys=[_r["poly"] for _r in canopy_records
                            if (_r.get("mean_frac") or 0) >= 0.60],
                 confirmed_polys=locals().get("_relax_polys"))
-        if _prov_st.get("chm_kept_faces"):
-            print(f"  综合：OSM 林地有 CHM 密闭冠层佐证保留 405 "
-                  f"{_prov_st['chm_kept_faces']} 面（v6.69 L9）")
+        if _prov_st.get("chm_candidate_faces"):
+            print(f"  综合：OSM 林地有 CHM 密闭冠层佐证仍进候选判级 "
+                  f"{_prov_st['chm_candidate_faces']} 面"
+                  "（2026-12-22裁定：CHM不豁免、不确认405）")
         try:
             _pk_bed = org_meta.get("parking_polys") or []
             from ground_identity import robust_union as _uu_bed

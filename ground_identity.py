@@ -1306,7 +1306,8 @@ def _provisional405_scan(areas, canopy, chm_polys=None,
     # 证据，405 推断面不再被本门转回待勘（证据链不断）。
     conf_u = _union([q for q in (confirmed_polys or ())
                      if q is not None and not q.is_empty])
-    stats = {"geometry_failures": 0, "chm_kept_faces": 0,
+    stats = {"geometry_failures": 0, "chm_candidate_faces": 0,
+             "chm_kept_faces": 0,  # deprecated alias of chm_candidate_faces
              "inferred_kept_faces": 0}
 
     def _scan(lst):
@@ -1325,7 +1326,8 @@ def _provisional405_scan(areas, canopy, chm_polys=None,
             if chm_u is not None:
                 try:
                     if p.intersection(chm_u).area >= 0.5 * p.area:
-                        stats["chm_kept_faces"] += 1
+                        stats["chm_candidate_faces"] += 1
+                        stats["chm_kept_faces"] = stats["chm_candidate_faces"]
                         # 不豁免：继续落入候选（见上裁定）
                 except Exception:
                     stats["geometry_failures"] += 1
@@ -1366,13 +1368,14 @@ def relabel_provisional405_for_gate(areas, canopy,
     返回 (new_areas, stats)。"""
     import os
     stats = {"faces": 0, "area_m2": 0.0, "geometry_failures": 0,
-             "chm_kept_faces": 0}
+             "chm_candidate_faces": 0, "chm_kept_faces": 0}
     if os.environ.get("ORIMAP_PROV405_PENDING", "1") == "0":
         return areas, stats
     a_idx, _c_idx, scan_st = _provisional405_scan(
         areas, canopy, chm_polys=chm_polys)
     stats["geometry_failures"] = scan_st["geometry_failures"]
-    stats["chm_kept_faces"] = scan_st["chm_kept_faces"]
+    stats["chm_candidate_faces"] = scan_st.get("chm_candidate_faces", scan_st.get("chm_kept_faces", 0))
+    stats["chm_kept_faces"] = stats["chm_candidate_faces"]  # deprecated alias
     out = []
     for i, (k, p) in enumerate(areas or ()):
         if i in a_idx:
@@ -1396,7 +1399,7 @@ def provisional405_to_pending(areas, canopy, frame_poly=None,
     候选口径与文献门前改标共用 _provisional405_scan。"""
     import os
     stats = {"faces": 0, "area_m2": 0.0, "geometry_failures": 0,
-             "chm_kept_faces": 0, "inferred_kept_faces": 0}
+             "chm_candidate_faces": 0, "chm_kept_faces": 0, "inferred_kept_faces": 0}
     if os.environ.get("ORIMAP_PROV405_PENDING", "1") == "0":
         return areas, canopy, stats
     a_idx, c_idx, scan_st = _provisional405_scan(
@@ -2248,10 +2251,9 @@ def _polygonal(geom):
              and not g.is_empty]
     if not parts:
         return None
-    from shapely.geometry import MultiPolygon as _MP
-    return _MP([q for g in parts
-                for q in (g.geoms if g.geom_type == "MultiPolygon"
-                          else [g])])
+    # 部件并集而非拼装（五项清单3）：共边/重叠部件拼
+    # MultiPolygon 会留无效面，下游修复扩张压对层。
+    return _robust_poly(_union(parts))
 
 # 判级/分级面 kind（草坪身份优先切除对象）：405 白、406/408/
 # 410 绿级、green_ground 余部、待勘浅蓝。橄榄管理面
@@ -2344,6 +2346,30 @@ def _polygonal_parts_list(geom):
     return out
 
 
+def conservation_budget(sliver_area_m2, tol):
+    """守恒预算：碎片实际丢弃面积 + 小容差（平方米）。
+
+    面数禁止冒充面积（五项清单2）。"""
+    return float(sliver_area_m2) + max(1.0, float(tol))
+
+
+def conservation_ok(delta_m2, sliver_area_m2, tol):
+    """双向守恒判定：abs(delta) <= 预算。"""
+    return abs(float(delta_m2)) <= conservation_budget(
+        sliver_area_m2, tol)
+
+
+def overlap_diagnosis_needed(pair_overlaps, overlap_after_m2, tol_m2):
+    """kind对/逐面重叠诊断触发（GPT第三轮P0-2，2026-12-24）。
+
+    旧触发只看 pair_overlaps（层对各>tol才入账）：多层对
+    各自<=tol、总量 overlap_after>tol 时诊断不生成，FAIL
+    无定位账。触发改总量口径：任一层对超tol，或总量超tol，
+    必生成 kind_pair + 逐面普查诊断。纯账目函数，不改几何。
+    """
+    return bool(pair_overlaps) or float(overlap_after_m2) > float(tol_m2)
+
+
 def final_exclusive_partition(areas, canopy, buildings=None,
                               frame_poly=None,
                               lawn_identity_u=None):
@@ -2397,7 +2423,9 @@ def final_exclusive_partition(areas, canopy, buildings=None,
                       "cut, never covers correct higher face"),
              "zorder": dict(LAYER_ZORDER),
              "faces_total": len(entries), "faces_cut": 0,
-             "faces_dropped_sliver": 0, "failed_faces": 0,
+             "faces_dropped_sliver": 0,
+             "faces_dropped_sliver_area_m2": 0.0,
+             "failed_faces": 0,
              "unknown_kinds": sorted({e[3] for e in entries
                                       if e[3] not in _KIND_LAYER}),
              "layers": {}, "ok": True}
@@ -2494,7 +2522,7 @@ def final_exclusive_partition(areas, canopy, buildings=None,
             hu = higher.get(kind_layer(kind))
             _inter = _safe_op("intersection", hu, resid) \
                 if hu is not None else None
-            if _inter is not None and _inter.area > 0.5:
+            if _inter is not None and _inter.area > 0.01:
                 cut = _polygonal(_safe_op("difference", resid, hu))
                 result[(lst_name, i)] = cut
                 stats["faces_cut"] += 1
@@ -2537,8 +2565,14 @@ def final_exclusive_partition(areas, canopy, buildings=None,
             if (lst_name, i) not in result:
                 out.append((k, p)); continue
             resid = result[(lst_name, i)]
-            if resid is None or _in_frame_area(resid) < 1.0:
-                stats["faces_dropped_sliver"] += 1; continue
+            _ra = _in_frame_area(resid)
+            if resid is None or _ra < 1.0:
+                # 数量与面积分开记（五项清单2）：预算只许
+                # 用实际丢弃面积，禁止面数冒充平方米。
+                stats["faces_dropped_sliver"] += 1
+                stats["faces_dropped_sliver_area_m2"] = round(
+                    stats["faces_dropped_sliver_area_m2"] + _ra, 3)
+                continue
             out.append((k, resid))
         return out
     a2 = rebuild("areas", areas); c2 = rebuild("canopy", canopy)
@@ -2575,6 +2609,59 @@ def final_exclusive_partition(areas, canopy, buildings=None,
     _cut = [0.0]
     a2 = _same_kind_cut(a2); c2 = _same_kind_cut(c2)
     stats["same_kind_cut_m2"] = round(_cut[0], 3)
+    # 终局复切（五项清单3，UBC base∩vegetation 7.0㎡根因）：
+    # _same_kind_cut 入口修复可扩张无效面，扩张发生在最后
+    # 一次跨层切除之后即压对层无人复切。此处对落图面表
+    # 再跑跨层切除（高层并集含建筑认领面），保证最后一次
+    # 修复之后必有一次跨层切除；阈值 0.01㎡。
+    try:
+        for _pass in range(2):
+            _lf = {}
+            for _k, _p in a2 + c2:
+                if _k in NO_FILL_KINDS or _p is None or _p.is_empty:
+                    continue
+                _lf.setdefault(kind_layer(_k), []).append(_p)
+            _higher = {}; _acc = list(bld)
+            for _layer in ("building", "water", "olive", "road",
+                           "vegetation", "pending", "base"):
+                _higher[_layer] = _union(_acc) if _acc else None
+                _acc = _acc + _lf.get(_layer, [])
+            _changed = 0
+            def _recut(lst):
+                nonlocal _changed
+                out = []
+                for _k, _p in lst:
+                    if _k in NO_FILL_KINDS or _p is None or _p.is_empty:
+                        out.append((_k, _p)); continue
+                    _hu = _higher.get(kind_layer(_k))
+                    _inter = _safe_op("intersection", _hu, _p) \
+                        if _hu is not None else None
+                    if _inter is not None and _inter.area > 0.01:
+                        _p2 = _polygonal(_safe_op(
+                            "difference", _p, _hu))
+                        if _p2 is not None and not _p2.is_empty \
+                                and _in_frame_area(_p2) >= 1.0:
+                            _changed += 1
+                            stats["faces_cut"] += 1
+                            out.append((_k, _p2)); continue
+                        if _p2 is None or _p2.is_empty \
+                                or _in_frame_area(_p2) < 1.0:
+                            stats["faces_dropped_sliver"] += 1
+                            stats["faces_dropped_sliver_area_m2"] = round(
+                                stats["faces_dropped_sliver_area_m2"]
+                                + _in_frame_area(_p2), 3)
+                            _changed += 1
+                            continue
+                    out.append((_k, _p))
+                return out
+            a2 = _recut(a2); c2 = _recut(c2)
+            stats["final_recut_faces"] = \
+                stats.get("final_recut_faces", 0) + _changed
+            if not _changed:
+                break
+    except Exception:
+        acc_note("ledger_failed", tag="exclusive_partition_final_recut")
+        stats["failed_faces"] += 1; stats["ok"] = False
     # ---- consistency assert: exclusive areas are disjoint ----
     layer_union = {}
     for layer in ("base", "pending", "vegetation", "water",
@@ -2611,13 +2698,25 @@ def final_exclusive_partition(areas, canopy, buildings=None,
             a = float(inter.area) if inter is not None and not inter.is_empty else 0.0
             if a > tol:
                 pair_overlaps[layers[x] + "∩" + layers[y]] = round(a, 1)
-    if pair_overlaps:
-        kind_union = {}
+    stats["pair_overlap_diagnosis_trigger"] = (
+        "pair_over_tol" if pair_overlaps else
+        "total_over_tol_no_pair_over_tol"
+        if overlap_after > tol else "not_needed")
+    if overlap_diagnosis_needed(pair_overlaps, overlap_after, tol):
+        # 同口径（五项清单3）：kind 并集逐面修复+裁图框，
+        # 与层量测一致；旧顺序裸 union 对无效面丢叶瓣、
+        # 诊断账失明（UBC kind_pair 空而层对 7.0）。
+        _kind_faces = {}
         for k, p in a2 + c2:
             if k in NO_FILL_KINDS:
                 continue
-            kind_union[k] = p if k not in kind_union \
-                else kind_union[k].union(p)
+            _kind_faces.setdefault(k, []).append(p)
+        kind_union = {}
+        for k, _ps in _kind_faces.items():
+            _u = _union(_ps)
+            if frame_poly is not None and _u is not None:
+                _u = _safe_op("intersection", _u, frame_poly)
+            kind_union[k] = _u
         kp = {}
         ks = sorted(kind_union)
         for x in range(len(ks)):
@@ -2627,9 +2726,38 @@ def final_exclusive_partition(areas, canopy, buildings=None,
                 inter = _safe_op("intersection", kind_union[ks[x]],
                                  kind_union[ks[y]])
                 a = float(inter.area) if inter is not None and not inter.is_empty else 0.0
-                if a > tol:
-                    kp[ks[x] + "∩" + ks[y]] = round(a, 1)
+                if a > 0.01:
+                    kp[ks[x] + "∩" + ks[y]] = round(a, 3)
         stats["kind_pair_overlaps_m2"] = kp
+        # 逐面重叠普查 top-N（五项清单3）：FAIL 时一眼
+        # 定位到面（kind/面积/质心），不再只有层对总数。
+        try:
+            _census = []
+            _face_list = [(k, p) for k, p in a2 + c2
+                          if k not in NO_FILL_KINDS
+                          and p is not None and not p.is_empty]
+            _ftree = _STRtree([p for _k, p in _face_list])
+            for _i, (_k1, _p1) in enumerate(_face_list):
+                for _t in _ftree.query(_p1, predicate="intersects"):
+                    if _t <= _i:
+                        continue
+                    _k2, _p2 = _face_list[_t]
+                    if kind_layer(_k1) == kind_layer(_k2):
+                        continue
+                    _inter = _safe_op("intersection", _p1, _p2)
+                    _a = _in_frame_area(_inter)
+                    if _a > 0.01:
+                        _c = _inter.centroid
+                        _census.append({
+                            "kind_a": _k1, "kind_b": _k2,
+                            "area_m2": round(_a, 3),
+                            "centroid": [round(_c.x, 1),
+                                         round(_c.y, 1)]})
+            _census.sort(key=lambda r: -r["area_m2"])
+            stats["pair_overlap_face_census_top"] = _census[:20]
+            stats["pair_overlap_face_census_count"] = len(_census)
+        except Exception:
+            acc_note("ledger_failed", tag="pair_overlap_census")
     stats["sum_exclusive_m2"] = round(sum_ex, 1)
     stats["union_m2"] = round(union_m2, 1)
     stats["overlap_after_m2"] = round(overlap_after, 3)
@@ -2661,6 +2789,139 @@ def final_exclusive_partition(areas, canopy, buildings=None,
         _same_overlap += _ov
     stats["same_kind_overlap_m2"] = round(_same_overlap, 3)
     stats["same_kind_overlap_by_kind"] = _same_by_kind
+    import time as _time
+    _audit_t0 = _time.time()
+    # ---- overlap 面积守恒审计（2026-12-23 GPT/Claude P0）----
+    # 切分只应消除重叠、不应丢失唯一面积：切前返回面唯一并集
+    # vs 切后唯一并集，差额须能由碎片丢弃(<1m2/面)与几何
+    # 修复漂移解释；三重以上重叠单列；旧 sum-union 口径与
+    # 新逐对口径并存对照（旧口径会被无效面并集漂移污染）。
+    try:
+        _pre_u = _union([e[4] for e in entries])
+        _pre_m2 = _in_frame_area(_pre_u)
+        _post_m2 = union_m2
+        # 建筑认领面不在返回表内，其覆盖部从切后并集消失属
+        # 设计（建筑单独绘制），守恒基准须扣除建筑覆盖唯一部
+        _bld_u = _union(bld) if bld else None
+        _bld_cover = 0.0
+        if _bld_u is not None and _pre_u is not None:
+            _bi = _safe_op("intersection", _pre_u, _bld_u)
+            _bld_cover = _in_frame_area(_bi)
+        # union_m2 含建筑层并集，故守恒基准=切前返回面∪建筑
+        _exp_u = _union([g for g in (_pre_u,_bld_u) if g is not None and not g.is_empty])
+        _expected_post = _in_frame_area(_exp_u)
+        _delta = _post_m2 - _expected_post
+        # 三重以上重叠：层并集两两交的并集里被>=3层覆盖部
+        _triple = 0.0
+        _lu = [layer_union[l] for l in layers]
+        # 用切前层并集重算（raw 只有面积，需几何）
+        _raw_lu = {}
+        for _layer in ("base","pending","vegetation","water","olive","road","building"):
+            _gs=[e[4] for e in entries if e[5]==_layer]
+            if _layer=="building": _gs=_gs+bld
+            _raw_lu[_layer]=_union(_gs)
+        _rl=[g for g in _raw_lu.values() if g is not None and not g.is_empty]
+        _trip_geoms=[]
+        for _x in range(len(_rl)):
+            for _y in range(_x+1,len(_rl)):
+                for _z in range(_y+1,len(_rl)):
+                    _t=_safe_op("intersection",_rl[_x],_rl[_y])
+                    if _t is not None and not _t.is_empty:
+                        _t=_safe_op("intersection",_t,_rl[_z])
+                        if _t is not None and not _t.is_empty:
+                            _trip_geoms.append(_t)
+        if _trip_geoms:
+            _triple=_in_frame_area(_union(_trip_geoms))
+        _old_by_kind={}
+        for _k,_ps in _by_kind.items():
+            _u=_union(_ps); _ua=_in_frame_area(_u)
+            _sa=sum(_in_frame_area(_q) for _q in _ps)
+            if _sa-_ua>0.01: _old_by_kind[_k]=round(_sa-_ua,3)
+        # 预算=碎片实际丢弃面积+小容差；双向检查：
+        # delta 负超预算=唯一面积丢失，正超预算=切分
+        # 造面积/基准错，两向都判失败（五项清单2，
+        # GPT P0：旧预算把面数当平方米、宽约20倍且
+        # 只查负向）。
+        _sliver_area = float(
+            stats.get("faces_dropped_sliver_area_m2", 0.0))
+        _budget = conservation_budget(_sliver_area, tol)
+        stats["conservation"]={
+            "pre_cut_unique_union_m2": round(_pre_m2,3),
+            "building_claim_cover_m2": round(_bld_cover,3),
+            "expected_post_union_m2": round(_expected_post,3),
+            "post_cut_unique_union_m2": round(_post_m2,3),
+            "delta_m2": round(_delta,3),
+            "faces_dropped_sliver_count":
+                stats["faces_dropped_sliver"],
+            "faces_dropped_sliver_area_m2": round(_sliver_area,3),
+            "sliver_budget_m2": round(_budget,3),
+            "budget_rule": "sliver_actual_area + max(1.0,tol); "
+                           "abs(delta) must be <= budget "
+                           "(two-sided)",
+            "triple_or_more_overlap_m2": round(_triple,3),
+            "same_kind_overlap_old_sum_minus_union_by_kind": _old_by_kind,
+            "same_kind_overlap_new_pairwise_by_kind": _same_by_kind,
+            "ok": bool(conservation_ok(_delta, _sliver_area, tol)),
+            "note": "abs(delta) beyond sliver-area budget = "
+                    "unique area lost or created in cutting; "
+                    "building cover excluded by design",
+        }
+        # per-kind 认领矩阵（501诊断2026-12-23: road hidden_cut
+        # 未公告、逐kind去向缺账）：raw并集→exclusive并集，
+        # hidden 按与高认领序kind的exclusive并集交集归因。
+        try:
+            _raw_kind={}; _ex_kind={}
+            for e in entries: _raw_kind.setdefault(e[3],[]).append(e[4])
+            for k,p_ in a2+c2:
+                if k not in NO_FILL_KINDS and p_ is not None and not p_.is_empty:
+                    _ex_kind.setdefault(k,[]).append(p_)
+            _raw_u={k:_union(v) for k,v in _raw_kind.items()}
+            _ex_u={k:_union(v) for k,v in _ex_kind.items()}
+            if bld: _ex_u["building_claim"]=_union(bld)
+            def _rank(k):
+                if k=="building_claim": return (60,99)
+                return (LAYER_CLAIM_RANK.get(kind_layer(k),99),_KIND_SUBPRIORITY.get(k,0))
+            _matrix={}
+            for k in sorted(_raw_u):
+                _raw=_in_frame_area(_raw_u[k]); _ex=_in_frame_area(_ex_u.get(k))
+                _hidden=max(0.0,_raw-_ex); _by={}
+                if _hidden>0.5:
+                    # 互斥归因（五项清单2）：hidden 区域按
+                    # 认领序逐 claimant 切分归因，已归因部
+                    # 从剩余扣除，禁止同一平方米双记。
+                    _remain=_safe_op("difference",_raw_u[k],
+                                     _ex_u.get(k)) \
+                        if _ex_u.get(k) is not None else _raw_u[k]
+                    for k2,u2 in sorted(_ex_u.items(),
+                                        key=lambda kv:_rank(kv[0]),
+                                        reverse=True):
+                        if _rank(k2)<=_rank(k) or u2 is None: continue
+                        if _remain is None or _remain.is_empty: break
+                        _i=_safe_op("intersection",_remain,u2)
+                        _a=_in_frame_area(_i)
+                        # 阈值0.01（GPT第三轮P0-3）：旧0.5使
+                        # hidden>0.5拆成多个<=0.5的claimant/
+                        # unattributed时归因表为空、去向无账。
+                        if _a>0.01:
+                            _by[k2]=round(_a,3)
+                            _remain=_polygonal(_safe_op(
+                                "difference",_remain,_i))
+                    _unattr=_in_frame_area(_remain)
+                    if _unattr>0.01:
+                        _by["_unattributed"]=round(_unattr,3)
+                _matrix[k]={"raw_union_m2":round(_raw,1),"exclusive_union_m2":round(_ex,1),
+                            "hidden_cut_m2":round(_hidden,1),"hidden_by_claimant":_by}
+            stats["kind_claim_matrix"]=_matrix
+        except Exception:
+            acc_note("ledger_failed",tag="kind_claim_matrix")
+        if not stats["conservation"]["ok"]:
+            stats["ok"]=False
+    except Exception:
+        acc_note("ledger_failed", tag="exclusive_partition_conservation")
+        stats["conservation"]={"ok": False, "error": "audit_failed"}
+        stats["ok"]=False
+    stats["conservation_audit_seconds"] = round(
+        _time.time() - _audit_t0, 3)
     stats["assert_ok"] = bool(abs(overlap_after) <= tol
                               and not pair_overlaps
                               and _same_overlap <= tol
