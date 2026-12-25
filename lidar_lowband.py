@@ -3772,6 +3772,16 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
     _ref_cells = []
     _ref_error = None
     _ref_partial = 0
+    # A+C 批次参照池过滤账（2026-12-24）：过滤前瓦片数、
+    # 200㎡ 面积门后、canopy>=0.2 后逐级计数进 stats；
+    # ORIMAP_DUMP_CELLS 设置时另落过滤前瓦片 dump
+    # （<dump>.ref-tiles.json：面积门淘汰只记 bounds/area，
+    # canopy 门淘汰记完整 cell），供 UBC 候选路由排查与
+    # 200/0.2 扰动实验。计数/落盘不改变参照构成。
+    _ref_tiles_total = 0
+    _ref_tiles_area_pass = 0
+    _ref_dump = os.environ.get("ORIMAP_DUMP_CELLS")
+    _ref_discarded = []
     if _aoa_mode == "frame":
         if frame_poly is None:
             _ref_error = ("frame_poly 缺失，无法生成全帧"
@@ -3788,8 +3798,11 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
                         _tile = _box(_x, _y,
                                      _x + 27.0, _y + 27.0)
                         _tile = _tile.intersection(_fen)
+                        if not _tile.is_empty:
+                            _ref_tiles_total += 1
                         if not _tile.is_empty and \
                                 _tile.area >= 200.0:
+                            _ref_tiles_area_pass += 1
                             _c = _lit.aggregate_cell(
                                 grid, _tile,
                                 f"ref{len(_ref_cells)}",
@@ -3797,6 +3810,20 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
                             if _c is not None and \
                                     _c["canopy_occupancy"] >= 0.2:
                                 _ref_cells.append(_c)
+                            elif _ref_dump:
+                                _ref_discarded.append({
+                                    "stage": "canopy_lt_0.2"
+                                    if _c is not None
+                                    else "aggregate_none",
+                                    "bounds": list(_tile.bounds),
+                                    "area_m2": _tile.area,
+                                    "cell": _c})
+                        elif _ref_dump and not _tile.is_empty:
+                            _ref_discarded.append({
+                                "stage": "area_lt_200",
+                                "bounds": list(_tile.bounds),
+                                "area_m2": _tile.area,
+                                "cell": None})
                         _y += 27.0
                     _x += 27.0
             except Exception as _ref_e:
@@ -3824,6 +3851,31 @@ def infer_exposed_grades(areas, grid, frame_poly=None):
     lit_stats["reference_tile_m"] = 27.0
     lit_stats["reference_tile_min_area_m2"] = 200.0
     lit_stats["reference_canopy_min"] = 0.2
+    lit_stats["reference_tiles_before_filter"] = \
+        _ref_tiles_total
+    lit_stats["reference_tiles_area_pass"] = \
+        _ref_tiles_area_pass
+    lit_stats["reference_tiles_canopy_pass"] = \
+        len(_ref_cells)
+    if _ref_dump and _aoa_mode == "frame":
+        try:
+            import json as _json2
+            with open(_ref_dump + ".ref-tiles.json",
+                      "w") as _f2:
+                _f2.write(_json2.dumps(
+                    {"tiles_before_filter":
+                     _ref_tiles_total,
+                     "tiles_area_pass":
+                     _ref_tiles_area_pass,
+                     "tiles_canopy_pass":
+                     len(_ref_cells),
+                     "discarded": _ref_discarded},
+                    sort_keys=True, default=str))
+            print(f"  AOA ref-tiles dump: "
+                  f"{_ref_dump}.ref-tiles.json "
+                  f"discarded={len(_ref_discarded)}")
+        except Exception as _e2:
+            print(f"  AOA ref-tiles dump FAILED: {_e2}")
     stats["literature_gate"] = lit_stats
     stats["aoa_reference_mode"] = \
         lit_stats.get("aoa_reference_mode")

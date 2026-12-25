@@ -94,10 +94,23 @@ GATE_CONFIG = {
 # 参数非独立标定（五项清单4，2026-12-23 补对照）：
 # factor 1.6 源于 QE 成图 sweep、200㎡/canopy≥0.2 为
 # 扩域工程过滤值，三者均非独立标定值，不得对外宣称
-# 通用已验证参数。240 是样本上限、679 是参照池 cell
-# 数；整数 step 抽样系统性排除高 low_veg 瓦片（剩余
-# reject 约九成源于此截断，aoa-followup.md），改抽样
-# 属机制变更、须评审重标，本批不改。
+# 通用已验证参数。
+# A+C（Lijian 2026-12-24 裁定，AOA-抽样裁定材料）：
+# A 定义——参照域=全部露头冠层瓦片（frame 模式池，
+# 200㎡/canopy≥0.2 工程过滤维持登记不变）；C 实现——
+# low_veg 五分位分层、层内按 roughness 等距、固定
+# 240 样本（每层 48），池≤240 全取。旧整数 step 抽样
+# 系统性排除高 low_veg 瓦片且池大小锯齿不连续
+# （N=479→480 reject 跳变），本批废弃。系数全冻结：
+# 速度档、factor 1.6、200/0.2 均不调；1.6 的标定
+# 基础（截断样本 regime）已随抽样改变，新 regime 下
+# 未验证，须独立样本重估——reject 变小不等于判得对。
+AOA_SAMPLING_METHOD = (
+    "low_quintile5_roughness_equidistant48_"
+    "endpoint_anchored_fixed240")
+AOA_SAMPLING_METHOD_ALL = "all_exposed_pool_le240"
+AOA_SAMPLE_TARGET = 240
+AOA_STRATA = 5
 AOA_REFERENCE_ENV = "ORIMAP_AOA_REFERENCE"
 AOA_REFERENCE_MODES = ("legacy", "frame")
 AOA_REFERENCE_INVALID = "AOA_REFERENCE_INVALID"
@@ -246,17 +259,130 @@ def aggregate_cell(grid, poly_en, cell_id, area_m2):
     }
 
 
-def _reference_samples(cells):
-    """AOA 自参照域样本（identity-frames v4 先例）：露头块
-    predicted=observed=raw speed，只作适用域参照。"""
-    cfg = _merged.Config(**GATE_CONFIG)
+def _equidistant_indices(m, k):
+    """m 个已排序元素等距取 k 个下标（k>=m 全取）。
+    下标 round(i*(m-1)/(k-1))，含首尾、确定性、无随机；
+    m>k 时步长>1，下标互不重复。"""
+    if k >= m:
+        return list(range(m))
+    if k <= 1:
+        return [0] if m else []
+    return [round(i * (m - 1) / (k - 1)) for i in range(k)]
+
+
+def _strata_quotas(sizes, target=AOA_SAMPLE_TARGET):
+    """各层名额（冻结规则，2026-12-24）：基准每层
+    target//层数（240/5=48）；某层不足基准时全取该层，
+    缺额按层序轮转（0→1→…→4→0…）逐个补给仍有未取
+    容量的层，直到补满 target 或全池取尽。确定性、
+    无随机。五分位按计数切分时池>240 各层恒>=48，
+    缺额分支是防御性冻结规则（层构成异常时行为已定，
+    不临场决定），合成测试直接覆盖本函数。"""
+    n = len(sizes)
+    base = target // n
+    quotas = [min(base, m) for m in sizes]
+    # target 不能被层数整除的余数同样按层序轮转发放
+    # （240/5 无余数，此行只为规则完备）。
+    deficit = target - sum(quotas)
+    i = 0
+    while deficit > 0 and any(quotas[j] < sizes[j]
+                              for j in range(n)):
+        j = i % n
+        if quotas[j] < sizes[j]:
+            quotas[j] += 1
+            deficit -= 1
+        i += 1
+    return quotas
+
+
+def _select_reference_cells(cells):
+    """A+C 选样：露头过滤（point_density>=3 且
+    occlusion<=0.75，不变）后的池即参照域（A）；
+    池<=240 全取；池>240 按 low_veg 升序计数五分位
+    切层（层界下标 s*N//5，层大小差至多 1），层内按
+    roughness 升序等距取 48 并锚定层 low 端点（C）。排序键带 (low,
+    roughness, _x, _y) 全序 tie-break，输入顺序不影响
+    结果；确定性、无随机。返回 (selected, meta)。"""
     exposed = [c for c in cells
                if c["point_density"] >= 3
                and c["occlusion_risk"] <= 0.75]
-    exposed.sort(key=lambda c: c["low_veg_density_085_120"])
-    if len(exposed) > 240:
-        step = max(1, len(exposed) // 240)
-        exposed = exposed[::step][:240]
+    exposed.sort(key=lambda c: (
+        c["low_veg_density_085_120"], c["roughness_m"],
+        c.get("_x", 0.0), c.get("_y", 0.0)))
+    pool_low = [c["low_veg_density_085_120"]
+                for c in exposed]
+    meta = {
+        "aoa_sampling_method": AOA_SAMPLING_METHOD_ALL,
+        "reference_pool_cells": len(cells),
+        "reference_exposed_pool": len(exposed),
+        "reference_pool_low_min":
+            (min(pool_low) if pool_low else None),
+        "reference_pool_low_max":
+            (max(pool_low) if pool_low else None),
+        "aoa_sampling_strata_sizes": None,
+        "aoa_sampling_strata_quotas": None,
+    }
+    if len(exposed) <= AOA_SAMPLE_TARGET:
+        selected = exposed
+    else:
+        n = len(exposed)
+        bands = [exposed[s * n // AOA_STRATA:
+                          (s + 1) * n // AOA_STRATA]
+                 for s in range(AOA_STRATA)]
+        quotas = _strata_quotas([len(b) for b in bands])
+        selected = []
+        for band, quota in zip(bands, quotas):
+            ordered = sorted(band, key=lambda c: (
+                c["roughness_m"],
+                c["low_veg_density_085_120"],
+                c.get("_x", 0.0), c.get("_y", 0.0)))
+            picks = [ordered[i] for i in
+                     _equidistant_indices(len(ordered),
+                                          quota)]
+            # 层端点锚定：层内 roughness 等距本身不保证
+            # 样本 low 恰达层界（roughness 极值格的 low
+            # 未必是层极值），样本 low 覆盖全程须是结构
+            # 保证而非数据巧合（QE 实池恰好重合、合成
+            # 不相关池不重合）。层 low 最小/最大格若未
+            # 入选，替换 roughness 名次最近的入选格
+            # （并列取靠前者），名额不变、仍近等距。
+            # QE dump 量化：base 0.1379->0.1351、reject
+            # cell 口径不变（882.6㎡，含封顶口径见报告）。
+            if quota >= 2 and len(band) > quota:
+                rank = {id(c): i
+                        for i, c in enumerate(ordered)}
+                for extreme in (band[0], band[-1]):
+                    if all(c is not extreme
+                           for c in picks):
+                        j = min(
+                            range(len(picks)),
+                            key=lambda t: (
+                                abs(rank[id(picks[t])]
+                                    - rank[id(extreme)]),
+                                t))
+                        picks[j] = extreme
+            selected.extend(picks)
+        meta["aoa_sampling_method"] = AOA_SAMPLING_METHOD
+        meta["aoa_sampling_strata_sizes"] = \
+            [len(b) for b in bands]
+        meta["aoa_sampling_strata_quotas"] = quotas
+    sel_low = [c["low_veg_density_085_120"]
+               for c in selected]
+    meta["reference_samples"] = len(selected)
+    meta["reference_sample_low_min"] = \
+        (min(sel_low) if sel_low else None)
+    meta["reference_sample_low_max"] = \
+        (max(sel_low) if sel_low else None)
+    return selected, meta
+
+
+def _reference_samples(cells, return_meta=False):
+    """AOA 自参照域样本（identity-frames v4 先例）：露头块
+    predicted=observed=raw speed，只作适用域参照。
+    选样走 A+C（_select_reference_cells）；return_meta
+    时附带抽样账（方法标识/池量/样本 low 覆盖）。"""
+    cfg = _merged.Config(**GATE_CONFIG)
+    exposed, meta = _select_reference_cells(cells)
     samples = []
     for c in exposed:
         pred = max(0.0, min(1.0,
@@ -276,6 +402,8 @@ def _reference_samples(cells):
                 "roughness_m": c["roughness_m"],
             },
         })
+    if return_meta:
+        return samples, meta
     return samples
 
 
@@ -398,8 +526,11 @@ def grade_cells(cells, reference_cells=None,
     else:
         source_cells = reference_cells or []
         source = "full_frame_canopy_cells"
-    samples = ([] if invalid
-               else _reference_samples(source_cells))
+    if invalid:
+        samples, sample_meta = [], None
+    else:
+        samples, sample_meta = _reference_samples(
+            source_cells, return_meta=True)
     if invalid is None and len(samples) < MIN_REFERENCE_SAMPLES:
         invalid = (f"参照露头样本 {len(samples)} < "
                    f"{MIN_REFERENCE_SAMPLES}（参照 cell "
@@ -419,9 +550,12 @@ def grade_cells(cells, reference_cells=None,
                        "与 roughness 全同，AOA 距离无从"
                        "归一化）")
     if invalid is not None:
-        return _reference_invalid_result(
+        _out, _stats = _reference_invalid_result(
             cells, mode, invalid,
             len(reference_cells or []), len(samples))
+        if sample_meta:
+            _stats.update(sample_meta)
+        return _out, _stats
     clean = [{k: v for k, v in c.items() if not k.startswith("_")}
              for c in cells]
     payload = {"cells": clean,
@@ -450,6 +584,10 @@ def grade_cells(cells, reference_cells=None,
             (len(reference_cells or [])
              if mode == "legacy" else 0),
         "reference_samples": len(payload["calibration_samples"]),
+        # A+C 抽样账：方法标识、参照池量（过滤前/露头后）、
+        # 样本与池的 low 覆盖上下限、层大小/名额。base 见
+        # aoa_threshold_base，样本量 reference_samples。
+        **(sample_meta or {}),
         "aoa_threshold": (res.get("aoa") or {}).get("threshold"),
         # 底阈值出自参照分布（空间块 CV DI q95，见合并
         # 引擎 aoa_setup）；1.6 是成图扫描选的放宽倍数，
