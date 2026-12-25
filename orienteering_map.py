@@ -24350,13 +24350,19 @@ def main():
                         + list(buildings or ()))
                 except Exception:
                     _hard_fb = None
+                # defer（2026-12-24 UBC 真绿诊断）：候选面
+                # 保留源 kind 交下游文献判级门，与 QE 路径
+                # 同序；提前改名 veg_pending 会使文献门
+                # faces_in=0、provisional 改标被阻断，低带
+                # 证据处理中丢失。残余终局三门收口待勘。
                 areas, canopy_draw, _fb_st = \
                     _gi_fb.local_fallback_grading(
                         areas, canopy_draw,
                         _box_fb(-half_w, -half_h,
                                 half_w, half_h),
                         scale, signal_fn=_sig_fn,
-                        hard_u=_hard_fb)
+                        hard_u=_hard_fb,
+                        defer_to_literature_gate=True)
                 _evidence["fallback_applied"] = True
                 _evidence["fallback_stats"] = _fb_st
                 _fb_oof = sum(int(_fb_st.get(_k) or 0)
@@ -24364,30 +24370,34 @@ def main():
                               if _k.endswith(
                                   "_faces_out_of_frame"))
                 print(f"  综合：本地回退判级（面积∩图框、"
-                      "面数只计框内）——植被地面→406候选 "
+                      "面数只计框内）——植被地面406候选评估 "
                       f"{_fb_st['candidate_406_faces']} 面／"
                       f"{_fb_st['candidate_406_m2']:.0f} m²"
-                      "（待勘呈现、不落已确认406，灌木≠速度"
-                      "证据，GPT裁定6；"
-                      + _gi_fb.CANDIDATE_406_STATE_ZH.get(
-                          _fb_st.get(
-                              "candidate_406_input_state"),
-                          "406候选输入状态未知，已公告")
-                      + "）、"
-                      f"→待勘 {_fb_st['green_to_pending_faces']}"
-                      f" 面／{_fb_st['green_to_pending_m2']:.0f}"
-                      f" m²；草坪→402 "
+                      "（灌木≠速度证据，GPT裁定6；候选面保留"
+                      "源 kind 交文献门判级，残余待勘）；"
+                      f"defer 交文献门/终局门 "
+                      f"{_fb_st.get('deferred_to_gate_faces', 0)}"
+                      f" 面／"
+                      f"{_fb_st.get('deferred_to_gate_m2', 0):.0f}"
+                      " m²（forest_unknown "
+                      f"{_fb_st.get('deferred_forest_unknown_faces', 0)}"
+                      " 面、green_ground "
+                      f"{_fb_st.get('deferred_green_ground_faces', 0)}"
+                      " 面）；床分流照旧（→橄榄 "
+                      f"{_fb_st.get('bed_to_olive_faces', 0)} 面、"
+                      "弱床→待勘 "
+                      f"{_fb_st.get('bed_weak_to_pending_faces', 0)}"
+                      " 面，campus 床过滤前须先分流）；草坪→402 "
                       f"{_fb_st['lawn_to_402_faces']} 面／"
-                      f"{_fb_st['lawn_to_402_m2']:.0f} m²；"
-                      f"林地待判→待勘 "
-                      f"{_fb_st['unknown_to_pending_faces']} 面／"
-                      f"{_fb_st['unknown_to_pending_m2']:.0f} m²"
-                      f"；图框外转换面 {_fb_oof} 面不计入"
-                      "（无信号不洗白，v6.66 item14/fix3）")
+                      f"{_fb_st['lawn_to_402_m2']:.0f} m²"
+                      f"；图框外 defer/转换面 {_fb_oof} 面不计入"
+                      "（无信号不洗白，v6.66 item14/fix3；"
+                      "defer 顺序修复 2026-12-24）")
                 _gov.PROCS.set(
                     "local_fallback_grading", "changed",
                     f"406候选 {_fb_st['candidate_406_faces']} 面、"
-                    f"待勘 {_fb_st['green_to_pending_faces']}"
+                    f"defer交文献门 "
+                    f"{_fb_st.get('deferred_to_gate_faces', 0)}"
                     " 面")
             except Exception as _fbe:
                 # 回退失败必须如实登记：fallback_applied
@@ -24791,8 +24801,16 @@ def main():
         _veg_k = {"forest", "veg_slow", "veg_walk",
                   "veg_fight", "forest_unknown", "under_slow",
                   "under_fight", "veg_blocked", "green_ground"}
+        # campus 容器不是硬面（2026-12-24 UBC 诊断；
+        # grading_chain v6.62 同裁定「campus 容器非铺装」）：
+        # 容器内地面可为草坪/林地/铺装各自成面，终局互斥
+        # 划分植被层本就在基底（campus）之上。旧口径把
+        # campus 入硬面并集，校园站点植被/待判面在文献门
+        # 前被整片差分切除（UBC defer 的 forest_unknown
+        # 6,333 m² 到门只剩 66 m²）；QE campus 约占图框
+        # 1%，影响限于容器内植被面保留，与层序一致。
         _hard_parts2 = [p for k, p in areas
-                        if k in ("paved", "campus",
+                        if k in ("paved",
                                  "paved_trees", "track", "water")
                         and p is not None and not p.is_empty]
         _hard_parts2 += [b for b in buildings
@@ -26124,6 +26142,28 @@ def main():
         except Exception as _lawn_e:
             print(f"  综合：⚠ 判级面让草坪身份（判级前）"
                   f"跳过（{_lawn_e}），终局兜底仍在")
+        # canopy 候选转入 areas（2026-12-24 UBC 诊断）：
+        # 文献门只消费 areas，回退路径 forest_unknown 多在
+        # canopy_draw；不转入则 defer 保 kind 也进不了门。
+        # QE canopy 无此二 kind 时零转移、恒等。
+        try:
+            areas, canopy_draw, _xfer_st = \
+                _gi_fin.transfer_gate_candidates(
+                    areas, canopy_draw)
+            if _xfer_st["faces"]:
+                org_meta["area_meta"] = _resync_meta_len(
+                    areas, org_meta["area_meta"],
+                    "canopy文献门候选转入areas后")
+                _evidence["gate_candidate_transfer"] = \
+                    _xfer_st
+                print(f"  综合：canopy 文献门候选转入 areas "
+                      f"{_xfer_st['faces']} 面／"
+                      f"{_xfer_st['area_m2']:.0f} m²"
+                      f"（{_xfer_st['by_kind']}，文献门只"
+                      "消费 areas，2026-12-24）")
+        except Exception as _xfer_e:
+            print(f"  综合：⚠ canopy 候选转入跳过"
+                  f"（{_xfer_e}），候选照旧门后转待勘")
         # provisional_405 候选进文献门（2026-12-21 浅蓝
         # 瓶颈修复，PROV405_GATE_RELABEL_V670）：判级链互斥
         # 划分的 forest 面与 veg_* 不重叠，provisional 重叠
@@ -26546,13 +26586,14 @@ def main():
         if _fb_recon:
             print("  交付门对账：回退时点框内待勘转换 "
                   f"{(_fb_recon['fallback_unknown_to_pending_faces'] or 0) + (_fb_recon['fallback_green_to_pending_faces'] or 0)} 面"
+                  f"＋defer交文献门 {_fb_recon.get('fallback_deferred_to_gate_faces') or 0} 面"
                   f"（图框外 {_fb_recon['fallback_faces_out_of_frame']} 面不计）"
                   f"→终局 veg_pending 对象 "
                   f"{_fb_recon['final_veg_pending_object_ids']} 个"
                   f"（差 {_fb_recon['difference_final_minus_fallback_pending']:+d}："
-                  "回退后 NC-1/校园待勘增面＋终局规整合并/"
-                  "撤碎/切分增删面，两数非同一人群；面积以"
-                  "∩图框并集账为准，fix3）")
+                  "回退后文献判级＋NC-1/校园待勘增面＋终局"
+                  "规整合并/撤碎/切分增删面，两数非同一人群；"
+                  "面积以∩图框并集账为准，fix3）")
         for _warn in _delivery_gate.get("warnings") or ():
             print(f"  交付门：⚠ 试运行警告 {_warn}")
         _alignment_note = (

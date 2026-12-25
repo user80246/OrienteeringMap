@@ -841,7 +841,8 @@ def meets_402(poly, scale):
 
 
 def local_fallback_grading(areas, canopy, frame_poly, scale,
-                           signal_fn=None, hard_u=None):
+                           signal_fn=None, hard_u=None,
+                           defer_to_literature_gate=False):
     """本地回退判级（判级链异地/覆盖不足整链跳过时启用）。
 
     输入只用本地证据：正射身份面（park 草坪/green_ground
@@ -867,6 +868,28 @@ def local_fallback_grading(areas, canopy, frame_poly, scale,
     林地语境 405 是断言不是缺测（KEW 型林地不整片转蓝）；
     其证据强弱由交付门 provisional_405 账另行披露。
     返回 (areas, canopy, stats)，原表不就地改。
+
+    defer_to_literature_gate=True（生产管线，2026-12-24
+    UBC 真绿诊断）：forest_unknown / green_ground
+    只记账、**保留源 kind**，不提前改名 veg_pending。
+    病灶：文献判级门
+    （lidar_lowband.infer_exposed_grades）只收
+    forest_unknown / green_ground，provisional405 改标
+    扫描又把 veg_pending 重叠读作「林地身份已确认」；
+    回退先改名使候选在两道门之间丢失（UBC 文献门
+    faces_in=0、改标 0 面，低带 100% 覆盖却从未被判级
+    消费——处理中丢失，非数据缺席）。保留源 kind 后与
+    QE 路径同序：文献门先判级，残余由终局 NC-1
+    （forest_unknown→待勘）、green_ground_gate 收口；
+    文献门无格缺席时终局门照旧转待勘，不留白、不留
+    浅绿。defer 时转换账改记 deferred_*（候选 406
+    评估账照旧），旧转换键为 0，不冒充已转换。
+    planting_bed **不 defer**：UBC 重跑实证 campus 容器
+    床过滤钝删容器内全部 planting_bed（1,334 面），
+    确认带须先转 garden 逃过滤、弱床先转待勘，床分流
+    保留在回退内（与终局 planting_bed_gate 残余收口
+    并存）。缺省 False 保持独立调用旧语义（无下游
+    文献门时直接待勘呈现）。
     """
     # fix3 账口径：面积一律∩图框、面数只计与图框相交者，
     # 图框外转换面单列 *_faces_out_of_frame（不进头条账，
@@ -888,6 +911,23 @@ def local_fallback_grading(areas, canopy, frame_poly, scale,
              "green_to_pending_faces_out_of_frame": 0,
              "lawn_to_402_faces_out_of_frame": 0,
              "unknown_to_pending_faces_out_of_frame": 0,
+             # defer 模式账（保留源 kind 交文献门/终局门）：
+             "defer_to_literature_gate":
+                 bool(defer_to_literature_gate),
+             "deferred_to_gate_faces": 0,
+             "deferred_to_gate_m2": 0.0,
+             "deferred_forest_unknown_faces": 0,
+             "deferred_forest_unknown_m2": 0.0,
+             "deferred_green_ground_faces": 0,
+             "deferred_green_ground_m2": 0.0,
+             "deferred_planting_bed_faces": 0,
+             "deferred_planting_bed_m2": 0.0,
+             "deferred_disposition":
+                 ("source kind preserved; literature gate "
+                  "grades forest_unknown/green_ground, "
+                  "residue closed by NC-1/green_ground_gate/"
+                  "planting_bed_gate"
+                  if defer_to_literature_gate else None),
              "frame_area_m2": (round(float(frame_poly.area), 1)
                                if frame_poly is not None
                                else None),
@@ -1009,22 +1049,42 @@ def local_fallback_grading(areas, canopy, frame_poly, scale,
                     if _ga > 0 and _sig_known:
                         stats["candidate_406_inputs"][
                             "evaluated_faces"] += 1
-                    nk = "veg_pending"
-                    if sig:
-                        # 候选 only：待勘呈现，不落已确认
-                        # 406（灌木≠速度证据，GPT 裁定 6）。
-                        _book("candidate_406_faces",
-                              "candidate_406_m2", _ga)
-                        if _ga > 0:
-                            stats["green_to_406_faces"] += 1
-                            stats["green_to_406_m2"] += _ga
+                    if defer_to_literature_gate:
+                        # 保留 green_ground 进文献门（身份
+                        # 下限 406 由门执行）；候选账照记，
+                        # 残余 green_ground_gate 收口待勘。
+                        nk = k
+                        _book("deferred_green_ground_faces",
+                              "deferred_green_ground_m2", _ga)
+                        _book("deferred_to_gate_faces",
+                              "deferred_to_gate_m2", _ga)
+                        if sig:
+                            _book("candidate_406_faces",
+                                  "candidate_406_m2", _ga)
                     else:
-                        _book("green_to_pending_faces",
-                              "green_to_pending_m2", _ga)
+                        nk = "veg_pending"
+                        if sig:
+                            # 候选 only：待勘呈现，不落已确认
+                            # 406（灌木≠速度证据，GPT 裁定 6）。
+                            _book("candidate_406_faces",
+                                  "candidate_406_m2", _ga)
+                            if _ga > 0:
+                                stats["green_to_406_faces"] += 1
+                                stats["green_to_406_m2"] += _ga
+                        else:
+                            _book("green_to_pending_faces",
+                                  "green_to_pending_m2", _ga)
                 elif k == "forest_unknown":
-                    nk = "veg_pending"
-                    _book("unknown_to_pending_faces",
-                          "unknown_to_pending_m2", _ga)
+                    if defer_to_literature_gate:
+                        nk = k
+                        _book("deferred_forest_unknown_faces",
+                              "deferred_forest_unknown_m2", _ga)
+                        _book("deferred_to_gate_faces",
+                              "deferred_to_gate_m2", _ga)
+                    else:
+                        nk = "veg_pending"
+                        _book("unknown_to_pending_faces",
+                              "unknown_to_pending_m2", _ga)
                 elif is_areas and k == "planting_bed" \
                         and _hard_b is not None:
                     if belt_confirmed(p, _hard_b):
@@ -1067,11 +1127,51 @@ def local_fallback_grading(areas, canopy, frame_poly, scale,
     stats["candidate_406_input_state"] = _state
     stats["candidate_406_trace"]["input_state"] = _state
     stats["candidate_406_trace"]["inputs"] = dict(_inp)
+    if defer_to_literature_gate:
+        stats["candidate_406_trace"]["method"] = (
+            "green_ground intersect shrub signal -> 406 "
+            "candidate account; face kept as green_ground "
+            "for literature gate grading, residue pending "
+            "survey (shrub presence alone is not speed "
+            "evidence)")
     for key in list(stats):
         if key.endswith("_m2") and isinstance(
                 stats[key], (int, float)):
             stats[key] = round(float(stats[key]), 1)
     return new_areas, new_canopy, stats
+
+
+def transfer_gate_candidates(areas, canopy):
+    """canopy 层文献门候选转入 areas（2026-12-24 UBC 诊断）。
+
+    文献判级门 infer_exposed_grades 只消费 areas；回退
+    路径的 forest_unknown 多在 canopy_draw（深级落位门
+    未体现碎片），green_ground 亦可能在 canopy——不转
+    入则 defer 保留了 kind 也进不了门（UBC 重跑 defer
+    476 面 forest_unknown，文献门只见 27 面/104 m²，
+    且大部先被 veg_hard_diff 以 campus 容器为硬面切除，
+    该硬面口径另行修正）。QE 路径候选本就在 areas
+    （判级链面/改标面），本函数对 QE 为恒等（canopy 无
+    此二 kind 时零转移）。只转移不改 kind/几何；残余
+    由 NC-1/green_ground_gate 收口（两表同法）。
+    返回 (areas, canopy, stats)。
+    """
+    moved = []
+    kept = []
+    stats = {"faces": 0, "area_m2": 0.0,
+             "by_kind": {}}
+    for k, p in canopy or ():
+        if k in ("forest_unknown", "green_ground") \
+                and p is not None and not p.is_empty:
+            moved.append((k, p))
+            stats["faces"] += 1
+            stats["area_m2"] += float(p.area)
+            stats["by_kind"][k] = \
+                stats["by_kind"].get(k, 0) + 1
+        else:
+            kept.append((k, p))
+    stats["area_m2"] = round(stats["area_m2"], 1)
+    return list(areas or ()) + moved, kept, stats
 
 
 # 406 候选输入状态 → 图面/日志措辞（fix3）：「无候选输入」
@@ -1168,9 +1268,27 @@ def fallback_note_en(evidence, stats=None, applied=True):
                  + ", not used)")
     note += "; QE reference grid does not cover this frame. "
     note += "Pale blue = pending survey. "
-    note += CANDIDATE_406_STATE_EN.get(
-        fi["candidate_state"],
-        "406 candidate input state unknown - announced") + "."
+    _st_note = stats or (evidence or {}).get(
+        "fallback_stats") or {}
+    if _st_note.get("defer_to_literature_gate"):
+        # defer 模式候选面保留源 kind 进文献门，页脚不得
+        # 再称「已落待勘呈现」——落级/残余待勘以终局为准。
+        note += ("Unknown woodland / green-ground faces "
+                 "deferred to literature gate grading; "
+                 "residue pending survey. ")
+        if fi["candidate_state"] == "candidates_found":
+            note += ("406 candidates graded by literature "
+                     "gate or pending survey (shrub "
+                     "presence is not speed evidence).")
+        else:
+            note += CANDIDATE_406_STATE_EN.get(
+                fi["candidate_state"],
+                "406 candidate input state unknown - "
+                "announced") + "."
+    else:
+        note += CANDIDATE_406_STATE_EN.get(
+            fi["candidate_state"],
+            "406 candidate input state unknown - announced") + "."
     return note
 
 
@@ -3382,8 +3500,14 @@ def gate_metrics(areas, canopy, buildings, road_surface,
                     _fb_st.get("unknown_to_pending_faces"),
                 "fallback_green_to_pending_faces":
                     (_fb_st.get("green_to_pending_faces") or 0)
-                    + (_fb_st.get("candidate_406_faces")
-                       or 0),
+                    + (0 if _fb_st.get(
+                        "defer_to_literature_gate")
+                       else (_fb_st.get("candidate_406_faces")
+                             or 0)),
+                "fallback_deferred_to_gate_faces":
+                    _fb_st.get("deferred_to_gate_faces"),
+                "fallback_deferred_to_gate_m2":
+                    _fb_st.get("deferred_to_gate_m2"),
                 "fallback_faces_out_of_frame":
                     sum(int(_fb_st.get(k) or 0) for k in (
                         "unknown_to_pending_faces_"
@@ -3403,13 +3527,20 @@ def gate_metrics(areas, canopy, buildings, road_surface,
                         "unknown_to_pending_faces") or 0)
                     - int(_fb_st.get(
                         "green_to_pending_faces") or 0)
+                    - (0 if _fb_st.get(
+                        "defer_to_literature_gate")
+                       else int(_fb_st.get(
+                           "candidate_406_faces") or 0))
                     - int(_fb_st.get(
-                        "candidate_406_faces") or 0),
+                        "deferred_to_gate_faces") or 0),
                 "explanation":
                     "fallback count is at fallback time, "
-                    "in-frame faces only; final IDs are "
-                    "after NC-1/campus pending conversion "
-                    "and final finish (merge/remove/"
+                    "in-frame faces only (deferred faces "
+                    "kept source kind for literature gate, "
+                    "residue closed by final gates); final "
+                    "IDs are after literature grading, "
+                    "NC-1/campus pending conversion and "
+                    "final finish (merge/remove/"
                     "difference-split), so counts differ "
                     "by construction - areas are the "
                     "frame-clipped union account, counts "
