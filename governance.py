@@ -668,9 +668,22 @@ class StageTrace:
     """阶段快照＋diff：对象以几何指纹为键（organise 后
     另记 _fid）；阶段间按重叠定谱系，生成派生变更。"""
 
+    # 逐 kind 面积账重点 kind：阶段间丢失去向只对这些 kind
+    # 做并集差集×覆盖类分解（501 铺装面丢失诊断 2026-12-24：
+    # 面积和含重叠假象，必须并集口径＋去向矩阵才能逐工序
+    # 定案；其余 kind 只记并集面积，控制账目成本）。
+    ACCOUNT_FOCUS_KINDS = (
+        "paved", "paved_trees", "campus", "track", "garden",
+        "flowerbed", "bed_lav", "planting_bed", "park", "open",
+        "green_ground", "veg_pending", "forest_provisional",
+        "garden_unconfirmed", "forest", "veg_slow", "veg_walk",
+        "veg_fight", "water", "roof")
+
     def __init__(self):
         self.snaps = []          # [(stage, {key: rec})]
         self.derived = []        # 派生变更记录
+        self.accounts = []       # 逐 kind 面积账（并集口径）
+        self._account_unions = None  # 上一账各 kind 并集几何
 
     def snapshot(self, stage, areas, canopy=None):
         cur = {}
@@ -765,6 +778,148 @@ class StageTrace:
                               "area": round(area[k], 1)}
                           for k in sorted(cnt)}})
         return out
+
+    def area_account(self, stage, areas, canopy=None,
+                     frame_half=None):
+        """逐 kind 面积账快照（并集口径）＋与上一账的丢失
+        去向矩阵。纯账目、不改几何；任何失败只登记 error
+        不拖垮生成。areas 与 canopy 合并记账（终局互斥
+        划分同口径），kind 账含面数/面积和/并集面积三数，
+        面积和与并集之差即同 kind 重叠量。重点 kind 的
+        阶段间丢失（上一账并集 − 本账同 kind 并集）按本账
+        各 kind 并集覆盖分解＋无覆盖（none）单列——铺装
+        面被哪道工序改判/移除、去向哪类，一账可读。
+        env ORIMAP_AREA_ACCOUNT_DUMP=<path> 时每账增量
+        落盘 JSON（长跑中途可读，不必等导出）。"""
+        try:
+            from shapely.ops import unary_union as _uu_acc
+            from shapely.geometry import Polygon as _Pg_acc, \
+                box as _box_acc
+            _frame = _box_acc(-frame_half[0], -frame_half[1],
+                              frame_half[0], frame_half[1]) \
+                if frame_half else None
+            by_kind = {}
+            for lst in (areas, canopy):
+                for k, p in (lst or ()):
+                    if p is None or p.is_empty:
+                        continue
+                    by_kind.setdefault(k, []).append(p)
+            def _safe(op, a, b):
+                # 账目运算不得因一面无效整账作废（判级面
+                # 并集无效曾使 post_grading 后各账全失）。
+                try:
+                    return getattr(a, op)(b)
+                except Exception:
+                    try:
+                        from shapely import make_valid, \
+                            set_precision
+                        return getattr(
+                            set_precision(make_valid(a), 0.001),
+                            op)(set_precision(
+                                make_valid(b), 0.001))
+                    except Exception:
+                        return _Pg_acc()
+            kinds = {}
+            unions = {}
+            for k in sorted(by_kind):
+                ps = by_kind[k]
+                try:
+                    u = _uu_acc(ps)
+                except Exception:
+                    u = _uu_acc([p.buffer(0) for p in ps])
+                if u is None or u.is_empty:
+                    u = _Pg_acc()
+                # 框内并集单列：面表几何不裁框，框外面积
+                # 不得冒充图面面积（501 诊断口径教训）；
+                # 阶段间去向矩阵以框内并集为准。
+                uf = _safe("intersection", u, _frame) \
+                    if _frame is not None else u
+                unions[k] = uf
+                kinds[k] = {
+                    "n": len(ps),
+                    "area_sum_m2": round(
+                        sum(p.area for p in ps), 1),
+                    "union_m2": round(u.area, 1),
+                    "union_in_frame_m2": round(uf.area, 1)}
+            rec = {"stage": stage, "kinds": kinds}
+            prev = self._account_unions
+            if prev:
+                trans = {}
+                for k in self.ACCOUNT_FOCUS_KINDS:
+                    pu = prev.get(k)
+                    if pu is None or pu.is_empty:
+                        continue
+                    cu = unions.get(k) or _Pg_acc()
+                    lost = _safe("difference", pu, cu)
+                    gained = _safe("difference", cu, pu)
+                    if lost.area < 0.5 and gained.area < 0.5:
+                        continue
+                    entry = {
+                        "union_before_m2": round(pu.area, 1),
+                        "union_after_m2": round(cu.area, 1),
+                        "lost_m2": round(lost.area, 1),
+                        "gained_m2": round(gained.area, 1)}
+                    if lost.area >= 0.5:
+                        cover = {}
+                        covered = []
+                        _lb = lost.bounds
+                        for ck in sorted(unions):
+                            if ck == k:
+                                continue
+                            _cb = unions[ck].bounds
+                            if not _cb or _cb[2] < _lb[0] \
+                                    or _cb[0] > _lb[2] \
+                                    or _cb[3] < _lb[1] \
+                                    or _cb[1] > _lb[3]:
+                                continue
+                            ia = _safe("intersection", lost,
+                                       unions[ck]).area
+                            if ia >= 0.5:
+                                cover[ck] = round(ia, 1)
+                                covered.append(unions[ck])
+                        entry["lost_covered_by_m2"] = dict(
+                            sorted(cover.items(),
+                                   key=lambda kv: -kv[1]))
+                        entry["lost_uncovered_m2"] = round(
+                            _safe("difference", lost,
+                                  _uu_acc(covered)).area
+                            if covered else lost.area, 1)
+                        comps = [g for g in getattr(
+                            lost, "geoms", [lost])
+                            if g.geom_type in
+                            ("Polygon", "MultiPolygon")
+                            and g.area >= 100.0]
+                        entry["lost_top_components"] = [
+                            {"area_m2": round(g.area, 1),
+                             "centroid": [
+                                 round(g.centroid.x),
+                                 round(g.centroid.y)]}
+                            for g in sorted(
+                                comps, key=lambda g: -g.area
+                            )[:8]]
+                    trans[k] = entry
+                rec["transition_from_prev"] = trans
+            self.accounts.append(rec)
+            self._account_unions = unions
+            dump = os.environ.get("ORIMAP_AREA_ACCOUNT_DUMP")
+            if dump:
+                with open(dump, "w", encoding="utf-8") as fh:
+                    json.dump({"accounts": self.accounts},
+                              fh, ensure_ascii=False, indent=1)
+            return rec
+        except Exception as exc:  # 账目失败不拖垮生成
+            rec = {"stage": stage, "error": str(exc)}
+            self.accounts.append(rec)
+            dump = os.environ.get("ORIMAP_AREA_ACCOUNT_DUMP")
+            if dump:
+                try:
+                    with open(dump, "w", encoding="utf-8") as fh:
+                        json.dump({"accounts": self.accounts},
+                                  fh, ensure_ascii=False,
+                                  indent=1)
+                except Exception:
+                    pass
+            return rec
 
     def first_change_of(self, kind, centroid, tol=30.0):
         """按 kind＋质心邻域反查首个改动该对象的派生记录。"""

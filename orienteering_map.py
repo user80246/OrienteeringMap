@@ -12119,6 +12119,9 @@ def main():
     _gov.validate_pairs(areas, org_meta["area_meta"],
                         "main 入口（organise 首次交接）")
     _gov.TRACE.snapshot("organise", areas)
+    _gov.TRACE.area_account("organise", areas,
+                             None,
+                             frame_half=(half_w, half_h))
     _mark("organize")
     # builtfix 道路入口形状门（2026-12-01）：描图抖动在入口
     # 规整、不遗传到带边；实勘回灌的道路在门后追加、不受门限。
@@ -20982,6 +20985,9 @@ def main():
     try:
         _r112_stage_dump("pre_split", areas, canopy_draw)
         _gov.TRACE.snapshot("pre_split", areas, canopy_draw)
+        _gov.TRACE.area_account("pre_split", areas,
+                                 canopy_draw,
+                                 frame_half=(half_w, half_h))
         if "_share_sv" in dir() and _share_sv is not None \
                 and not _wild:
             if "_fx0" not in dir() and "_lbv_field" in dir():
@@ -22292,6 +22298,9 @@ def main():
             _r112_watch(areas, "地面判读前")
             _r112_stage_dump("pre_pg", areas, canopy_draw)
             _gov.TRACE.snapshot("pre_pg", areas, canopy_draw)
+            _gov.TRACE.area_account("pre_pg", areas,
+                                     canopy_draw,
+                                     frame_half=(half_w, half_h))
             # 草坪硬锁·先定（r121，Lijian 2026-11-22
             # 20:36「树冠和草坪分不清吗？」）：地面身份
             # 先定且锁定——OSM 草地（open 面，制图员
@@ -23140,6 +23149,9 @@ def main():
                        "env ORIMAP_R114A_HARDCUT=0")
     _r112_stage_dump("post_tex", areas, canopy_draw)
     _gov.TRACE.snapshot("post_tex", areas, canopy_draw)
+    _gov.TRACE.area_account("post_tex", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     if os.environ.get("ORIMAP_TEX_DUMP"):
         try:
             import json as _json_td
@@ -23164,6 +23176,9 @@ def main():
                                        road_plans)
             _gov.TRACE.snapshot("post_roadcut", areas,
                                 canopy_draw)
+            _gov.TRACE.area_account("post_roadcut", areas,
+                                     canopy_draw,
+                                     frame_half=(half_w, half_h))
             if _rc_st["n"]:
                 print(f"  综合：护栏①路廊末端防御 "
                       f"{_rc_st['n']} 面让出车行路廊 "
@@ -23220,6 +23235,9 @@ def main():
             print(f"  综合：⚠ 园内路切开跳过（{_gpe}）")
             _gov.PROCS.set("garden_path_cut", "failed", str(_gpe))
 
+    _gov.TRACE.area_account("post_garden_pathcut", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # r121 C2：平台边线短段过滤（<5.6 m 的残段不画——T 口径
     # 最小成图长度；r120 山顶窗 16 段中有 1 段 0.4 m 残段）。
     # 长台地环本身按 T 口径保留（环的泛化/合并是独立项）。
@@ -23458,6 +23476,9 @@ def main():
     except Exception as _intge:
         print(f"  集成：集成轮跳过（{_intge}）")
 
+    _gov.TRACE.area_account("post_integration", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # 床面归并规整（engine-landing 第三轮，缺陷 2C/3A）：
     # 集成轮之后、停车防御之前——原生床面碎片并集归整、
     # 平滑、让位路面（见 _consolidate_bed_faces 头注）。
@@ -23481,6 +23502,9 @@ def main():
         print(f"  综合：⚠ 床面归并跳过（{_cbe}）")
         _gov.PROCS.set("bed_consolidation", "failed", str(_cbe))
 
+    _gov.TRACE.area_account("post_bed_consolidation", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # 停车防御（2026-11-26 本体落地轮）：集成轮之后、
     # 绘图之前，停车场面内绿填回平面（函数头注；
     # Lijian 2026-11-26 16:50 裁定）。
@@ -23509,6 +23533,9 @@ def main():
         _gov.PROCS.set("parking_defence", "failed",
                        str(_pke))
 
+    _gov.TRACE.area_account("post_parking_defence", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # 定案裁定层（engine-landing 第二轮）：侧车登记
     # 的定案真值面——先行裙边切分（带体从建筑面切
     # 出，U01 例外带按裁定画 410、不翻 520），裁定
@@ -23664,6 +23691,9 @@ def main():
     #   （冠层外溢到铺装上的深绿读数不是地面身份）。
     # 裁定面（ruling faces）不在 areas 内、本覆盖不动
     # 之（裁定层优先级最高，绘图 z6.2 亦在其上）。
+    _gov.TRACE.area_account("post_ruling_faces", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     _identity_kept_r5 = []
     if _identity_faces_pending:
         try:
@@ -23935,6 +23965,9 @@ def main():
             _gov.PROCS.set("ortho_identity_overlay", "failed",
                            str(_ide))
 
+    _gov.TRACE.area_account("post_identity_overlay", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # 规整轮验收点②（2026-12-01）：屋顶下假床守卫——
     # garden 面同时满足 (a) ≥85% 落在已核平台轮廓并集
     # 内、(b) ≥85% 被 roof 面覆盖、(c) 正射身份类别格
@@ -24087,6 +24120,9 @@ def main():
     except Exception as _sle:
         print(f"  综合：⚠ NE 小场片后置跳过（{_sle}）")
 
+    _gov.TRACE.area_account("pre_grading", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     _mark("pre_grading_face_ops", "grading_chain")
     _gc_grid_r5 = None
     _gc_applied = False       # 判级链实际落图（异地提示门，v6.66）
@@ -24598,6 +24634,10 @@ def main():
               "判级保留，失败已公告")
         _gov.PROCS.set("grading_chain", "failed", str(_gce))
     _mark("grading_chain_compute_apply", "grading_chain")
+    _gov.TRACE.area_account("post_grading", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
+
     # 外国地判级提示（v6.66，Claude 条件1）：判级链实际落图
     # 且图心在 QE 判级格覆盖外 → 页脚与 .omap notes 明示
     # 「判级锚定 QE 参考数据、非本地实测」，运行日志同步
@@ -24821,6 +24861,9 @@ def main():
     except Exception as _vhe:
         print(f"  综合：⚠ 植被让硬面终局差分跳过（{_vhe}）")
 
+    _gov.TRACE.area_account("post_veg_hard_diff", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # 416 分明植被界线（2026-11-25 合规批，审计 V-C2；
     # Lijian 2026-11-24 松口裁定撤销全局禁用）：仅「非
     # 常分明」且经实勘或可靠资料确认的界线可出符——证
@@ -25453,6 +25496,9 @@ def main():
         import traceback as _tb
         _tb.print_exc()
         print(f"  builtfix 终局规整跳过（{_e}）")
+    _gov.TRACE.area_account("post_builtfix", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # 501 孔终局复查（detailaudit cat3 案 A 窄口径，
     # 2026-12-02 暂存设计、待主批在渲染闸门后应用）：
     # 普查（cat3/holes-census.csv，基线 final-threespots）
@@ -25928,6 +25974,9 @@ def main():
     except Exception as _cbe:
         print(f"  综合：⚠ campus 容器床过滤跳过（{_cbe}）")
         _gov.PROCS.set("campus_bed_filter", "failed", str(_cbe))
+    _gov.TRACE.area_account("post_hole_seam_vegcut_campus", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # v6.63 禁区/建筑关系（Lijian 2026-12-10）：520 橄榄面内不留灰楼
     # ——完全落入禁区的建筑不画（橄榄连续，不留白洞）；骑跨禁区
     # 边界的建筑从禁区面里切出（边界绕楼走，不切穿建筑）。
@@ -26016,6 +26065,9 @@ def main():
                   f"{_ab.get('dropped', 0)} 面（v6.63）")
     except Exception as _ffe:
         print(f"  综合：⚠ 终局收尾跳过（{_ffe}）")
+    _gov.TRACE.area_account("post_final_finish", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # 地面身份默认＋白面审计（v6.66 item6）：终局面上
     # campus 场地主体内未认领开敞地面默认 401、容器内
     # forest_unknown 转待勘呈现，随后全图无身份地面审计
@@ -26167,6 +26219,9 @@ def main():
         # 证据的林地面转浅蓝待勘＋页脚未决声明。QE 量级
         # 255 面/3,948 m²（v6.65）小面积变色，仪器风险
         # 明示、验收对照（判级格不动）。
+        _gov.TRACE.area_account("post_literature_gate", areas,
+                                 canopy_draw,
+                                 frame_half=(half_w, half_h))
         areas, canopy_draw, _nc1_st = \
             _gi_fin.unknown_ground_pending(
                 areas, canopy_draw, frame_poly=_frame_fin)
@@ -26370,6 +26425,9 @@ def main():
                     locals().get("_th_st")}
         except Exception:
             pass
+        _gov.TRACE.area_account("pre_green_ground_gate", areas,
+                                 canopy_draw,
+                                 frame_half=(half_w, half_h))
         areas, canopy_draw, _gg_st = _gi_fin.green_ground_gate(areas, canopy_draw, buildings, _frame_fin, scale=scale)
         try: _evidence["green_ground_disposition"]=_gg_st
         except Exception: pass
@@ -26382,6 +26440,9 @@ def main():
         # 的直边由高层切回，不被圆角侵入。失败公告跳过。
         try:
             import lidar_lowband as _lb_round
+            _gov.TRACE.area_account("post_green_ground_gate", areas,
+                                     canopy_draw,
+                                     frame_half=(half_w, half_h))
             areas, canopy_draw, _round_st = \
                 _lb_round.smooth_veg_partition(
                     areas, canopy_draw)
@@ -26408,6 +26469,9 @@ def main():
         # 面被高层切除重叠部（几何本身互斥，不靠绘制顺序遮盖）；
         # 浅蓝差分是其子集。断言 overlap_after≈0 入交付门，
         # PNG 可见/账面独占/omap 面同几何。
+        _gov.TRACE.area_account("pre_final_partition", areas,
+                                 canopy_draw,
+                                 frame_half=(half_w, half_h))
         areas, canopy_draw, _pb_st = _gi_fin.final_exclusive_partition(
             areas, canopy_draw, buildings, _frame_fin,
             lawn_identity_u=locals().get("_lawn_id_u_fin"))
@@ -26426,7 +26490,7 @@ def main():
                     _pb_st["layers"]["pending"]["hidden_cut_m2"]}
         except Exception: pass
         print(f"  综合：终局互斥差分 {_pb_st['faces_total']} 面（切 {_pb_st['faces_cut']}、碎片撤 {_pb_st['faces_dropped_sliver']}），"
-              f"切除被盖面积 基底 {_pb_st['layers']['base']['hidden_cut_m2']:.0f}/待勘 {_pb_st['layers']['pending']['hidden_cut_m2']:.0f}/植被 {_pb_st['layers']['vegetation']['hidden_cut_m2']:.0f} m²，"
+              f"切除被盖面积 基底 {_pb_st['layers']['base']['hidden_cut_m2']:.0f}/待勘 {_pb_st['layers']['pending']['hidden_cut_m2']:.0f}/植被 {_pb_st['layers']['vegetation']['hidden_cut_m2']:.0f}/道路 {_pb_st['layers']['road']['hidden_cut_m2']:.0f}/橄榄 {_pb_st['layers']['olive']['hidden_cut_m2']:.0f}/水面 {_pb_st['layers']['water']['hidden_cut_m2']:.0f} m²，"
               f"残余重叠 {_pb_st['overlap_after_m2']:.1f} m²（断言 {'OK' if _pb_st['assert_ok'] else '⚠ FAIL '+str(_pb_st['pair_overlaps_m2'])}；PNG/omap/账同几何）")
         _gate_metrics = _gi_fin.gate_metrics(
             areas, canopy_draw, buildings, _road_fin,
@@ -26537,6 +26601,9 @@ def main():
                         "- working map, not for competition."),
             "metrics": {}}
         _gate_note = _delivery_gate["note_en"]
+    _gov.TRACE.area_account("post_final_partition", areas,
+                             canopy_draw,
+                             frame_half=(half_w, half_h))
     # 页脚未决警告（v6.64，FOOTER-WARNING-DESIGN.md）：一次计算、
     # 两处共用——final_finish 之后（areas/canopy 已终态）、
     # draw_map 之前汇总未决 kind，传给 draw_map（页脚）与
@@ -27753,6 +27820,9 @@ def main():
     # 与「运行了但无变化」严格区分。
     try:
         _gov.TRACE.snapshot("export", areas, canopy_draw)
+        _gov.TRACE.area_account("export", areas,
+                                 canopy_draw,
+                                 frame_half=(half_w, half_h))
         for _kp in ("lidar_lowband", "vegetation_db",
                     "contour_generalisation",
                     "unify_green_belts", "unify_bed_clusters",
@@ -27775,6 +27845,7 @@ def main():
             encoding="utf-8")
         (out_dir / "governance-trace.json").write_text(
             json.dumps({"stages": _gov.TRACE.summary(),
+                        "area_accounts": _gov.TRACE.accounts,
                         "procs": _gov.PROCS.states},
                        ensure_ascii=False, indent=1),
             encoding="utf-8")

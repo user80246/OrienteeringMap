@@ -33,6 +33,54 @@ TILE_URL = ("https://server.arcgisonline.com/ArcGIS/rest/services/"
 _UA = {"User-Agent": "Mozilla/5.0"}
 
 
+def _repair_geom(geom):
+    """无效几何修复为有效多边形几何（失败返回原几何）。
+
+    501 丢失根因（2026-12-24）：铺装斑块提取的 web_u/
+    drawn_u 并集含无效面时，单个连通域的 intersection/
+    difference 抛 TopologyException，旧实现整段 try 包住
+    全循环、一域失败 57 处斑块全丢且只公告「跳过」。
+    通用守则：一面无效不得陪葬整道工序——操作数先修复，
+    运算失败逐域隔离重试（见 paved_patches）。"""
+    if geom is None or geom.is_empty or geom.is_valid:
+        return geom
+    try:
+        from shapely import make_valid
+        fixed = make_valid(geom)
+        if fixed is not None and not fixed.is_empty \
+                and fixed.is_valid:
+            return fixed
+    except Exception:
+        pass
+    try:
+        fixed = geom.buffer(0)
+        if fixed is not None and not fixed.is_empty:
+            return fixed
+    except Exception:
+        pass
+    return geom
+
+
+def _safe_geom_op(op, a, b):
+    """intersection/difference：修复操作数后运算，拓扑
+    异常时以 1 mm 精度重试；仍失败返回 None（调用方
+    只跳过该连通域，不整段放弃）。"""
+    a2, b2 = _repair_geom(a), _repair_geom(b)
+    if a2 is None or a2.is_empty:
+        return None
+    if b2 is None or b2.is_empty:
+        return a2 if op == "difference" else None
+    try:
+        return getattr(a2, op)(b2)
+    except Exception:
+        try:
+            from shapely import set_precision
+            return getattr(set_precision(a2, 0.001), op)(
+                set_precision(b2, 0.001))
+        except Exception:
+            return None
+
+
 def _tile_xy(lat, lon, z):
     n = 2 ** z
     x = int((lon + 180.0) / 360.0 * n)
@@ -597,7 +645,12 @@ class OrthoImagery:
             if n == 0:
                 return []
             from matplotlib.figure import Figure as _Fig
+            # 操作数先修复：一面无效不得陪葬整道工序
+            # （501 丢失根因 2026-12-24，见 _repair_geom）。
+            web_u = _repair_geom(web_u)
+            drawn_u = _repair_geom(drawn_u)
             out = []
+            skipped = 0
             objs = _ndi.find_objects(lab)
             for i in range(1, n + 1):
                 sl = objs[i - 1]
@@ -633,12 +686,28 @@ class OrthoImagery:
                     continue
                 if poly.is_empty or poly.area < min_area:
                     continue
-                if web_u is not None and poly.intersection(
-                        web_u).area < 0.5 * poly.area:
+                # 逐连通域隔离：拓扑异常只跳过该域并计数
+                # 公告，其余斑块照常提取（旧实现整段放弃，
+                # 57 处全丢，501 丢失根因 2026-12-24）。
+                try:
+                    if web_u is not None:
+                        inter = _safe_geom_op(
+                            "intersection", poly, web_u)
+                        if inter is None:
+                            skipped += 1
+                            continue
+                        if inter.area < 0.5 * poly.area:
+                            continue
+                    rem = poly if drawn_u is None else \
+                        _safe_geom_op("difference", poly,
+                                      drawn_u)
+                    if rem is None:
+                        skipped += 1
+                        continue
+                except Exception:
+                    skipped += 1
                     continue
-                rem = poly if drawn_u is None \
-                    else poly.difference(drawn_u)
-                if rem is None or rem.is_empty:
+                if rem.is_empty:
                     continue
                 parts = list(rem.geoms) \
                     if hasattr(rem, "geoms") else [rem]
@@ -646,6 +715,11 @@ class OrthoImagery:
                     if part.geom_type == "Polygon" \
                             and part.area >= min_area:
                         out.append(part)
+            if skipped:
+                self.log(
+                    f"  影像：⚠ 铺装斑块提取跳过 {skipped} 个"
+                    f"连通域（拓扑异常逐域隔离，其余 "
+                    f"{len(out)} 处照常提取）")
             return out
         except Exception as e:
             self.log(f"  影像：铺装斑块提取跳过（{e}）")
