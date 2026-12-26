@@ -26681,6 +26681,30 @@ def main():
                   f"{_lawn_fin_st['cut_m2']:.0f} m²"
                   f"（{_lawn_fin_st['cut_by_kind_m2']}）")
         try:
+            # 身份层 census（2026-12-25 任务3，只记账不改图）：
+            # 520 全 kind 账 + pending 池构成/重叠审计入
+            # run.json，账面与图面同口径对账。
+            _evidence["identity_census"] = \
+                _gi_fin.identity_census(
+                    areas, canopy_draw, _frame_fin,
+                    lawn_identity_u=locals().get(
+                        "_lawn_id_u_fin"),
+                    style=style)
+            _ic = _evidence["identity_census"]
+            print(f"  综合：身份层 census 520 并集 "
+                  f"{_ic['olive_520_union_m2']:.0f} m²"
+                  f"（逐 kind {_ic['olive_520_by_kind_m2']}）"
+                  f"、pending 并集 "
+                  f"{_ic['pending_union_m2']:.0f} m²"
+                  f"（{_ic['pending_by_kind_m2']}）、"
+                  f"pending∩草坪身份 "
+                  f"{_ic['pending_overlap_m2']['lawn_identity']:.0f} m²"
+                  + (" ⚠ 草坪身份被 pending 覆盖"
+                     if _ic["lawn_identity_overlap_flag"]
+                     else ""))
+        except Exception as _ice:
+            print(f"  综合：⚠ 身份层 census 跳过（{_ice}）")
+        try:
             _evidence["final_exclusive_partition"]=_pb_st
             _evidence["final_paleblue_difference"]={
                 "pending_exclusive_m2":

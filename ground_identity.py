@@ -1841,6 +1841,82 @@ def green_accounts(areas, canopy, buildings, frame_poly,
             "visible_order": [lb for lb, _ in _GREEN_ORDER]}
 
 
+# 身份层 census（2026-12-25 任务3）：520/pending 账目闭合。
+# green_accounts 的 olive_520 只计 garden 一 kind，图面 520
+# 还含 flowerbed/planting_bed/island 与短距离 residential
+# （QE 实测账 13,276 vs 图面栅格约 21,056 m²，差额即漏账
+# kind）——账面与图面不对账，身份错误无从归因。本 census
+# 只记账不改图：逐 kind 并集（图框裁剪）+ pending 池构成
+# + pending 与草坪身份/橄榄/公园开敞地面的重叠审计。
+# pending∩草坪身份应≈0（cut_graded_by_lawn 已切），非零
+# 即身份证据在落位一步丢失的守卫信号，具名入 run.json。
+OLIVE_520_KINDS_SPRINT = ("garden", "flowerbed",
+                          "planting_bed", "island",
+                          "residential", "bed_lav")
+PENDING_IDENTITY_KINDS = ("forest_provisional",
+                          "veg_pending",
+                          "garden_unconfirmed",
+                          "forest_unknown",
+                          "green_ground")
+
+
+def identity_census(areas, canopy, frame_poly,
+                    lawn_identity_u=None, style="sprint"):
+    """身份层账目 census（只读记账，不改任何面）。
+
+    返回 JSON 可序列化 dict：olive_520_by_kind_m2（逐 kind
+    并集∩图框）/ olive_520_union_m2（并集总量，非逐 kind
+    求和，重叠不双计）/ pending_by_kind_m2 / pending_union
+    / pending_overlap_m2（与草坪身份、橄榄并集、park/open
+    地面三路重叠）/ lawn_identity_overlap_flag（pending∩
+    草坪身份 >1 m² 时 True——落位守卫信号）。forest 式样
+    residential 不作 520（与 omap_export 出口口径一致）。"""
+    faces = list(areas or ()) + list(canopy or ())
+
+    def _u(kinds):
+        u = _union([p for k, p in faces if k in kinds])
+        if u is not None and frame_poly is not None:
+            u = _safe_op("intersection", u, frame_poly)
+        return u
+
+    def _a(u):
+        return round(float(u.area), 1) if u is not None \
+            and not u.is_empty else 0.0
+
+    olive_kinds = OLIVE_520_KINDS_SPRINT if style == "sprint" \
+        else tuple(k for k in OLIVE_520_KINDS_SPRINT
+                   if k != "residential")
+    olive_by = {k: _a(_u((k,))) for k in olive_kinds}
+    olive_u = _u(olive_kinds)
+    pending_by = {k: _a(_u((k,)))
+                  for k in PENDING_IDENTITY_KINDS}
+    pending_u = _u(PENDING_IDENTITY_KINDS)
+    park_open_u = _u(("park", "open"))
+
+    def _ov(a, b):
+        if a is None or b is None or a.is_empty or b.is_empty:
+            return 0.0
+        return _a(_safe_op("intersection", a, b))
+
+    lawn_ov = _ov(pending_u, lawn_identity_u)
+    return {
+        "style": style,
+        "olive_520_by_kind_m2": olive_by,
+        "olive_520_union_m2": _a(olive_u),
+        "pending_by_kind_m2": pending_by,
+        "pending_union_m2": _a(pending_u),
+        "pending_overlap_m2": {
+            "lawn_identity": lawn_ov,
+            "olive_520": _ov(pending_u, olive_u),
+            "park_open_ground": _ov(pending_u, park_open_u),
+        },
+        "lawn_identity_overlap_flag": bool(lawn_ov > 1.0),
+        "note": ("accounting only; olive account covers all "
+                 "520-mapped kinds (green_accounts olive_520 "
+                 "counts garden only)"),
+    }
+
+
 def canopy_ground_infer(poly):
     """AI 举一反三（有限证据推未知）：正射露出段多数为深绿
     植被(vegd)且面有深部内芯（地面不可见的连续冠层）→
