@@ -36,6 +36,7 @@ from shapely.geometry import (LineString, Point, Polygon,
 from shapely.ops import unary_union
 
 import governance as _gov
+import kind_sets as _ks
 
 # 植被类别 → ISOM 代码（405 白 / 406 慢行 / 407 灌木慢行 /
 # 408 难行 / 409 灌木难行 / 410 不可通行）
@@ -198,7 +199,7 @@ def forest_builtup(areas, area_meta, buildings, feature_pts):
     建成区内、已逐栋绘制的建筑数（台账用）。
     """
     paved_parts = [p for k, p in areas
-                   if k in ("paved", "residential", "campus")]
+                   if k in ("paved", "residential") + _ks.CAMPUS_CONTAINER_KINDS]
     seed = unary_union(paved_parts) if paved_parts else None
     derived = None
     if buildings:
@@ -350,7 +351,7 @@ def infer_sprint_residential(areas, area_meta, buildings,
             derived = derived.buffer(0)
         cover = [p for k, p in areas
                  if k in ("residential", "paved", "park", "water",
-                          "marsh", "campus")]
+                          "marsh") + _ks.CAMPUS_CONTAINER_KINDS]
         if cover:
             derived = derived.difference(unary_union(cover))
             if not derived.is_valid:
@@ -408,7 +409,8 @@ BLOCK_LARGE_ELONG_AREA = 200.0    # 或足迹 ≥200 m² 且长宽比 ≥3（排
 BLOCK_LARGE_ELONG = 3.0
 BLOCK_LARGE_SHARE = 0.5        # 排屋/大楼足迹占比 ≥50% → 联排/公寓区，不封橄榄
 BLOCK_MIN_FACE_AREA = 100.0    # 扣公共地后 <100 m² 的块面不落图
-BLOCK_PUBLIC_KINDS = ("park", "water", "marsh", "campus", "paved")
+BLOCK_PUBLIC_KINDS = ("park", "water", "marsh", "paved") \
+    + _ks.CAMPUS_CONTAINER_KINDS
 
 
 def close_residential_blocks(areas, area_meta, buildings, road_lines,
@@ -5450,10 +5452,11 @@ def unify_green_belts(faces, paved_gap=4.0, join_gap=8.0,
                         if k in ("paved", "water", "roof",
                                  "track", "garden",
                                  "flowerbed", "park", "island",
-                                 "forest", "campus",
+                                 "forest",
                                  "residential", "open",
                                  "pitch_grass", "pitch",
                                  "construction")
+                        + _ks.CAMPUS_CONTAINER_KINDS
                         and p is not None
                         and not p.is_empty]
             if _hard_fs and _edge_fs:
@@ -9721,8 +9724,8 @@ def apply_vegdb(canopy_records, osm_records, areas, proj,
         "ORIMAP_VEGDB_GRADE", "0") != "0"
     # ---- 语境并集（逐面分区用；areas 实际 kind 名）----
     _BUILT_KINDS = {"residential", "commercial", "retail",
-                    "industrial", "campus", "paved", "education",
-                    "institutional"}
+                    "industrial", "paved", "education",
+                    "institutional"} | set(_ks.CAMPUS_CONTAINER_KINDS)
     park_union = built_union = water_union = None
     open_union = None
     try:
@@ -9839,7 +9842,7 @@ def apply_vegdb(canopy_records, osm_records, areas, proj,
     try:
         parts = [p for k, p in areas
                  if k in ("open", "park", "paved", "water",
-                          "sand", "campus")]
+                          "sand") + _ks.CAMPUS_CONTAINER_KINDS]
         if line_coords:
             parts = parts + [LineString(c).buffer(1.0)
                              for c in line_coords if len(c) >= 2]

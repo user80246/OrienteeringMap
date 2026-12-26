@@ -59,6 +59,7 @@ from rasterio.features import rasterize, shapes
 from rasterio.transform import Affine
 
 import veg_exp_r105 as _vx
+import kind_sets as _ks
 
 _parts = _vx._parts
 
@@ -1596,8 +1597,7 @@ def paved_scattered_trees(areas, points, evidence_xy=None,
     if trees and areas:
         try:
             _claim = [p for k, p in areas
-                      if k not in ("paved", "campus",
-                                   "paved_trees")
+                      if k not in _ks.PAVED_SYSTEM_KINDS
                       and p is not None and not p.is_empty]
             if _claim:
                 _cu = unary_union(_claim)
@@ -1611,7 +1611,7 @@ def paved_scattered_trees(areas, points, evidence_xy=None,
     new_points = list(points or [])
     import road_standard as _rs_tex
     for k, p in areas:
-        if k in ("paved", "campus") and p is not None \
+        if k in ("paved",) + _ks.CAMPUS_CONTAINER_KINDS and p is not None \
                 and not p.is_empty \
                 and _rs_tex.meets_5013(p, scale) \
                 and not _probe_hit(p):

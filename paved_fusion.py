@@ -56,13 +56,15 @@
 from shapely.geometry import LineString, Point
 from shapely.ops import unary_union
 
+import kind_sets as _ks
+
 # 铺装身份 kind（无面积门）：paved_trees 是铺装面＋散树
 # 点屏（texture_r107 改判），地面身份仍是铺装。
-PAVED_KINDS = ("paved", "paved_trees")
+PAVED_KINDS = _ks.TRUE_HARD_KINDS
 # 覆盖集豁免 kind：基底容器与铺装类本身在铺装平面处
 # 不可见，其重叠不构成「被覆盖」（_cover_u 第十一轮
 # kind 判据原样保留）。
-COVER_EXEMPT_KINDS = ("paved", "paved_trees", "campus", "park")
+COVER_EXEMPT_KINDS = _ks.PAVED_SYSTEM_KINDS + ("park",)
 
 # 守关阈值（预声明；超限公告不拦截出图，与 item6
 # 白面审计同口径——账目指明、不得静默交付）。

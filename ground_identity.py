@@ -39,9 +39,11 @@ forest_unknown/campus 白容器未覆盖部计无身份）。超阈值
 """
 from shapely.ops import unary_union
 
+import kind_sets as _ks  # kind 集合单一来源（2026-12-26）
+
 # 场地容器 kind（classify_area 产出）：park 本身即 401 身份面，
 # campus 是白底容器——默认规则补的是 campus。
-VENUE_KINDS = ("park", "campus")
+VENUE_KINDS = _ks.CONTAINER_KINDS
 # campus 默认启用门：容器∩图框占图框比下限（场地主体判据）。
 CAMPUS_VENUE_MIN_SHARE = 0.05
 # 无身份地面审计报警阈值（占图框比）。
@@ -906,7 +908,7 @@ def cut_areas_by_identity_overlay(areas, identity_faces):
             elif k in IDENTITY_OVERLAY_SOFT_KINDS:
                 if cut_all is not None:
                     q = p.difference(cut_all)
-            elif k in ("paved", "campus", "paved_trees"):
+            elif k in _ks.PAVED_SYSTEM_KINDS:
                 if cut_paved is not None:
                     q = p.difference(cut_paved)
         except Exception:
@@ -1725,7 +1727,8 @@ def planting_bed_gate(areas, canopy, buildings, road_surface,
 _GREEN_ORDER = (
     ("buildings", "__buildings__"),
     ("paved_campus_construction",
-     ("paved", "campus", "construction", "storage_tank")),
+     ("paved", "construction", "storage_tank")
+     + _ks.CAMPUS_CONTAINER_KINDS),
     ("olive_520", ("garden",)),
     ("true_green", TRUE_GREEN_KINDS),
     ("pending_pale_blue", ("veg_pending",)),
@@ -2350,8 +2353,9 @@ def green_ground_gate(areas, canopy, buildings, frame_poly, scale=4000):
     min_area = 1.0 * mm * mm                     # 彩色点屏 1.0 mm2
     min_w = 0.4 * mm                             # 最小宽 0.4 mm
     faces = list(areas or ()) + list(canopy or ())
-    cover_kinds = ("paved", "campus", "construction", "storage_tank",
-                   "garden", "veg_pending") + TRUE_GREEN_KINDS
+    cover_kinds = ("paved", "construction", "storage_tank",
+                   "garden", "veg_pending") \
+        + _ks.CAMPUS_CONTAINER_KINDS + TRUE_GREEN_KINDS
     cover = _union([p for k, p in faces if k in cover_kinds]
                    + list(buildings or ()))
     stats = {"enabled": enabled, "faces_total": 0, "faces_converted": 0,

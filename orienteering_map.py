@@ -82,7 +82,8 @@ def unary_union(geoms):
 
 import governance as _gov   # 结构治理（v6.56）：交接校验/变更记录/状态登记/阶段追溯
 from version import ENGINE_VERSION  # 图面页脚版本号单一出处
-import road_standard as _road_std  # 道路规范单一入口（v6.66 item15：501 两档/501.3 门/NC-3 账）
+import road_standard as _road_std
+import kind_sets as _ks  # kind 集合单一来源（真硬地/容器，2026-12-26）  # 道路规范单一入口（v6.66 item15：501 两档/501.3 门/NC-3 账）
 
 # ---- areas/area_meta 配对守关（v6.66 item1b，zip 对齐审计路由）----
 # 通用机制、一个入口处处同法：配对消费经 _gov.paired()、配对
@@ -5089,7 +5090,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     try:
         from shapely.ops import unary_union as _uu_be
         _hb = [p for k, p in areas
-               if k in ("paved", "paved_trees")  # v6.62：campus 非硬面
+               if k in _ks.TRUE_HARD_KINDS  # v6.62：campus 非硬面
                and p is not None and not p.is_empty]
         _hb += [b for b in buildings
                 if b is not None and not b.is_empty]
@@ -5725,7 +5726,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
             # 迹街面上——裁断并集补入全部铺装类面（落图
             # 足迹即裁断口径），棕线在硬面边缘收住。
             for _k, _p in areas:
-                if _k in ("paved", "paved_trees") \
+                if _k in _ks.TRUE_HARD_KINDS \
                         and _p is not None and not _p.is_empty:
                     _cp.append(_p)
             for _b in buildings:
@@ -6092,8 +6093,7 @@ def draw_map(out_base, title, subtitle, proj, half_w, half_h, scale,
     if os.environ.get("ORIMAP_R11_PROBE"):
         try:
             for _ci, (_ck, _cp) in enumerate(areas):
-                if _ck not in ("paved", "paved_trees",
-                               "campus") and _cp is not None \
+                if _ck not in _ks.PAVED_SYSTEM_KINDS and _cp is not None \
                         and not _cp.is_empty \
                         and _cp.area <= 2500.0:
                     _r11_comps.append({
@@ -8136,7 +8136,7 @@ def _belt_hard_union(areas, buildings):
         from shapely.ops import unary_union as _uu_bh
         return _uu_bh(
             [p for k, p in areas
-             if k in ("paved", "construction")]
+             if k in _ks.BELT_HARD_KINDS]
             + list(buildings or ()))
     except Exception:
         return None
@@ -9867,7 +9867,7 @@ def _cut_buildings_by(bldgs, cuts):
 # 弧）、建筑 CoV 源边回贴（差分豁免等效）、邻面回切保拓扑；
 # areas 条目数与顺序不变（只换几何，area_meta 对齐不动）。
 # 拟合器与审计同口径：builtfix_lib（落地目录 builtfix-work）。
-_BF_HARD = ("paved", "campus", "paved_trees")
+_BF_HARD = _ks.LEGACY_BF_HARD_KINDS  # 拟合/裁决候选含 campus，切割集用 TRUE_HARD_KINDS
 
 # 母面指纹模块（phase4 批丙，2026-12-03；GPT 阶段三审阅批准设计）。
 # 指纹只做身份证明，绝不参与放宽守关（2.0/0.25/0.05/2.5 不动）。
@@ -11719,7 +11719,7 @@ def _builtfix_final_pass(areas, buildings, proj,
     # §3b 裁决候选（_BF_HARD 不变），只退出切割集。
     if _delta_pieces:
         _hard_new = [_p for _k, _p in areas
-                     if _k in ("paved", "paved_trees")
+                     if _k in _ks.TRUE_HARD_KINDS
                      and _p is not None
                      and not _p.is_empty] + _b_new
         _htree = _ST(_hard_new)
@@ -14971,7 +14971,7 @@ def main():
         # 冲——落在此语境且不在林地语境的小径段按标准步道
         # 先验定案（无反证时）。林地语境压过本语境。
         _open_parts = [p for k, p in areas
-                       if k in ("campus", "paved", "park", "open")]
+                       if k in _ks.CONTAINER_KINDS + ("paved", "open")]
         _open_u = None
         if _open_parts:
             _open_u = unary_union(_open_parts)
@@ -15045,8 +15045,8 @@ def main():
             _core_b = _core.buffer(15.0)
             _land_sel = [_core] + [
                 p for k, p in areas
-                if k in ("forest", "open", "garden",
-                         "campus", "paved")
+                if k in ("forest", "open", "garden", "paved")
+                         + _ks.CAMPUS_CONTAINER_KINDS
                 and p is not None and not p.is_empty
                 and p.intersects(_core_b)]
             _land_u = unary_union(_land_sel).buffer(8.0)
@@ -16946,15 +16946,13 @@ def main():
                                     log=print, esri=_ortho)
         if _oi.ok:
             _hard_i = [p for k, p in areas
-                       if k in ("paved", "campus",
-                                # v6.62r2：campus 留在硬簇集与
+                       if k in _ks.LEGACY_IDENTITY_HARD_KINDS  # v6.62r2：campus 留在硬簇集与
                                 # 平面集——两集须与 v6.61 一致，
                                 # 否则 QE 公园面被连带切除
                                 # （探针：park 490591→440680
                                 # m²、33 项翻转）；容器上的假
                                 # 床改由判级后过滤（campus
                                 # 容器床过滤），不改身份层。
-                                "paved_trees", "roof")
                        and p is not None and not p.is_empty]
             _zones_i = []
             _veg_zones_i = []
@@ -16971,14 +16969,12 @@ def main():
                         and _p_i.area >= 1000.0:
                     _zones_i.append(_p_i.buffer(15.0))
             _planes_i = [p for k, p in areas
-                         if k in ("paved", "campus",
-                                  # v6.62r2：campus 回到平面集——
+                         if k in _ks.LEGACY_IDENTITY_PLANE_KINDS  # v6.62r2：campus 回到平面集——
                                   # 平面集须与 v6.61 一致，否则
                                   # QE 公园面被连带切除（探针：
                                   # r1 仍缺 25956 格）；UBC 床体
                                   # 改由判级后过滤（见 campus
                                   # 容器床过滤），不改平面集。
-                                  "paved_trees")
                          and p is not None and not p.is_empty]
             _pk_i = org_meta.get("parking_polys") or []
             # 注：床作用域曾试按铺装面外扩 10 m 放宽，
@@ -18313,8 +18309,7 @@ def main():
             from shapely.ops import unary_union as _uu4
             _pav_u = _uu4(
                 [p for k, p in areas
-                 if k in ("paved", "campus", "paved_trees",
-                          "roof")]
+                 if k in _ks.LEGACY_IDENTITY_HARD_KINDS]
                 + list(org_meta.get("parking_polys") or []))
             _pav_b = _pav_u.buffer(1.5)
             _sl_drawn, _sl_cand = 0, 0
@@ -19076,7 +19071,7 @@ def main():
                                 "veg_walk", "veg_fight",
                                 "under_slow", "under_fight",
                                 "water", "flowerbed",
-                                "garden", "paved", "campus")
+                                "garden", "paved") + _ks.CAMPUS_CONTAINER_KINDS
                             if _ground and _p is not None:
                                 _rast(_p)
                         for _g in (buildings or []):
@@ -22147,9 +22142,7 @@ def main():
             _clip_u = _paved_u99
             try:
                 _cv99 = [p for k, p in areas
-                         if k not in ("paved",
-                                      "paved_trees",
-                                      "campus")
+                         if k not in _ks.PAVED_SYSTEM_KINDS
                          and p is not None
                          and not p.is_empty]
                 _cv99 += [p for _k9, p in
@@ -23897,8 +23890,7 @@ def main():
             _hard_id = _uu_id(_hard_parts) if _hard_parts \
                 else None
             _paved_parts = [p for k, p in areas
-                            if k in ("paved", "campus",
-                                     "paved_trees")
+                            if k in _ks.PAVED_SYSTEM_KINDS
                             and p is not None and not p.is_empty]
             _paved_id = _uu_id(_paved_parts) if _paved_parts \
                 else None
@@ -24078,8 +24070,7 @@ def main():
                                     "under_slow", "under_fight",
                                     "veg_blocked"):
                             _g_x = "veg(林/植被各级)"
-                        elif _k_x in ("paved", "campus",
-                                      "paved_trees"):
+                        elif _k_x in _ks.PAVED_SYSTEM_KINDS:
                             _g_x = "paved(铺装系)"
                         elif _k_x in ("park", "open"):
                             _g_x = "park/open(公园开敞)"
@@ -24248,8 +24239,7 @@ def main():
             for _idx_sl, (_k_sl, _p_sl) in enumerate(areas):
                 _m_sl = _meta_at(org_meta["area_meta"],
                                  _idx_sl)
-                if _k_sl in ("paved", "campus",
-                             "paved_trees") and _p_sl \
+                if _k_sl in _ks.PAVED_SYSTEM_KINDS and _p_sl \
                         is not None and not _p_sl.is_empty \
                         and _p_sl.intersects(_sl_poly):
                     try:
@@ -24864,8 +24854,7 @@ def main():
         from ground_identity import robust_union as _uu_rs
         from shapely.geometry import LineString as _LS_rs
         _cov_rs = [p for k, p in areas
-                   if k not in ("paved", "campus",
-                                "paved_trees", "track")
+                   if k not in _ks.PAVED_SYSTEM_KINDS + ("track",)
                    and p is not None and not p.is_empty]
         _cov_rs += [p for k, p in (canopy_draw or ())
                     if p is not None and not p.is_empty]
@@ -25926,8 +25915,7 @@ def main():
                         _buf = _seam.buffer(0.15)
                         _fi, _bs = None, 0.0
                         for _j, (_k, _p) in enumerate(areas):
-                            if _k not in ("paved", "campus",
-                                          "residential") \
+                            if _k not in ("paved", "residential") + _ks.CAMPUS_CONTAINER_KINDS \
                                     or _p is None \
                                     or _p.is_empty:
                                 continue
@@ -26476,7 +26464,7 @@ def main():
                 from ground_identity import robust_union as _uu_fin
                 _hard_fin = _uu_fin(
                     [p for k, p in areas
-                     if k in ("paved", "paved_trees")
+                     if k in _ks.TRUE_HARD_KINDS
                      and p is not None and not p.is_empty]
                     + [b for b in buildings
                        if b is not None and not b.is_empty]
@@ -27605,6 +27593,16 @@ def main():
             "preview_tier": bool(os.environ.get(
                 "ORIMAP_PREVIEW_TIER")),
         }
+        # run.json 最小契约（2026-12-26 借想法 B）：只公告
+        # 不拦截——契约破裂说明复审直读字段已漂移，须当批
+        # 修字段或修契约，不静默落盘。
+        try:
+            from run_record_contract import \
+                validate_run_record as _vrr
+            for _ce in _vrr(_runrec):
+                print(f"  ⚠ run.json 契约: {_ce}")
+        except Exception as _cee:
+            print(f"  ⚠ run.json 契约校验失败: {_cee}")
         Path(f"{base}-run.json").write_text(
             json.dumps(_runrec, ensure_ascii=False, indent=1),
             encoding="utf-8")

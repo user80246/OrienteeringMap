@@ -56,6 +56,8 @@ import hashlib
 import json
 import os
 
+import kind_sets as _ks  # kind 集合单一来源（2026-12-26）
+
 # ---------------- G1：对象身份 ----------------
 
 
@@ -420,7 +422,7 @@ def _centroid_str(p):
 # 几何、不阻断、不放宽守关；处置归另批几何修法与
 # 实勘登记。普查自身失败逐面公告、不静默吞。
 
-_SEAM_HARD_KINDS = ("paved", "campus", "paved_trees")
+_SEAM_HARD_KINDS = _ks.LEGACY_SEAM_HARD_KINDS
 _SEAM_ERODE_M = 0.05
 _SEAM_MIN_COMP_M2 = 1.0
 _SEAM_MIN_SEG_M = 15.0
@@ -675,8 +677,8 @@ class StageTrace:
     # forest_unknown 2026-12-25 入列：文献门候选在门前
     # 工序被切除时须有去向账（UBC defer 6,371 m² 到门
     # 只剩 143.9 m²，此前 transition 无此 kind 不可见）。
-    ACCOUNT_FOCUS_KINDS = (
-        "paved", "paved_trees", "campus", "track", "garden",
+    ACCOUNT_FOCUS_KINDS = _ks.PAVED_SYSTEM_KINDS + (
+        "track", "garden",
         "flowerbed", "bed_lav", "planting_bed", "park", "open",
         "green_ground", "forest_unknown", "veg_pending",
         "forest_provisional",
