@@ -672,10 +672,14 @@ class StageTrace:
     # 做并集差集×覆盖类分解（501 铺装面丢失诊断 2026-12-24：
     # 面积和含重叠假象，必须并集口径＋去向矩阵才能逐工序
     # 定案；其余 kind 只记并集面积，控制账目成本）。
+    # forest_unknown 2026-12-25 入列：文献门候选在门前
+    # 工序被切除时须有去向账（UBC defer 6,371 m² 到门
+    # 只剩 143.9 m²，此前 transition 无此 kind 不可见）。
     ACCOUNT_FOCUS_KINDS = (
         "paved", "paved_trees", "campus", "track", "garden",
         "flowerbed", "bed_lav", "planting_bed", "park", "open",
-        "green_ground", "veg_pending", "forest_provisional",
+        "green_ground", "forest_unknown", "veg_pending",
+        "forest_provisional",
         "garden_unconfirmed", "forest", "veg_slow", "veg_walk",
         "veg_fight", "water", "roof")
 

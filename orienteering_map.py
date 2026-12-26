@@ -11514,9 +11514,18 @@ def _builtfix_final_pass(areas, buildings, proj,
     # 性能口径（第二修）：不建全局 delta 并集、不对并集做
     # buffer——候选面逐 delta 小片以 STRtree 包围盒查询收集；
     # 间隙指派的候选面缓冲每面只算一次。
+    # campus 容器不是硬面（2026-12-25 UBC 门前账；与
+    # veg_hard_diff 2026-12-24 同裁定）：容器内地面可为
+    # 草坪/林地/铺装各自成面，邻面不得因与任一 delta
+    # 小片相交就被整片 campus 差分切除（UBC defer 候选
+    # forest_unknown 并集在此 3,887→106 m²，文献门只收
+    # 到 143.9 m²）。回切切割集只留真硬面
+    # paved/paved_trees＋建筑；campus 仍作 §4 拟合/
+    # §3b 裁决候选（_BF_HARD 不变），只退出切割集。
     if _delta_pieces:
         _hard_new = [_p for _k, _p in areas
-                     if _k in _BF_HARD and _p is not None
+                     if _k in ("paved", "paved_trees")
+                     and _p is not None
                      and not _p.is_empty] + _b_new
         _htree = _ST(_hard_new)
         _ft = _ST([_p for _k, _p in areas if _p is not None])
@@ -11554,10 +11563,15 @@ def _builtfix_final_pass(areas, buildings, proj,
                 _touch.add(_i)
                 _log["repair_faces"] += 1
         _say(f"邻面回切毕 {_log['repair_faces']} 面")
-        # 间隙条：旧硬面有、新硬面无的小片
+        # 间隙条：旧硬面有、新硬面无的小片。campus 容器
+        # 轮廓移动不产生地面间隙，其 old−new 小片不指派
+        # 给邻面（否则邻面被容器边界膨胀，UBC veg_pending
+        # 并集在此 +962 m²）；真硬面/建筑间隙照旧指派。
         _gap_pieces = []
         for _i, _old in _h_old.items():
             _k, _new = areas[_i]
+            if _k == "campus":
+                continue
             if _new is not None and not _new.is_empty:
                 _g = _old.difference(_new)
                 if not _g.is_empty:
