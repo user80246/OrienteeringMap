@@ -8122,6 +8122,26 @@ def _garden_path_cut(areas, road_plans, style="sprint",
     return out, stats, passages
 
 
+def _belt_hard_union(areas, buildings):
+    """回退判级带体确认的硬地并集（2026-12-25 假床账；
+    2026-12-26 抽为函数供回归守卫真实调用点，Claude
+    变异测试发现原内联构造无守卫）。
+
+    只含真硬地 paved/construction＋建筑，**不含 campus
+    容器**：容器不是硬地面，床在容器内与容器缓冲重叠
+    ≥50% 是恒真式——窄形假床凭此转 garden 逃 campus
+    床过滤。同 planting_belt_indices 姊妹通道口径。
+    构造失败返回 None（调用方按无硬地处置）。"""
+    try:
+        from shapely.ops import unary_union as _uu_bh
+        return _uu_bh(
+            [p for k, p in areas
+             if k in ("paved", "construction")]
+            + list(buildings or ()))
+    except Exception:
+        return None
+
+
 def _road_surface_union(areas, road_plans):
     """硬面并集（图面帧，地面米）：铺装面 ∪ 路计划段按其
     地面宽缓冲。与 draw_map 的 _road_surf_u 同构造，供 main
@@ -23857,11 +23877,6 @@ def main():
     if _identity_faces_pending:
         try:
             from shapely.ops import unary_union as _uu_id
-            _soft_id = {"forest", "veg_slow", "veg_walk",
-                        "veg_fight", "forest_unknown",
-                        "under_slow", "under_fight",
-                        "veg_blocked", "park", "open",
-                        "green_ground", "planting_bed"}
             _surf_id = _road_surface_union(areas, road_plans)
             _hard_parts = [p for k, p in areas
                            if k in ("water", "track", "roof")
@@ -23991,36 +24006,28 @@ def main():
             except Exception:
                 org_meta["_campus_union_pre_overlay"] = None
             if _id_kept:
-                _cut_soft = _uu_id([p for _k, p in _id_kept])
-                _cut_paved = _uu_id(
-                    [p for _k, p in _id_kept
-                     if _k in ("park", "planting_bed")]) \
-                    if any(_k in ("park", "planting_bed")
-                           for _k, _p in _id_kept) else None
                 _pre_areas_id = list(areas)
-                _new_a, _cut_a_id = [], 0.0
-                for _k_a, _p_a in areas:
-                    _q_a = _p_a
-                    try:
-                        if _k_a in _soft_id \
-                                and _cut_soft is not None:
-                            _q_a = _p_a.difference(_cut_soft)
-                        elif _k_a in ("paved", "campus",
-                                      "paved_trees") \
-                                and _cut_paved is not None:
-                            _q_a = _p_a.difference(_cut_paved)
-                    except Exception:
-                        _q_a = _p_a
-                    if _q_a is not _p_a:
-                        _cut_a_id += _p_a.area - _q_a.area
-                    for _s_a in (list(_q_a.geoms)
-                                 if hasattr(_q_a, "geoms")
-                                 else [_q_a]):
-                        if _s_a.geom_type == "Polygon" \
-                                and not _s_a.is_empty \
-                                and _s_a.area >= 1.0:
-                            _new_a.append((_k_a, _s_a))
-                areas = _new_a
+                # 假床候选回流（2026-12-25 UBC 上游账）：
+                # 未确认 planting_bed 不破坏性切除文献门
+                # 候选 forest_unknown/green_ground——床
+                # 下游重判（确认→橄榄/弱床→待勘/campus
+                # 假床撤除）后，终局互斥划分仲裁重叠部；
+                # 假床撤除时被切候选不再无从回流。park
+                # 草坪照旧切候选。机制与数字见
+                # ground_identity.cut_areas_by_identity_overlay。
+                import ground_identity as _gi_idov
+                areas, _idov_st = \
+                    _gi_idov.cut_areas_by_identity_overlay(
+                        areas, _id_kept)
+                _cut_a_id = _idov_st["cut_m2"]
+                if _idov_st["candidate_preserved_faces"]:
+                    print(f"  综合：身份落位保留文献门候选 "
+                          f"{_idov_st['candidate_preserved_faces']}"
+                          f" 面与未确认栽植带重叠 "
+                          f"{_idov_st['candidate_preserved_m2']:.0f}"
+                          f" m²（逐面和）——床下游重判后终局"
+                          f"层序仲裁，假床撤除时候选回流文献门"
+                          f"（2026-12-25）")
                 # areas 单侧重建后先在边界恢复长度契约
                 # （pad None/surplus 公告截除），再逐面
                 # append_pair——不让首个追加在 prefix 下
@@ -24499,16 +24506,9 @@ def main():
                            "异地/覆盖不足，本地回退判级")
             try:
                 from shapely.geometry import box as _box_fb
-                _hard_fb = None
-                try:
-                    from shapely.ops import unary_union as _uu_fb
-                    _hard_fb = _uu_fb(
-                        [p for k, p in areas
-                         if k in ("paved", "campus",
-                                  "construction")]
-                        + list(buildings or ()))
-                except Exception:
-                    _hard_fb = None
+                # 带体确认硬地不含 campus 容器，构造抽
+                # _belt_hard_union 供回归守卫（见该函数注）。
+                _hard_fb = _belt_hard_union(areas, buildings)
                 # defer（2026-12-24 UBC 真绿诊断）：候选面
                 # 保留源 kind 交下游文献判级门，与 QE 路径
                 # 同序；提前改名 veg_pending 会使文献门

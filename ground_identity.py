@@ -840,6 +840,91 @@ def meets_402(poly, scale):
         return False
 
 
+IDENTITY_OVERLAY_SOFT_KINDS = {
+    "forest", "veg_slow", "veg_walk", "veg_fight",
+    "forest_unknown", "under_slow", "under_fight",
+    "veg_blocked", "park", "open", "green_ground",
+    "planting_bed"}
+# 文献门候选 kind：身份未定、等低带证据判级。未确认的
+# planting_bed 身份断言不得破坏性切除之（见下）。
+GATE_CANDIDATE_KINDS = ("forest_unknown", "green_ground")
+
+
+def cut_areas_by_identity_overlay(areas, identity_faces):
+    """正射身份面落位裁切既有面（通用机制，2026-12-25
+    UBC 上游假床账）。
+
+    既有语义保持：软面被全部身份面（park 草坪/
+    planting_bed 栽植带/green_ground 植被地面）差分切除；
+    paved/campus/paved_trees 被 park+planting_bed 切除；
+    碎片 <1 m² 撤；其余 kind 只做多边形部件拆分。
+
+    唯一变更：文献门候选（forest_unknown/green_ground）
+    只被 park/green_ground 身份面切，**不被 planting_bed
+    切**。理由：planting_bed 在落位时点是未确认断言——
+    下游还要经带体形态确认（→garden 橄榄）、弱床分流
+    （→待勘/已认领保留）与 campus 容器床过滤（假床整面
+    撤除）重判；UBC 实证身份落位在 defer 之前切候选
+    8,548.9 m²（planting_bed 覆盖 7,968.6 m²），其中
+    假床后来被撤/转待勘时，被切候选几何已不存在、无从
+    回流文献门——处理中丢失，非证据缺席。保留候选几何
+    不是预判床假：床若确认 garden/保留 planting_bed，
+    终局互斥划分 olive/planting_bed 层级在判级绿之上，
+    重叠部仍归床；床若撤除/转待勘，候选判级结果露出。
+    park 草坪身份照旧切候选（草坪锁定基线、夏照地面
+    证据，cut_graded_by_lawn 同口径兜底）。
+    返回 (new_areas, stats)；preserved_m2 为候选面与床
+    并集重叠的逐面和（面间重叠重复计，账目口径明示）。
+    """
+    stats = {"cut_m2": 0.0, "candidate_preserved_faces": 0,
+             "candidate_preserved_m2": 0.0,
+             "geometry_failures": 0}
+    id_faces = [(k, p) for k, p in (identity_faces or ())
+                if p is not None and not p.is_empty]
+    if not id_faces:
+        return list(areas or ()), stats
+    cut_all = _union([p for _k, p in id_faces])
+    cut_nobed = _union([p for k, p in id_faces
+                        if k != "planting_bed"])
+    bed_u = _union([p for k, p in id_faces
+                    if k == "planting_bed"])
+    cut_paved = _union([p for k, p in id_faces
+                        if k in ("park", "planting_bed")])
+    out = []
+    for k, p in areas or ():
+        q = p
+        try:
+            if k in GATE_CANDIDATE_KINDS:
+                if cut_nobed is not None:
+                    q = p.difference(cut_nobed)
+                if bed_u is not None and q is not None \
+                        and not q.is_empty:
+                    ov = q.intersection(bed_u).area
+                    if ov >= 0.5:
+                        stats["candidate_preserved_faces"] += 1
+                        stats["candidate_preserved_m2"] += ov
+            elif k in IDENTITY_OVERLAY_SOFT_KINDS:
+                if cut_all is not None:
+                    q = p.difference(cut_all)
+            elif k in ("paved", "campus", "paved_trees"):
+                if cut_paved is not None:
+                    q = p.difference(cut_paved)
+        except Exception:
+            stats["geometry_failures"] += 1
+            q = p
+        if q is not p and p is not None and q is not None:
+            stats["cut_m2"] += p.area - q.area
+        for s in (list(q.geoms) if hasattr(q, "geoms")
+                  else [q]):
+            if s is not None and s.geom_type == "Polygon" \
+                    and not s.is_empty and s.area >= 1.0:
+                out.append((k, s))
+    stats["cut_m2"] = round(float(stats["cut_m2"]), 1)
+    stats["candidate_preserved_m2"] = round(
+        float(stats["candidate_preserved_m2"]), 1)
+    return out, stats
+
+
 def local_fallback_grading(areas, canopy, frame_poly, scale,
                            signal_fn=None, hard_u=None,
                            defer_to_literature_gate=False):
@@ -888,7 +973,9 @@ def local_fallback_grading(areas, canopy, frame_poly, scale,
     床过滤钝删容器内全部 planting_bed（1,334 面），
     确认带须先转 garden 逃过滤、弱床先转待勘，床分流
     保留在回退内（与终局 planting_bed_gate 残余收口
-    并存）。缺省 False 保持独立调用旧语义（无下游
+    并存）。确认的硬地夹持不含 campus 容器本身
+    （2026-12-25：容器缓冲重叠恒真，窄形假床不得凭
+    此确认）。缺省 False 保持独立调用旧语义（无下游
     文献门时直接待勘呈现）。
     """
     # fix3 账口径：面积一律∩图框、面数只计与图框相交者，
@@ -1544,7 +1631,10 @@ def provisional405_to_pending(areas, canopy, frame_poly=None,
 def belt_confirmed(p, hard_b, parking_u=None):
     """栽植带形态确认（补丁3，同 planting_belt_indices 判据
     去 campus 容器门）：8-3000 m²、内切半径<3 m、长宽比≥3、
-    与硬地 2 m 缓冲重叠≥50%，停车场内 >10% 排除。"""
+    与硬地 2 m 缓冲重叠≥50%，停车场内 >10% 排除。
+    hard_b 须为真硬地（铺装/建筑/路面）缓冲，调用方
+    不得把 campus 容器并入——容器内重叠恒真（2026-12-25
+    假床账），形态 alone 不确认身份。"""
     try:
         if p is None or p.is_empty or hard_b is None:
             return False
@@ -1584,9 +1674,12 @@ def planting_bed_gate(areas, canopy, buildings, road_surface,
     if not st["enabled"] or not any(
             k == "planting_bed" for k, _ in areas or ()):
         return areas, st
+    # 带体确认硬地不含 campus 容器（2026-12-25 假床
+    # 账）：容器内床与容器缓冲重叠恒真，窄形假床凭此
+    # 确认转橄榄；真硬地（铺装/建筑/路面）夹持才确认。
     hard = _union([p for k, p in list(areas or ())
                    + list(canopy or ())
-                   if k in ("paved", "campus", "construction",
+                   if k in ("paved", "construction",
                             "storage_tank")]
                   + list(buildings or ())
                   + ([road_surface] if road_surface is not None
