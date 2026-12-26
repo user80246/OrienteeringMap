@@ -717,6 +717,32 @@ _HRDEM_BL = {"manifest": None, "roles": {}, "consumed": {},
 _HRDEM_NOCOVER_ANNOUNCED = set()  # 空窗公告去重（v6.65）
 _HRDEM_REC = {"selection": None, "entries": {}, "grids": {}}
 _HRDEM_AUDIT = {"entries": {}}
+# 实时 HRDEM 选景登记（2026-12-25 冠层跨日漂移追查）：
+# 无基线钉扎时选了哪一景、消费了哪些栅格此前不入账，
+# 跨日数字漂移无从归因（UBC 真绿 14,762.5→12,733.8
+# 一案：STAC 只有一个相交景且资产未变，真因是磁偏角
+# 按日变化经取整采样放大——见 _window_bilinear 注）。
+# 本登记只记账/宣布，不改判定：选景改走确定性规则
+# _hrdem_select（与建基线同一规则，dtm/dsm 必同景），
+# 同一图框本进程内只查一次（防一跑之内多次查询选到
+# 不同景），消费栅格哈希常开入账并随 run.json 落盘。
+_HRDEM_LIVE = {"cache_key": None, "assets": None,
+               "selection": None, "announced": False,
+               # source＝本次实际采用的资产来源（GPT 复审
+               # 2026-12-26）：baseline/live_select/
+               # fallback_first_hit/baseline_disabled/none。
+               # hrdem_pinned 只认实际来源，不认环境变量
+               # 是否存在——设了基线变量但加载失败转实时
+               # 时不得误记已钉扎。
+               "source": None}
+
+
+def _hrdem_pinned_actual():
+    """run.json hrdem_pinned 的实际口径：本次资产确实来自
+    成功加载且未被停用的基线清单才为 True。"""
+    return (_HRDEM_LIVE.get("source") == "baseline"
+            and not _HRDEM_BL["disabled"]
+            and _HRDEM_BL["manifest"] is not None)
 
 
 def _sha256_bytes(b):
@@ -767,6 +793,8 @@ def _hrdem_soft_disable(what):
     """普通生成下基线不可用：公告、停用基线、回退优先链。"""
     _HRDEM_BL["disabled"] = True
     _HRDEM_BL["manifest"] = None
+    if _HRDEM_LIVE.get("source") == "baseline":
+        _HRDEM_LIVE["source"] = "baseline_disabled"
     print(f"  ⚠ 随包高程基线这次用不了：{what}。系统已停用"
           "基线，改走实时高程（HRDEM→GLO-30→SRTM 优先链）"
           "继续生成，不会因此失败；换源已在此公告，不静默进行。")
@@ -1139,9 +1167,12 @@ def _hrdem_record(role, xs, ys, grid):
                grid, dtype=np.float64).tobytes()),
            "grid_min": float(np.nanmin(grid)),
            "grid_max": float(np.nanmax(grid))}
+    # 常开入账（2026-12-25）：run.json 的
+    # hrdem_consumed_grids 直读此表，跨日对比先对哈希
+    # 再谈数字；AUDIT env 只是另写一份文件。
+    _HRDEM_AUDIT["entries"][key] = ent
     audit_path = os.environ.get("ORIMAP_HRDEM_AUDIT")
     if audit_path:
-        _HRDEM_AUDIT["entries"][key] = ent
         with open(audit_path, "w", encoding="utf-8") as f:
             json.dump({"entries": sorted(
                 _HRDEM_AUDIT["entries"].values(),
@@ -1170,23 +1201,57 @@ def _hrdem_assets(proj, half_w, half_h):
     以保证 DSM−DTM 冠层计算时两层格网对齐。
     基线（第二十轮；软/严 v6.66 item9）：基线可用时返回清单内
     的本地裁剪栅格路径（严格/普通之分在采样核验处）；普通生
-    成下基线损坏已公告停用时落到实时查询；录制模式走显式选
-    择规则 _hrdem_select；皆无才走旧的首个命中逻辑。"""
+    成下基线损坏已公告停用时落到实时查询；录制模式与普通实
+    时查询同走显式选择规则 _hrdem_select（2026-12-25 起：
+    旧「STAC 首个命中」顺序由服务端决定、dtm/dsm 还可能取
+    自不同景，跨日不可复现且不入账）；无完整覆盖景时才落
+    旧首个命中逻辑并公告。实时选景结果登记 _HRDEM_LIVE
+    随 run.json 落盘，同一图框本进程只查一次。"""
     _bl = _hrdem_baseline_load()
     if _bl is not None:
+        _HRDEM_LIVE.update(source="baseline",
+                           assets=dict(_bl["roles"]),
+                           selection=None)
         return dict(_bl["roles"])
     lat0, lon0 = proj.inverse(0, 0)
     if not (41.0 <= lat0 <= 84.0 and -142.0 <= lon0 <= -52.0):
+        _HRDEM_LIVE["source"] = "none"
         return None                      # 粗筛：HRDEM 只覆盖加拿大
-    if os.environ.get("ORIMAP_HRDEM_RECORD"):
+    _ck = (round(lat0, 7), round(lon0, 7),
+           round(float(half_w), 3), round(float(half_h), 3))
+    if _HRDEM_LIVE["cache_key"] == _ck \
+            and _HRDEM_LIVE["assets"]:
+        return dict(_HRDEM_LIVE["assets"])
+    try:
         assets, rec = _hrdem_select(proj, half_w, half_h)
-        _HRDEM_REC["selection"] = rec
-        if assets:
+    except Exception:
+        assets, rec = None, None
+    if assets:
+        _HRDEM_LIVE.update(cache_key=_ck, assets=dict(assets),
+                           selection=rec, source="live_select")
+        if os.environ.get("ORIMAP_HRDEM_RECORD"):
+            _HRDEM_REC["selection"] = rec
             print(f"  HRDEM 建基线选择：item "
                   f"{rec['chosen']['id']}（datetime "
                   f"{rec['chosen']['datetime']}，候选 "
                   f"{len(rec['candidates'])} 景）")
+        elif not _HRDEM_LIVE["announced"]:
+            _HRDEM_LIVE["announced"] = True
+            print(f"  HRDEM 实时选景（未钉扎）：item "
+                  f"{rec['chosen']['id']}（datetime "
+                  f"{rec['chosen']['datetime']}，候选 "
+                  f"{len(rec['candidates'])} 景，确定性规则"
+                  f"选景）——上游更新或磁偏角按日变化时"
+                  f"跨日数字可漂移，选景与消费栅格哈希"
+                  f"已登记 run.json，复现须钉偏角/建基线")
         return assets
+    if os.environ.get("ORIMAP_HRDEM_RECORD"):
+        _HRDEM_REC["selection"] = rec
+        _HRDEM_LIVE["source"] = "none"
+        return None
+    print("  ⚠ HRDEM 无完整覆盖图框的景，落旧首个命中"
+          "逻辑（顺序由服务端决定、dtm/dsm 可能异景，"
+          "跨日不可复现——资产 href 登记 run.json）")
     s_lat, w_lon, n_lat, e_lon = _frame_bbox(proj, half_w, half_h)
     try:
         r = requests.get(
@@ -1197,6 +1262,7 @@ def _hrdem_assets(proj, half_w, half_h):
         r.raise_for_status()
         feats = r.json().get("features") or []
     except Exception:
+        _HRDEM_LIVE["source"] = "none"
         return None
     assets = {}
     for f in feats:
@@ -1207,7 +1273,14 @@ def _hrdem_assets(proj, half_w, half_h):
                 assets[name] = href
         if "dtm" in assets and "dsm" in assets:
             break
-    return assets if "dtm" in assets else None
+    if "dtm" not in assets:
+        _HRDEM_LIVE["source"] = "none"
+        return None
+    _HRDEM_LIVE.update(cache_key=_ck, assets=dict(assets),
+                       source="fallback_first_hit",
+                       selection={"rule": "fallback_first_hit",
+                                  "chosen": None})
+    return assets
 
 
 def _hrdem_sample(href, proj, xs, ys):
@@ -1238,7 +1311,9 @@ def _hrdem_sample(href, proj, xs, ys):
             print(f"  ⚠ 采样资产不在随包高程基线清单内：{href}"
                   "——按普通高程资产继续读取，不停机")
             _bl = None
-    elif os.environ.get("ORIMAP_HRDEM_RECORD"):
+    else:
+        # 实时资产也认角色（2026-12-25）：消费栅格常开
+        # 入账的前提；认不出角色的资产不入账、不改行为。
         _base = os.path.basename(href or "")
         if "-dtm" in _base:
             _role = "dtm"
@@ -27451,6 +27526,24 @@ def main():
                 else "strict" if _hrdem_strict() else "auto"),
             "hrdem_auto_registered": list(
                 _HRDEM_BL["auto"].values()),
+            # 2026-12-25 冠层跨日漂移追查：实时选景与
+            # 消费栅格哈希常开登记——跨日数字先对这三项
+            # （选景/资产/栅格哈希）与 decl_deg/decl_date，
+            # 再谈代码或系数。hrdem_pinned=False 即数字
+            # 不承诺跨日逐字一致。
+            # pinned 认实际来源不认环境变量（GPT 复审
+            # 2026-12-26）：设了基线变量但加载失败转
+            # 实时选景时为 False，source 明示实际路径。
+            "hrdem_pinned": _hrdem_pinned_actual(),
+            "hrdem_source": _HRDEM_LIVE.get("source"),
+            "hrdem_assets": _HRDEM_LIVE.get("assets"),
+            "hrdem_selection": (
+                {k: _HRDEM_LIVE["selection"].get(k)
+                 for k in ("rule", "chosen")}
+                if _HRDEM_LIVE.get("selection") else None),
+            "hrdem_consumed_grids": sorted(
+                _HRDEM_AUDIT["entries"].values(),
+                key=lambda e: e["key"]),
             # v6.58 甲1：床体入口统计随 run.json 落盘——
             # data_missing=True 即正射数据缺失导致床体候选
             # 不完整（大声失败的产物标记，验收可直接核）。
