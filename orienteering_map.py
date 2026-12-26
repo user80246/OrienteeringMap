@@ -971,6 +971,106 @@ def _hrdem_supplement_declination():
     _HRDEM_SUPP["info"] = (decl, info)
     return _HRDEM_SUPP["info"]
 
+def _resolve_declination(decl_lock, strict, manual_decl, lat, lon,
+                         half_w, half_h, today=None, wmm_fn=None):
+    """磁偏角一次解析（纯函数，main 与回归共用同一口径）。
+
+    decl_lock 是 _hrdem_supplement_declination() 的返回值或 None：
+    它只是「随包基线登记的钉版值在场」，不等于本次采用——是否
+    采用由本函数判定并给出 reason，run.json 必须连同 applied/
+    reason 一起登记，否则读者会把未采用的钉版值误读成生效值
+    （2026-12-25 QE 核查：decl_lock=15.3414° 为 2026-11-30
+    登记帧钉版值，本次 832×720 新图实际采用当日 WMM
+    15.3327°，两值并列无标记即成假矛盾）。
+
+    判定（与 v6.66 item9 软/严分流一致，行为不变）：
+      strict（验收复现）→ 钉版值必采用，手动冲突值抛 ValueError
+        由 main 转严格停机；
+      普通生成＋手动值 → 手动值，钉版不用（manual_override）；
+      普通生成＋与登记帧完全同一张图（图心差 ≤1e-7°、幅面差
+        ≤0.01 m）→ 钉版值原样复现（same_frame）；
+      普通生成＋不同图 → 新图，当日 WMM 现算
+        （different_frame_new_map）；无钉版在场同此（no_lock）。
+
+    返回 dict：decl/decl_src/decl_date（采用值的来源日期 ISO，
+    手动值为 None——手动值无日期，不得冒充当日值）/
+    lock_applied/lock_reason/same_frame。WMM 现算把 today 显式
+    传给模型并登记 decl_date：跨午夜长跑时 run.json 的
+    run_date 是写盘日、不是偏角计算日，两者曾差一天
+    （QE 2026-12-24 算、12-25 写盘），只登记 run_date 无法
+    复算采用值。"""
+    import datetime as _dt
+    if today is None:
+        today = _dt.date.today()
+    lock_decl = lock_info = None
+    same_frame = False
+    if decl_lock is not None:
+        lock_decl, lock_info = decl_lock
+        _fr = lock_info.get("frame") or {}
+        try:
+            same_frame = (
+                abs(lat - float(_fr["lat"])) <= 1e-7
+                and abs(lon - float(_fr["lon"])) <= 1e-7
+                and abs(2 * half_w
+                        - float(_fr["extent_w"])) <= 0.01
+                and abs(2 * half_h
+                        - float(_fr["extent_h"])) <= 0.01)
+        except Exception:
+            same_frame = False
+    if decl_lock is not None and strict:
+        if manual_decl is not None \
+                and abs(float(manual_decl) - lock_decl) > 1e-9:
+            raise ValueError(
+                f"磁偏角冲突：命令行 --declination "
+                f"{float(manual_decl):.15f} 与基线补充"
+                f"清单锁定值 {lock_decl:.15f} 不一致"
+                "（尚未采样）。如确需改值，先修订补充清单"
+                "版本，不要在命令行绕过钉版")
+        applied, reason = True, "strict_lock"
+    elif decl_lock is not None and manual_decl is not None:
+        applied, reason = False, "manual_override"
+    elif decl_lock is not None and same_frame:
+        applied, reason = True, "same_frame"
+    elif decl_lock is not None:
+        applied, reason = False, "different_frame_new_map"
+    else:
+        applied, reason = False, "no_lock"
+    if applied:
+        decl = lock_decl
+        decl_src = (f"HRDEM 基线补充清单锁定"
+                    f"（{lock_info.get('supplement_id')} "
+                    f"v{lock_info.get('supplement_version')}，"
+                    f"制图日期 {lock_info.get('effective_date')}）")
+        decl_date = lock_info.get("effective_date")
+    elif manual_decl is not None:
+        decl = float(manual_decl)
+        decl_src = "手动指定"
+        decl_date = None
+    else:
+        if wmm_fn is None:
+            import declination as _decl_mod
+            wmm_fn = _decl_mod.magnetic_declination
+        decl = wmm_fn(lat, lon, today)
+        decl_src = "WMM2025 自动计算"
+        decl_date = today.isoformat()
+    return {"decl": decl, "decl_src": decl_src,
+            "decl_date": decl_date, "lock_applied": applied,
+            "lock_reason": reason, "same_frame": same_frame}
+
+
+def _decl_lock_record(decl_lock, resolution):
+    """run.json 的 decl_lock 登记：钉版信息＋本次是否采用及原因。
+
+    无钉版在场返回 None。applied=False 时 decl_lock.decl_deg
+    只是登记帧的历史钉版值、不是本图采用值（采用值看顶层
+    decl_deg/decl_date），登记必须自明，不得靠读者猜。"""
+    if not decl_lock:
+        return None
+    rec = dict(decl_lock[1])
+    rec["applied"] = bool(resolution["lock_applied"])
+    rec["reason"] = resolution["lock_reason"]
+    return rec
+
 
 def _hrdem_select(proj, half_w, half_h):
     """显式选择规则（建基线用，取代「取 STAC 首个命中」）：
@@ -12032,57 +12132,27 @@ def main():
         scale = 7500
         half_w = MAP_W_MM / 1000 * scale / 2
         half_h = MAP_H_MM / 1000 * scale / 2
-    import declination as _decl_mod
     decl_lock = _hrdem_supplement_declination()
-    _lock_applies = False
-    if decl_lock is not None:
-        _lock_decl, _lock_info = decl_lock
-        _fr = _lock_info.get("frame") or {}
-        try:
-            _same_frame = (
-                abs(lat - float(_fr["lat"])) <= 1e-7
-                and abs(lon - float(_fr["lon"])) <= 1e-7
-                and abs(2 * half_w
-                        - float(_fr["extent_w"])) <= 0.01
-                and abs(2 * half_h
-                        - float(_fr["extent_h"])) <= 0.01)
-        except Exception:
-            _same_frame = False
-        if _hrdem_strict():
-            if args.declination is not None \
-                    and abs(float(args.declination)
-                            - _lock_decl) > 1e-9:
-                _hrdem_strict_stop(
-                    f"磁偏角冲突：命令行 --declination "
-                    f"{float(args.declination):.15f} 与基线补充"
-                    f"清单锁定值 {_lock_decl:.15f} 不一致"
-                    "（尚未采样）。如确需改值，先修订补充清单"
-                    "版本，不要在命令行绕过钉版")
-            _lock_applies = True
-        elif args.declination is not None:
-            print("  提示：你手动指定了磁偏角，普通生成以手"
-                  "动值为准，不用随包基线的钉版偏角；高程按"
-                  "当前范围现算并公告。")
-        elif _same_frame:
-            _lock_applies = True
-        else:
-            print("  提示：你选的地图范围或位置与随包高程基"
-                  "线登记的那张图不同，这是新图：磁偏角按当"
-                  "日 WMM 自动计算，高程用随包同一份数据按"
-                  "当前范围现算并公告，继续生成。")
-    if _lock_applies:
-        decl = _lock_decl
-        decl_src = (f"HRDEM 基线补充清单锁定"
-                    f"（{_lock_info.get('supplement_id')} "
-                    f"v{_lock_info.get('supplement_version')}，"
-                    f"制图日期 {_lock_info.get('effective_date')}）")
-    elif args.declination is not None:
-        decl = float(args.declination)
-        decl_src = "手动指定"
-    else:
-        decl = _decl_mod.magnetic_declination(lat, lon)
-        decl_src = "WMM2025 自动计算"
-    print(f"磁偏角：{decl:+.15f}°（{decl_src}，图心 "
+    try:
+        _decl_res = _resolve_declination(
+            decl_lock, _hrdem_strict(), args.declination,
+            lat, lon, half_w, half_h)
+    except ValueError as _de:
+        _hrdem_strict_stop(str(_de))
+    if _decl_res["lock_reason"] == "manual_override":
+        print("  提示：你手动指定了磁偏角，普通生成以手"
+              "动值为准，不用随包基线的钉版偏角；高程按"
+              "当前范围现算并公告。")
+    elif _decl_res["lock_reason"] == "different_frame_new_map":
+        print("  提示：你选的地图范围或位置与随包高程基"
+              "线登记的那张图不同，这是新图：磁偏角按当"
+              "日 WMM 自动计算，高程用随包同一份数据按"
+              "当前范围现算并公告，继续生成。")
+    decl = _decl_res["decl"]
+    decl_src = _decl_res["decl_src"]
+    decl_date = _decl_res["decl_date"]
+    print(f"磁偏角：{decl:+.15f}°（{decl_src}"
+          f"{'，' + decl_date if decl_date and not _decl_res['lock_applied'] else ''}，图心 "
           f"{lat:.5f},{lon:.5f}）")
     proj = Projector(lat, lon, decl_deg=decl)
     s_lat, w_lon, n_lat, e_lon = _frame_bbox(proj, half_w, half_h)
@@ -27362,7 +27432,13 @@ def main():
     try:
         _runrec = {
             "decl_deg": decl, "decl_src": decl_src,
-            "decl_lock": (decl_lock[1] if decl_lock else None),
+            # decl_date＝采用值的来源日期（WMM 计算日/钉版
+            # 制图日；手动值 None），与写盘日 run_date 分开
+            # 登记——跨午夜长跑两者可差一天。decl_lock 带
+            # applied/reason：未采用时其 decl_deg 只是登记
+            # 帧钉版值，不是本图采用值。
+            "decl_date": decl_date,
+            "decl_lock": _decl_lock_record(decl_lock, _decl_res),
             "lat": lat, "lon": lon, "scale": scale,
             "interval": args.interval, "style": style,
             "hrdem_baseline": os.environ.get(
