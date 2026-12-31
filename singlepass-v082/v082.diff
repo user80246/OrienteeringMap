@@ -1,0 +1,230 @@
+--- ../veg-v081/pipeline_v081.py	2026-12-30 17:36:31.504178131 +0000
++++ pipeline_v082.py	2026-12-30 23:10:54.195036632 +0000
+@@ -32,8 +32,8 @@
+ from shapely.ops import unary_union
+ from shapely import make_valid
+ 
+-VERSION = "single-pass v0.8.1 veg-first (2026-12-30)"
+-FOOTER_VERSION = "single-pass v0.8.1"
++VERSION = "single-pass v0.8.2 audit-fix (2026-12-30)"
++FOOTER_VERSION = "single-pass v0.8.2"
+ 
+ # 优先级：数值大先认领（同旧 ground_identity LAYER_CLAIM_RANK
+ # + _KIND_SUBPRIORITY，展平为 kind 全序）
+@@ -116,11 +116,12 @@
+             or not _share_ok(paved_share):
+         return {"decision": "identity_pending",
+                 "reason": "incomplete_ortho_evidence"}
+-    if ortho_coverage is not None and \
+-            (not _share_ok(ortho_coverage)
+-             or ortho_coverage < ORTHO_COVERAGE_MIN):
++    if not _share_ok(ortho_coverage) \
++            or ortho_coverage < ORTHO_COVERAGE_MIN:
++        # v0.8.2: coverage 缺失(None)与低于下限同进 pending，
++        # 不许调用方省略覆盖率绕过面内证据完整性。
+         return {"decision": "identity_pending",
+-                "reason": "ortho_coverage_below_min"}
++                "reason": "ortho_coverage_missing_or_below_min"}
+     if veg_share >= 0.30 and paved_share <= 0.20:
+         return {"decision": "green_identity",
+                 "reason": "internal_evidence_pass"}
+@@ -329,16 +330,19 @@
+             stats["kind_area_m2"].get(_k, 0.0) + _p.area, 1)
+     stats["unknown_kinds"] = sorted(unknown)
+     # P1：claimed 以终局几何重算；初始认领/碎片/修复分开记
+-    stats["initial_claimed_area_m2"] = round(
++    # v0.8.2: initial 是认领并集非候选总和，改名具名；
++    # overlap 用未舍入值相减再舍入，杜绝 -0.017 类负重叠。
++    stats["initial_claimed_union_area_m2"] = round(
+         claimed.area if claimed else 0.0, 1)
+-    stats["final_claimed_area_m2"] = round(
+-        sum(p.area for _k, p in out), 1)
++    _final_sum = sum(p.area for _k, p in out)
++    stats["final_claimed_area_m2"] = round(_final_sum, 1)
+     stats["claimed_area_m2"] = stats["final_claimed_area_m2"]
+     stats["candidate_raw_sum_m2"] = round(
+         stats["candidate_raw_sum_m2"], 1)
+     _cand_union = unary_union([p for _k, p in out]).area if out else 0.0
+     stats["final_geometry_overlap_m2"] = round(
+-        stats["final_claimed_area_m2"] - _cand_union, 3)
++        _final_sum - _cand_union, 3) + 0.0  # -0.0 显示归正, raw 另记
++    stats["final_geometry_overlap_raw_m2"] = _final_sum - _cand_union
+     return out, stats
+ 
+ 
+@@ -948,6 +952,8 @@
+             veg_diag["_gf_rows"]=_gf_rows
+             veg_diag["_gf_geoms"]=_gf_geoms
+             veg_diag["_green_first_geom"]=_gf_u
++            veg_diag["_identity_pending_geom"]=(unary_union(_gf_pending)
++                if _gf_pending else None)
+             veg_diag["_island520_geom"]=_isl_u
+             veg_diag["_extra_geom"]=_extra
+             veg_diag["_extra_verified_geom"]=_verified
+@@ -1082,6 +1088,7 @@
+     # 内绿植不可踩）+ 既有 island/planting_bed 本在520口径。
+     _isl_g = veg_diag.pop("_island520_geom", None)
+     _gf_g = veg_diag.pop("_green_first_geom", None)
++    _pend_g = veg_diag.pop("_identity_pending_geom", None)
+     if _isl_g is not None:
+         for _p in _polys(_isl_g):
+             faces.append(mkface("garden", _p, LAYER_GROUND,
+@@ -1100,6 +1107,22 @@
+                                 ground_identity="green",
+                                 identity_status="confirmed",
+                                 runnability_status="pending_grade"))
++    # v0.8.2 P0: identity_pending 明确终局输出。淡蓝呈现
++    # 但 ground=pending/identity=pending，不冒充绿地身份；
++    # 冠层层认领在 park/campus/open 容器底之上，不被默认
++    # 黄/白吞；地面证据(铺装/建筑/草坪证据/520)仍优先，
++    # 被认领部分在 transition ledger 记终局去向。
++    if _pend_g is not None:
++        for _p in _polys(_pend_g):
++            faces.append(mkface("veg_pending", _p, LAYER_CANOPY,
++                                "green_identity_pending",
++                                "identity_pending_no_fill",
++                                ground_identity="pending",
++                                identity_status="pending",
++                                runnability_status="pending"))
++    detail_stats["identity_pending_output"]={
++        "candidate_m2":round(_pend_g.area,1) if _pend_g else 0.0,
++        "note":"veg_pending淡蓝呈现,ground/identity=pending;容器底之上地面证据之下;去向见ledger"}
+     detail_stats["island520"]={"candidate_island_m2":round(_isl_g.area,1) if _isl_g else 0.0,
+         "note":"island/planting_bed已在OLIVE_520口径; 新增环岛隔离带按garden入520"}
+     # 件6：住宅余部口径（裁定 2026-12-10：独立住宅块闭
+@@ -1260,13 +1283,16 @@
+                 _claimed+_uncl-_geom.area,2)
+         _led_path=os.path.join(args.out,
+             "green_first_transition_ledger.csv")
+-        _fields=["candidate_id","area_m2","decision",
++        _fields=["candidate_id","area_m2","centroid_xy","decision",
+             "decision_reason","ground_identity","identity_status",
+-            "runnability_status","ortho_coverage_ratio",
+-            "ortho_veg_share","ortho_paved_share",
++            "runnability_status","ortho_cells","ortho_coverage_ratio",
++            "ortho_veg_share","ortho_lawn_share","ortho_vegd_share",
++            "ortho_paved_share",
+             "ortho_soil_share","ortho_unknown_share",
+-            "ortho_water_share","adjacency_prior_share",
++            "ortho_water_share","building_share","lowband_share",
++            "adjacency_prior_share",
+             "ring_paved_share","old_adjacency_supported_m2",
++            "island520_basis",
+             "claimed_by","lost_to_other_m2","unclaimed_m2",
+             "closure_delta_m2","final_destination_kinds_m2"]
+         with open(_led_path,"w",newline="") as _fh:
+@@ -1281,14 +1307,45 @@
+                 _w.writerow(_r)
+         veg_diag["green_first_transition_ledger"]=_gf_rows_all
+         veg_diag["green_first_transition_ledger_csv"]=_led_path
++        # v0.8.2: 行可重叠具名，raw sum/union/duplicate 分开；
++        # 逐行闭合 != 候选池闭合，行和不可作面积账。
++        _raw_sum=sum(g.area for g in _gf_geoms_all)
++        _union_all=unary_union(_gf_geoms_all).area if _gf_geoms_all else 0.0
++        _ids=[r["candidate_id"] for r in _gf_rows_all]
++        _pair_n=0; _pair_area=0.0
++        _gtree=_STR(_gf_geoms_all)
++        for _i,_g in enumerate(_gf_geoms_all):
++            for _j in _gtree.query(_g):
++                _j=int(_j)
++                if _j<=_i: continue
++                _a=_g.intersection(_gf_geoms_all[_j]).area
++                if _a>0.05:
++                    _pair_n+=1; _pair_area+=_a
++        _dec_sum={}
++        for _d in sorted({r["decision"] for r in _gf_rows_all}):
++            _gs=[g for r,g in zip(_gf_rows_all,_gf_geoms_all)
++                 if r["decision"]==_d]
++            _rs=sum(g.area for g in _gs)
++            _un=unary_union(_gs).area if _gs else 0.0
++            _dec_sum[_d]={"rows_n":len(_gs),
++                "raw_sum_m2":round(_rs,1),"union_m2":round(_un,1),
++                "duplicate_overlap_m2":round(_rs-_un,1)}
+         veg_diag["green_first_ledger_summary"]={
+             "rows_n":len(_gf_rows_all),
++            "candidate_ids_unique":len(set(_ids))==len(_ids),
++            "duplicate_candidate_ids_n":len(_ids)-len(set(_ids)),
++            "rows_may_overlap":True,
++            "rows_overlap_note":"行可重叠不可直接求和;逐行闭合!=候选池闭合;面积账用union",
++            "candidate_raw_sum_m2":round(_raw_sum,1),
++            "candidate_union_m2":round(_union_all,1),
++            "duplicate_overlap_m2":round(_raw_sum-_union_all,1),
++            "overlapping_row_pairs_n":_pair_n,
++            "overlapping_row_pairs_area_m2":round(_pair_area,1),
+             "max_abs_closure_delta_m2":max(
+                 abs(r["closure_delta_m2"]) for r in _gf_rows_all),
+-            "decisions":{d:round(sum(r["area_m2"] for r in
+-                _gf_rows_all if r["decision"]==d),1)
+-                for d in sorted({r["decision"]
+-                                 for r in _gf_rows_all})}}
++            "decisions_raw_sum_m2":{d:v["raw_sum_m2"]
++                for d,v in _dec_sum.items()},
++            "decisions":_dec_sum}
+     _part_u=unary_union([_p for _k,_p in partitioned]) if partitioned else None
+     _unclaimed_g=frame.difference(_part_u) if _part_u is not None else frame
+     _bld_g=unary_union(buildings).intersection(frame) if buildings else None
+@@ -1381,8 +1438,31 @@
+     if metrics["no_identity_share"] > 0.10:
+         ident_reasons.append("no_identity>10%")
+     # P1 技术门=强制守卫汇总，未验不PASS
++    _led_sum=veg_diag.get("green_first_ledger_summary") or {}
++    _pend_cand=(detail_stats.get("identity_pending_output") or {}).get(
++        "candidate_m2",0.0)
++    _pend_kept=sum(r["kept_m2"] for r in pstats["face_ledger"]
++                   if r["source"]=="green_identity_pending")
++    _pend_rows=[r for r in veg_diag.get(
++        "green_first_transition_ledger",[])
++        if r["decision"]=="identity_pending"]
++    _pend_closure_ok=all(abs(r["closure_delta_m2"])<=1.0
++                         for r in _pend_rows)
++    detail_stats["identity_pending_output"].update({
++        "final_kept_m2":round(_pend_kept,1),
++        "ledger_rows_n":len(_pend_rows),
++        "ledger_closure_ok":_pend_closure_ok})
+     _guard_status={
+       "syntax_status":"PASS",
++      "identity_pending_output_status":(
++          "PASS" if _pend_cand<=0.05 else
++          "PASS" if (_pend_kept>0.05 and _pend_closure_ok)
++          else "FAIL"),
++      "ledger_uniqueness_status":(
++          "PASS" if _led_sum.get("candidate_ids_unique")
++          else "FAIL" if _led_sum else "NOT_VALIDATED"),
++      "geometry_closure_status":("PASS" if abs(pstats.get(
++          "final_geometry_overlap_raw_m2",999))<=0.5 else "FAIL"),
+       "input_ortho_status":("PASS" if _oi_ref is not None
+                             and getattr(_oi_ref,"ok",False)
+                             else "NOT_VALIDATED"),
+@@ -1488,6 +1568,10 @@
+           "support_wkb": (veg_diag.get("_support_geom").wkb
+                           if veg_diag.get("_support_geom") is not None else None),
+           "faces": [(f["kind"], f["source"], f["evidence"], f["geom"].wkb) for f in faces],
++          "gf_candidates": [(r["candidate_id"], r["decision"], g.wkb)
++                            for r, g in zip(
++                                veg_diag.get("green_first_transition_ledger", []),
++                                _gf_geoms_all)],
+         }
+         if _oi_ref is not None and getattr(_oi_ref, "ok", False):
+             _diag["ortho_cls"] = _oi_ref.cls
+@@ -1568,7 +1652,10 @@
+             _alarm=any(v["wrong_color_share"] is not None
+                        and v["wrong_color_share"]>0.20
+                        for v in _checks.values())
+-            _render_check={"status":"FAIL" if _alarm else "PASS",
++            _no_sample=any(v["samples_n"]==0
++                           for v in _checks.values())
++            _render_check={"status":("FAIL" if _alarm else
++                "NOT_VALIDATED" if _no_sample else "PASS"),
+                 "method":"10m grid samples in 2m-eroded final faces, PNG palette wrong-color share>0.20 alarm; roads/contours overlay counted in share",
+                 "checks":_checks,"png_size":[_W,_H]}
+         except Exception as _er2:
+@@ -1577,7 +1664,8 @@
+     detail_stats["render_pixel_check"]=_render_check
+     if "guard_status" in detail_stats:
+         detail_stats["guard_status"]["render_status"]=_render_check["status"]
+-        if _render_check["status"] in ("FAIL","NOT_VALIDATED"):
++        if _render_check["status"] in ("FAIL","NOT_VALIDATED",
++                                        "NOT_RUN_SKIP_DRAW"):
+             tech_reasons.append(
+                 f"render_status={_render_check['status']}")
+             gate_technical="FAIL"
