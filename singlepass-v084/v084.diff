@@ -1,0 +1,504 @@
+--- ../veg-v083/pipeline_v083.py	2026-12-31 00:08:42.388739703 +0000
++++ pipeline_v084.py	2026-12-31 04:00:40.131656562 +0000
+@@ -32,8 +32,8 @@
+ from shapely.ops import unary_union
+ from shapely import make_valid
+ 
+-VERSION = "single-pass v0.8.3 gpt-patch1-4 (2026-12-30)"
+-FOOTER_VERSION = "single-pass v0.8.3"
++VERSION = "single-pass v0.8.4 unk-cross-evidence (2026-12-30)"
++FOOTER_VERSION = "single-pass v0.8.4"
+ 
+ # 优先级：数值大先认领（同旧 ground_identity LAYER_CLAIM_RANK
+ # + _KIND_SUBPRIORITY，展平为 kind 全序）
+@@ -47,7 +47,7 @@
+     "veg_walk", "under_slow", "veg_slow",
+     "forest", "green_ground", "orchard",
+     "open_trees",                                # vegetation
+-    "forest_provisional", "veg_pending",
++    "forest_provisional", "veg_pending", "forest_unknown",
+     "garden_unconfirmed", "residential_pending",                        # pending 淡蓝
+     "open", "park", "pitch_grass", "sand",
+     "bare_rock", "scree", "construction",
+@@ -111,30 +111,118 @@
+     return v is not None and isinstance(v, (int, float)) \
+         and math.isfinite(float(v)) and 0.0 <= float(v) <= 1.0
+ 
++def missing_evidence_bounds(veg_share, paved_share,
++                            ortho_coverage, unknown_share,
++                            cross=None):
++    """v0.8.4 缺失证据上下界（共同分母=候选面积）。
++    V/P 为已证份额，M 为全部未知（UNK+未覆盖，不重复计）；
++    cross 为别的数据消解量（份额口径，见 cross_resolve_unk）：
++    resolved_veg/resolved_paved 把 M 中已消解部分移入已证，
++    消解量不得超过 M，超出部分截断并具名。返回上下界。"""
++    cov = float(ortho_coverage)
++    v = float(veg_share) * cov
++    p = float(paved_share) * cov
++    m = float(unknown_share) * cov + (1.0 - cov)
++    rv = rp = 0.0
++    if cross:
++        rv = max(0.0, float(cross.get("resolved_veg_share") or 0.0))
++        rp = max(0.0, float(cross.get("resolved_paved_share") or 0.0))
++        tot = rv + rp
++        if tot > m and tot > 0:  # 消解不得超过未知总量
++            rv, rp = rv * m / tot, rp * m / tot
++        v += rv; p += rp; m -= (rv + rp)
++    return {"veg_min": v, "veg_max": v + m,
++            "paved_min": p, "paved_max": p + m,
++            "missing_share": m,
++            "resolved_veg_share": rv, "resolved_paved_share": rp}
++
+ def internal_veg_decision(veg_share, paved_share, has_ortho=True,
+-                          ortho_coverage=None, unknown_share=None):
+-    """面内证据三态：green_identity / identity_pending /
+-    reject。缺失证据（paved=None 等）进 pending，绝不转 0；
+-    阈值 0.30/0.20 不变，邻接只作先验不放行。"""
++                          ortho_coverage=None, unknown_share=None,
++                          cross=None):
++    """面内证据三态。v0.8.4：UNK 不再一刀切 pending——
++    先用别的数据（LiDAR/官方层/OSM）消解未知，再以缺失
++    上下界判：Vmin>=0.30 且 Pmax<=0.20 才确认绿地；
++    Vmax<0.30 或 Pmin>0.20 才拒绝；其余 pending。
++    无交叉证据时等价于更严的保守门（UNK 全计入 M）。
++    阈值 0.30/0.20 不变，不归一化放大。"""
+     if not has_ortho or not _share_ok(veg_share) \
+             or not _share_ok(paved_share):
+         return {"decision": "identity_pending",
+                 "reason": "incomplete_ortho_evidence"}
+     if not _share_ok(ortho_coverage) \
+             or ortho_coverage < ORTHO_COVERAGE_MIN:
+-        # v0.8.2: coverage 缺失(None)与低于下限同进 pending，
+-        # 不许调用方省略覆盖率绕过面内证据完整性。
+         return {"decision": "identity_pending",
+                 "reason": "ortho_coverage_missing_or_below_min"}
+-    if not _share_ok(unknown_share) \
+-            or unknown_share > ORTHO_UNKNOWN_MAX:
++    if not _share_ok(unknown_share):
+         return {"decision": "identity_pending",
+-                "reason": "ortho_unknown_missing_or_above_max"}
+-    if veg_share >= 0.30 and paved_share <= 0.20:
+-        return {"decision": "green_identity",
+-                "reason": "internal_evidence_pass"}
+-    return {"decision": "reject",
+-            "reason": "internal_evidence_fail"}
++                "reason": "ortho_unknown_missing"}
++    b = missing_evidence_bounds(veg_share, paved_share,
++                                ortho_coverage, unknown_share,
++                                cross)
++    out = {"bounds": {k: round(v, 4) for k, v in b.items()}}
++    # 份额一致性：合计越界不得确认（V26）；但 Pmin 已超限
++    # 的拒绝不因不一致改判 pending（V08 硬地冠层）
++    if veg_share + paved_share + unknown_share > 1.02 \
++            and b["paved_min"] <= 0.20 and b["veg_max"] >= 0.30:
++        out.update(decision="identity_pending",
++                   reason="ortho_shares_inconsistent")
++        return out
++    if b["veg_min"] >= 0.30 and b["paved_max"] <= 0.20:
++        out.update(decision="green_identity",
++                   reason="bounds_pass"
++                   + ("+cross_resolved" if cross and
++                      (b["resolved_veg_share"]
++                       + b["resolved_paved_share"]) > 0 else ""))
++        return out
++    if b["veg_max"] < 0.30 or b["paved_min"] > 0.20:
++        out.update(decision="reject", reason="bounds_reject")
++        return out
++    out.update(decision="identity_pending",
++               reason="missing_evidence_bounds_undecided")
++    return out
++
++def cross_resolve_unk(comp_area_m2, unknown_share, coverage,
++                      lidar_lb_share=None, lidar_has_data=False,
++                      official_soft_share=None,
++                      official_planting_share=None,
++                      osm_green_share=None, osm_hard_share=None):
++    """v0.8.4 UNK 交叉消解：未知格子用别的数据定性。
++    每源给出可消解的未知份额上限（候选面积口径），多源
++    取并集近似（max 而非 sum，防重复计同一未知区）：
++    - 官方 soft landscape（管理身份独立源，非地面真值）：
++      官方绿地覆盖处，未知按绿地消解；栽植床另记。
++    - OSM 绿地身份（forest/park/green_ground 等组织面）：
++      覆盖处未知按绿地消解；OSM 硬地覆盖处按铺装消解。
++    - LiDAR 低带：lb_share>=0.045 有低层植被实存，未知
++      按植被消解至多 lb 份额量级（保守取 lb 本身）；
++      lb 读到无（<0.028 且有数据）不消解为铺装——
++      无低层植被≠铺装（草坪/林下空地皆然）。
++    返回 resolved_veg/paved 份额 + 分源计量（m²）。"""
++    if not _share_ok(unknown_share) or not _share_ok(coverage):
++        return {"resolved_veg_share": 0.0,
++                "resolved_paved_share": 0.0, "by_source_m2": {}}
++    m = float(unknown_share) * float(coverage) + (1.0 - float(coverage))
++    veg_caps, paved_caps, by = {}, {}, {}
++    if _share_ok(official_soft_share):
++        veg_caps["official_soft"] = min(m, float(official_soft_share))
++    if _share_ok(osm_green_share):
++        veg_caps["osm_green"] = min(m, float(osm_green_share))
++    if lidar_has_data and _share_ok(lidar_lb_share) \
++            and float(lidar_lb_share) >= LB_408_MIN:
++        veg_caps["lidar_lowband"] = min(m, float(lidar_lb_share))
++    if _share_ok(osm_hard_share):
++        paved_caps["osm_hard"] = min(m, float(osm_hard_share))
++    rv = max(veg_caps.values()) if veg_caps else 0.0
++    rp = max(paved_caps.values()) if paved_caps else 0.0
++    if rv + rp > m and rv + rp > 0:
++        rv, rp = rv * m / (rv + rp), rp * m / (rv + rp)
++    for k, v in veg_caps.items():
++        by[k] = round(v * comp_area_m2, 1)
++    for k, v in paved_caps.items():
++        by[k] = round(v * comp_area_m2, 1)
++    return {"resolved_veg_share": rv, "resolved_paved_share": rp,
++            "by_source_m2": by,
++            "official_planting_share": official_planting_share}
+ 
+ def internal_veg_identity(veg_share, paved_share, has_ortho=True,
+                           ortho_coverage=None, unknown_share=None):
+@@ -145,26 +233,46 @@
+ def island520_decision(area_m2, ring_paved_share, veg_share,
+                        paved_share, water_share=0.0,
+                        building_share=0.0, ortho_coverage=None,
+-                       unknown_share=None):
+-    """环岛/隔离带520自动识别（餐厅环岛裁定保留）：
+-    须同时过面内判据（铺装<=0.20）+外围环带铺装>=0.5
+-    +面积<5000+无水体/建筑冲突；不全环岛自动520。"""
++                       unknown_share=None, cross=None,
++                       restriction_evidence=None):
++    """环岛/隔离带520（v0.8.4 独立证据通道）：520 是通行
++    限制属性，与绿地身份分开判。
++    - restriction_evidence="field_verified"/"verified_source"
++      （实勘/可靠独立源确认禁入）：不受 UNK 门否决，
++      仍须无水体/建筑冲突（冲突份额缺失/NaN 也不放行）。
++    - 仅环带形态+植被证据：自动候选，须面内上下界确认
++      绿地才成 520，否则 island_candidate_not_520 待核，
++      不自动豁免 UNK。"""
+     if area_m2 is None or area_m2 >= 5000:
+         return {"decision": "not_island", "reason": "area_ge_5000"}
+     if not _share_ok(ring_paved_share) or ring_paved_share < 0.5:
+         return {"decision": "not_island", "reason": "ring_paved_lt_0.5"}
+-    d = internal_veg_decision(veg_share, paved_share, True,
+-                              ortho_coverage, unknown_share)
+-    if d["decision"] != "green_identity":
++    # 冲突份额无效（None/NaN/越界）不得跳过检查（GPT P0-6）
++    if not _share_ok(water_share) or not _share_ok(building_share):
+         return {"decision": "island_candidate_not_520",
+-                "reason": "internal_evidence_" + d["decision"]}
+-    if (_share_ok(water_share) and water_share > 0.05) or \
+-            (_share_ok(building_share) and building_share > 0.05):
++                "reason": "conflict_share_invalid"}
++    if water_share > 0.05 or building_share > 0.05:
+         return {"decision": "island_candidate_not_520",
+                 "reason": "water_or_building_conflict"}
++    if restriction_evidence in ("field_verified",
++                                "verified_source"):
++        return {"decision": "island520",
++                "reason": "restriction_" + restriction_evidence
++                          + "+no_water_building_conflict",
++                "access_status": "restricted_confirmed",
++                "restriction_evidence": restriction_evidence}
++    d = internal_veg_decision(veg_share, paved_share, True,
++                              ortho_coverage, unknown_share, cross)
++    if d["decision"] != "green_identity":
++        return {"decision": "island_candidate_not_520",
++                "reason": "internal_evidence_" + d["decision"],
++                "access_status": "restricted_candidate",
++                "restriction_evidence": "ring_geometry_only"}
+     return {"decision": "island520",
+             "reason": "ring_paved_isolation_belt+internal_pass"
+-                      "+no_water_building_conflict"}
++                      "+no_water_building_conflict",
++            "access_status": "restricted_candidate",
++            "restriction_evidence": "ring_geometry_only"}
+ 
+ 
+ def _union_or_none(geoms):
+@@ -186,12 +294,26 @@
+         if conflict.is_empty: conflict=None
+     green_out=g.difference(conflict) if (g is not None and conflict is not None) else g
+     if green_out is not None and green_out.is_empty: green_out=None
++    # v0.8.4: 520 参加完整冲突对账。island 与 pending/reject
++    # 重叠处身份未定，冲突区从 island 扣除转 pending；
++    # island 与 green 重叠为同绿地身份的限制属性叠加，
++    # 保留 island 并计量（终局 garden 优先），不双计绿。
++    isl_conflict=None; isl_green_overlap=0.0
++    if isl is not None and non_green is not None:
++        isl_conflict=isl.intersection(non_green)
++        if isl_conflict.is_empty: isl_conflict=None
++    if isl is not None and green_out is not None:
++        isl_green_overlap=isl.intersection(green_out).area
++    isl_out=isl.difference(isl_conflict) if (isl is not None and isl_conflict is not None) else isl
++    if isl_out is not None and isl_out.is_empty: isl_out=None
++    if isl_conflict is not None:
++        conflict=_union_or_none([x for x in (conflict,isl_conflict) if x is not None])
+     pend_out=_union_or_none([x for x in (pend,conflict) if x is not None])
+     raw=sum(x.area for x in list(pass_geoms or [])+list(pending_geoms or [])
+             +list(reject_geoms or [])+list(island_geoms or []))
+     union_all=_union_or_none([x for x in (g,pend,rej,isl) if x is not None])
+     return {"green":green_out,"pending":pend_out,"reject":rej,
+-            "island":isl,"conflict":conflict,
++            "island":isl_out,"conflict":conflict,
+             "stats":{"candidate_raw_sum_m2":round(raw,1),
+               "candidate_union_m2":round(union_all.area,1) if union_all else 0.0,
+               "duplicate_overlap_m2":round(raw-(union_all.area if union_all else 0.0),1),
+@@ -200,7 +322,11 @@
+               "green_after_m2":round(green_out.area,1) if green_out else 0.0,
+               "pending_before_m2":round(pend.area,1) if pend else 0.0,
+               "pending_after_m2":round(pend_out.area,1) if pend_out else 0.0,
+-              "rule":"green∩(pending∪reject)->pending; same-decision overlap duplicate only"}}
++              "island_before_m2":round(isl.area,1) if isl else 0.0,
++              "island_after_m2":round(isl_out.area,1) if isl_out else 0.0,
++              "island_conflict_m2":round(isl_conflict.area,1) if isl_conflict else 0.0,
++              "island_green_overlap_m2":round(isl_green_overlap,1),
++              "rule":"green/island ∩(pending∪reject)->pending; island∩green=restriction overlay kept; same-decision overlap duplicate only"}}
+ 
+ def signed_ledger_residual(area_m2, claimed_m2, tol_m2=1.0):
+     """GPT Patch3: 带符号残差 + overclaim 显式字段。
+@@ -213,6 +339,57 @@
+             "ledger_status":"PASS" if over<=tol_m2 else "FAIL_OVERCLAIM",
+             "closure_delta_m2":round(float(claimed_m2)+uncl-float(area_m2),2)}
+ 
++def independent_ledger(candidate_geom, dest_geoms_by_kind,
++                       tol_m2=1.0):
++    """v0.8.4 台账独立几何残差：unclaimed 由几何差分独立
++    算，claimed_sum 与 claimed_union 分开，overlap=sum-union，
++    closure_delta=sum+unclaimed-candidate（非恒等式）。
++    dest_geoms_by_kind: kind->[geom]（终局分区片）。"""
++    if candidate_geom is None or candidate_geom.is_empty:
++        return {"candidate_m2":0.0,"claimed_sum_m2":0.0,
++          "claimed_union_m2":0.0,"overlap_m2":0.0,
++          "unclaimed_m2":0.0,"overclaim_m2":0.0,
++          "closure_delta_m2":0.0,"ledger_closed":True,
++          "ledger_status":"PASS_ZERO_CANDIDATE",
++          "destination_by_kind_m2":{}}
++    by_kind={}; inters=[]
++    for k,gs in (dest_geoms_by_kind or {}).items():
++        a=0.0
++        for g in gs or []:
++            if g is None or g.is_empty: continue
++            inter=candidate_geom.intersection(g)
++            if not inter.is_empty:
++                inters.append(inter); a+=inter.area
++        if a>0.05: by_kind[k]=round(a,1)
++    claimed_sum=sum(g.area for g in inters)
++    claimed_union=_union_or_none(
++        [make_valid(g) for g in inters])
++    cu=claimed_union.area if claimed_union else 0.0
++    if claimed_union is None:
++        unclaimed=candidate_geom.area
++    else:
++        try:
++            unclaimed=candidate_geom.difference(claimed_union).area
++        except Exception:
++            from shapely import set_precision as _sp
++            unclaimed=_sp(make_valid(candidate_geom),0.001).difference(
++                _sp(make_valid(claimed_union),0.001)).area
++    overlap=claimed_sum-cu
++    delta=claimed_sum+unclaimed-candidate_geom.area
++    over=max(0.0,overlap)
++    closed=abs(delta)<=max(tol_m2,0.001*candidate_geom.area) \
++        and over<=max(tol_m2,0.001*candidate_geom.area)
++    return {"candidate_m2":round(candidate_geom.area,1),
++      "claimed_sum_m2":round(claimed_sum,1),
++      "claimed_union_m2":round(cu,1),
++      "overlap_m2":round(overlap,1),
++      "unclaimed_m2":round(unclaimed,1),
++      "overclaim_m2":round(over,1),
++      "closure_delta_m2":round(delta,2),
++      "ledger_closed":bool(closed),
++      "ledger_status":"PASS" if closed else "FAIL",
++      "destination_by_kind_m2":by_kind}
++
+ def audit_pending_destinations(candidate, partitioned, tol_m2=1.0):
+     """GPT Patch4: pending 候选完整去向闭合。
+     candidate_union = kept + lost_ground + lost_other
+@@ -223,7 +400,10 @@
+           "lost_ground_m2":0.0,"lost_other_m2":0.0,
+           "unclaimed_m2":0.0,"closure_delta_m2":0.0,
+           "kept_split_m2":{"green":0.0,"paved":0.0,"structure":0.0},
+-          "destination_by_kind_m2":{},"status":"PASS_ZERO_CANDIDATE"}
++          "destination_by_kind_m2":{},"accounting_closure_status":"PASS",
++          "identity_preservation_status":"PASS",
++          "illegal_transition_m2":0.0,"illegal_by_kind_m2":{},
++          "status":"PASS_ZERO_CANDIDATE"}
+     by_kind={}
+     for k,geom in partitioned or []:
+         a=candidate.intersection(geom).area
+@@ -247,6 +427,17 @@
+            "structure":round(sum(by_kind.get(k,0.0) for k in
+               ("roof","storage_tank","construction")),1)}
+     ok=abs(delta)<=max(tol_m2,0.001*candidate.area)
++    # v0.8.4 去向合法性：闭合≠合法。pending 终局只许保留
++    # veg_pending，或被有独立地面证据的 kind 认领（铺装/
++    # 建筑/水体/520 橄榄）；变真绿/暂定405/默认黄白底/
++    # 未认领均为非法身份转换，面积>容差即 FAIL。
++    _legal_ground={"paved","paved_trees","track","roof",
++        "storage_tank","water","marsh","garden","flowerbed",
++        "bed_lav","island","planting_bed","construction","open"}
++    _illegal={k:v for k,v in by_kind.items()
++              if k!="veg_pending" and k not in _legal_ground}
++    _illegal_m2=sum(_illegal.values())+unclaimed
++    _legal_ok=_illegal_m2<=max(tol_m2,0.001*candidate.area)
+     return {"candidate_union_m2":round(candidate.area,1),
+       "kept_m2":round(kept,1),
+       "lost_ground_m2":round(lost_ground,1),
+@@ -255,8 +446,12 @@
+       "closure_delta_m2":round(delta,2),
+       "kept_split_m2":split,
+       "destination_by_kind_m2":by_kind,
+-      "status":"PASS" if ok else "FAIL",
+-      "rule":"candidate_union=kept+lost_ground+lost_other+unclaimed"}
++      "accounting_closure_status":"PASS" if ok else "FAIL",
++      "identity_preservation_status":"PASS" if _legal_ok else "FAIL",
++      "illegal_transition_m2":round(_illegal_m2,1),
++      "illegal_by_kind_m2":_illegal,
++      "status":"PASS" if (ok and _legal_ok) else "FAIL",
++      "rule":"candidate_union=kept+lost_ground+lost_other+unclaimed; pending终局只许veg_pending或独立地面证据kind,变真绿/默认底/未认领=非法转换"}
+ 
+ def render_overpaint_alarm(masks):
+     """渲染层覆盖报警（合成/栅格掩膜）：淡蓝不得盖绿、
+@@ -919,6 +1114,48 @@
+             # v0.8 第一步划绿地：面内证据定身份，邻接降为先验。
+             # 候选连通片逐片算正射植被/铺装份额+低带份额；
+             # 环岛/隔离带（小片被铺装环绕且植被实存）直接520。
++            # v0.8.4 官方 soft landscape（管理身份独立源，
++            # 非地面真值；Abacus PDDL 口径本地核验用，
++            # 不随包分发）。路径 env 优先，缺失具名跳过。
++            _official_u=None; _official_plant_u=None
++            _off_path=os.environ.get("ORIMAP_OFFICIAL_SOFT") or \
++                os.path.expanduser("~/workspace/proactivity/"
++                "pipeline-rebuild-2026-12-29/veg-v082/"
++                "ubc-official/ubcv_landscape_soft.geojson")
++            if os.path.exists(_off_path):
++                try:
++                    from shapely.geometry import shape as _shape
++                    from shapely.ops import transform as _tf
++                    _soft=json.load(open(_off_path))
++                    _all=[]; _plant=[]
++                    for _f in _soft.get("features",[]):
++                        if not _f.get("geometry"): continue
++                        _g=_tf(lambda xs,ys,zs=None: (
++                            [proj(y,x)[0] for x,y in zip(xs,ys)],
++                            [proj(y,x)[1] for x,y in zip(xs,ys)]),
++                            _shape(_f["geometry"]))
++                        _g=_g.intersection(frame)
++                        if _g.is_empty or _g.area<0.05: continue
++                        _t=(_f.get("properties") or {}).get("LSSOFT_TYPE") or ""
++                        # 只有 Wild 是林地身份证据；Lawn 应判
++                        # 401、PlantingBed 应判 520 候选，均不
++                        # 消解为林地绿（防官方层整片涂绿）
++                        if _t=="Wild":
++                            _all.append(_g)
++                        if "Planting" in _t or "Garden" in _t:
++                            _plant.append(_g)
++                    _official_u=unary_union(_all) if _all else None
++                    _official_plant_u=unary_union(_plant) if _plant else None
++                except Exception as _eo:
++                    print(f"官方soft层跳过（具名）: {_eo}")
++            _osm_green_u=unary_union([p for k,p in areas if k in
++                ("forest","green_ground","orchard")]) if any(
++                k in ("forest","green_ground","orchard")
++                for k,_ in areas) else None
++            _osm_hard_u=unary_union([p for k,p in areas if k in
++                ("paved","paved_trees","track","construction")]
++                +list(buildings)) if buildings else None
++            _cross_tot={}
+             _gf_pass=[]; _gf_reject=[]; _gf_pending=[]
+             _island520=[]; _gf_rows=[]; _gf_geoms=[]
+             _paved_parts=[p for k,p in areas if k in ("paved","paved_trees","track")]
+@@ -965,11 +1202,24 @@
+                     _ring_paved=_ring.intersection(_paved_u).area/max(_ring.area,1e-9) if _ring.area else 0.0
+                 _bld_share=(_comp.intersection(_bld_u2).area/_comp.area
+                             if _bld_u2 is not None else 0.0)
++                def _shr(u):
++                    return (_comp.intersection(u).area/_comp.area
++                            if u is not None else None)
++                _cross=cross_resolve_unk(_comp.area,_shares[0],
++                    _coverage,lidar_lb_share=_lb_share,
++                    lidar_has_data=(_lb_share is not None),
++                    official_soft_share=_shr(_official_u),
++                    official_planting_share=_shr(_official_plant_u),
++                    osm_green_share=_shr(_osm_green_u),
++                    osm_hard_share=_shr(_osm_hard_u))
++                for _k,_v in _cross["by_source_m2"].items():
++                    _cross_tot[_k]=round(_cross_tot.get(_k,0.0)+_v,1)
+                 _dec=internal_veg_decision(_veg_share,_paved_share,
+-                    _veg_share is not None,_coverage,_shares[0])
++                    _veg_share is not None,_coverage,_shares[0],
++                    cross=_cross)
+                 _isl=island520_decision(_comp.area,_ring_paved,
+-                    _veg_share,_paved_share,_shares[5] or 0.0,
+-                    _bld_share,_coverage,_shares[0])
++                    _veg_share,_paved_share,_shares[5],
++                    _bld_share,_coverage,_shares[0],cross=_cross)
+                 if _isl["decision"]=="island520":
+                     _decision="island520"; _reason=_isl["reason"]
+                     _ground="green"; _istatus="confirmed"
+@@ -1008,7 +1258,12 @@
+                       "identity_status":_istatus,
+                       "runnability_status":_run,
+                       "island520_basis":(_isl["reason"]
+-                          if _decision=="island520" else None)}
++                          if _decision=="island520" else None),
++                      "access_status":_isl.get("access_status"),
++                      "restriction_evidence":_isl.get(
++                          "restriction_evidence"),
++                      "cross_by_source_m2":_cross["by_source_m2"],
++                      "bounds":_dec.get("bounds")}
+                 _gf_rows.append(_row); _gf_geoms.append(_comp)
+                 if _decision=="island520": _island520.append(_comp)
+                 elif _decision=="green_identity": _gf_pass.append(_comp)
+@@ -1037,12 +1292,14 @@
+               "closure_delta_m2":round(_rh_area+_rb_area+_rr_area
+                   +(_rej_rest.area if _rej_rest else 0)-_rejected.area,2)}
+             veg_diag["green_first_identity"]={
+-              "rule":"ortho VEGD+LAWN>=0.30 and PAVED<=0.20 and UNK<=0.20 and coverage>=0.5 per component; missing/UNK evidence->identity_pending; nested decision conflict->pending; adjacency prior only; island520 needs ring>=0.5+area<5000+internal pass+no water/building conflict",
++              "rule":"v0.8.4 bounds Vmin>=0.30/Pmax<=0.20 confirm, Vmax<0.30/Pmin>0.20 reject, else pending; UNK cross-resolved by LiDAR/official-soft/OSM (max not sum); nested green/island conflict->pending; island520 independent restriction channel, ring-only candidate needs bounds pass",
+               "candidate_m2":round(_extra.area,1),
+               "green_identity_m2":round(_gf_u.area,1) if _gf_u else 0.0,
+               "island520_m2":round(_isl_u.area,1) if _isl_u else 0.0,
+               "identity_pending_m2":round(_pend_u.area,1) if _pend_u else 0.0,
+               "rejected_internal_m2":round(unary_union(_gf_reject).area,1) if _gf_reject else 0.0,
++              "unk_cross_resolved_by_source_m2":_cross_tot,
++              "official_soft_in_frame_m2":round(_official_u.area,1) if _official_u else 0.0,
+               "components_n":len(_gf_rows),"identity_units":"canopy_record_pieces_mean_frac>=0.6 (boundary preserved)",
+               "identity_layer_note":"ground_identity=green独立于runnability; 低带缺失等级pending身份保留; veg_pending不否认身份",
+               "ab_vs_adjacency_C":{
+@@ -1367,13 +1624,12 @@
+         from shapely.strtree import STRtree as _STR
+         _tree=_STR([_p for _k,_p in partitioned])
+         for _row,_geom in zip(_gf_rows_all,_gf_geoms_all):
+-            _dest={}
++            _dest_geoms={}
+             for _idx in _tree.query(_geom):
+                 _k,_p=partitioned[int(_idx)]
+-                _a=_geom.intersection(_p).area
+-                if _a>0.05: _dest[_k]=round(_dest.get(_k,0.0)+_a,1)
+-            _claimed=sum(_dest.values())
+-            _led=signed_ledger_residual(_geom.area,_claimed)
++                _dest_geoms.setdefault(_k,[]).append(_p)
++            _led=independent_ledger(_geom,_dest_geoms)
++            _dest=_led["destination_by_kind_m2"]
+             _uncl=_led["unclaimed_m2"]
+             _row["final_destination_kinds_m2"]=_dest
+             _row["claimed_by"]=(max(_dest,key=_dest.get)
+@@ -1387,6 +1643,9 @@
+                 if k not in GREEN_KINDS+("veg_pending",
+                     "forest_provisional","garden")),1)
+             _row["closure_delta_m2"]=_led["closure_delta_m2"]
++            _row["claimed_sum_m2"]=_led["claimed_sum_m2"]
++            _row["claimed_union_m2"]=_led["claimed_union_m2"]
++            _row["overlap_m2"]=_led["overlap_m2"]
+         _led_path=os.path.join(args.out,
+             "green_first_transition_ledger.csv")
+         _fields=["candidate_id","area_m2","centroid_xy","decision",
+@@ -1531,7 +1790,10 @@
+         "residential_identity_undecided_m2": round(res_undecided,1),
+         "residential_identity_undecided_share": round(res_undecided/frame_area,4),
+         "provisional405_m2": provisional,
+-        "confirmed405_m2": 0.0,
++        # v0.8.4: confirmed405 由终局几何实测（kind=forest
++        # 即确认405面），不写死 0
++        "confirmed405_m2": round(sum(p.area for k,p in partitioned
++                                     if k=="forest"),1),
+         "true_green_m2": round(true_green, 1),
+         "olive520_m2": round(ka.get("garden", 0)
+                              + ka.get("flowerbed", 0)
